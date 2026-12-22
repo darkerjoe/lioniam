@@ -1,0 +1,115 @@
+import { ApiError, getCSRFToken, request, setCSRFToken } from './http';
+
+export type AuthUser = {
+  id: string;
+  display_name: string;
+  email: string;
+};
+
+export type AuthSessionData = {
+  authenticated: boolean;
+  user?: AuthUser;
+  csrf_token: string;
+};
+
+export type AuthLoginResponse = {
+  user: AuthUser;
+  redirect_to: string | null;
+};
+
+export type RegisterResponse = {
+  request_id: string;
+  status: string;
+};
+
+export type VerifyResponse = {
+  request_id: string;
+  status: string;
+};
+
+export async function getSession(): Promise<AuthSessionData> {
+  const response = await request<AuthSessionData>('/v1/auth/session');
+  setCSRFToken(response.data.csrf_token);
+  return response.data;
+}
+
+export async function ensureCSRFToken(): Promise<string> {
+  const current = getCSRFToken();
+  if (current) {
+    return current;
+  }
+  const session = await getSession();
+  return session.csrf_token;
+}
+
+async function post<T>(path: string, payload: Record<string, unknown>): Promise<T> {
+  await ensureCSRFToken();
+  const response = await request<T>(path, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return response.data;
+}
+
+export async function login(input: { identifier: string; password: string; request_id?: string }) {
+  return post<AuthLoginResponse>('/v1/auth/login', input);
+}
+
+export async function logout() {
+  await ensureCSRFToken();
+  await request<Record<string, never>>('/v1/auth/logout', { method: 'POST', body: '{}' });
+  setCSRFToken('');
+}
+
+export async function register(input: { email: string; display_name: string }) {
+  return post<RegisterResponse>('/v1/auth/register', input);
+}
+
+export async function verifyEmail(token: string) {
+  return post<VerifyResponse>('/v1/auth/verify', { token });
+}
+
+export async function activate(token: string, password: string) {
+  return post<{ activated: boolean; redirect_to: string }>('/v1/auth/activate', { token, password });
+}
+
+export async function forgotPassword(email: string) {
+  return post<{ accepted: boolean }>('/v1/auth/forgot', { email });
+}
+
+export async function resetPassword(token: string, password: string) {
+  return post<{ reset: boolean }>('/v1/auth/reset', { token, password });
+}
+
+export function friendlyError(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 40000:
+        return '请求参数有误，请检查后重试。';
+      case 41001:
+        return '账号或密码不正确。';
+      case 41002:
+        return '账号当前不可用。';
+      case 41003:
+        return '会话已失效，请重新登录。';
+      case 41004:
+        return '链接无效或已过期，请重新获取。';
+      case 41005:
+        return '该邮箱已注册，或已有处理中的申请。';
+      case 42900:
+        return '尝试次数过多，请稍后再试。';
+      case 40300:
+        return '请求校验失败，请刷新页面后重试。';
+      case 50000:
+        return '服务内部错误，请稍后重试。';
+      case 50300:
+        return '认证服务暂不可用，请稍后重试。';
+      default:
+        return error.message || '操作失败，请稍后重试。';
+    }
+  }
+  if (error instanceof Error) {
+    return error.message || '操作失败，请稍后重试。';
+  }
+  return '操作失败，请稍后重试。';
+}

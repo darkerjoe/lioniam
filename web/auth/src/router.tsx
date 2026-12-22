@@ -5,12 +5,19 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthLayout } from './components/AuthLayout';
 
 const Login = lazy(() => import('./pages/Login').then((module) => ({ default: module.Login })));
-const Placeholder = lazy(() =>
-  import('./pages/Placeholder').then((module) => ({ default: module.Placeholder })),
+const Register = lazy(() => import('./pages/Register').then((module) => ({ default: module.Register })));
+const VerifyEmail = lazy(() =>
+  import('./pages/VerifyEmail').then((module) => ({ default: module.VerifyEmail })),
 );
-const NotFound = lazy(() =>
-  import('./pages/NotFound').then((module) => ({ default: module.NotFound })),
+const Activate = lazy(() => import('./pages/Activate').then((module) => ({ default: module.Activate })));
+const ForgotPassword = lazy(() =>
+  import('./pages/ForgotPassword').then((module) => ({ default: module.ForgotPassword })),
 );
+const ResetPassword = lazy(() =>
+  import('./pages/ResetPassword').then((module) => ({ default: module.ResetPassword })),
+);
+const Logout = lazy(() => import('./pages/Logout').then((module) => ({ default: module.Logout })));
+const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 
 function withSuspense(element: ReactNode) {
   return (
@@ -18,10 +25,6 @@ function withSuspense(element: ReactNode) {
       {element}
     </Suspense>
   );
-}
-
-function placeholder(title: string, description: string) {
-  return withSuspense(<Placeholder title={title} description={description} />);
 }
 
 export const router = createBrowserRouter(
@@ -32,12 +35,12 @@ export const router = createBrowserRouter(
       children: [
         { index: true, element: <Navigate to="/login" replace /> },
         { path: 'login', element: withSuspense(<Login />) },
-        { path: 'register', element: placeholder('注册申请', '提交注册申请并经邮箱验证/审核后激活') },
-        { path: 'verify-email', element: placeholder('邮箱验证', '通过一次性令牌验证邮箱') },
-        { path: 'activate', element: placeholder('激活账号', '审核通过后设置密码并激活') },
-        { path: 'forgot-password', element: placeholder('忘记密码', '请求密码重置邮件') },
-        { path: 'reset-password', element: placeholder('重置密码', '通过一次性令牌设置新密码') },
-        { path: 'logout', element: placeholder('退出登录', '销毁当前 IAM 会话') },
+        { path: 'register', element: withSuspense(<Register />) },
+        { path: 'verify-email', element: withSuspense(<VerifyEmail />) },
+        { path: 'activate', element: withSuspense(<Activate />) },
+        { path: 'forgot-password', element: withSuspense(<ForgotPassword />) },
+        { path: 'reset-password', element: withSuspense(<ResetPassword />) },
+        { path: 'logout', element: withSuspense(<Logout />) },
         { path: '*', element: withSuspense(<NotFound />) },
       ],
     },
