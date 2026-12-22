@@ -157,7 +157,22 @@ pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 
 管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`。
 
-`web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。`VITE_IAM_ADMIN_CLIENT_ID` 来自数据库里的 `iam-admin` 应用，**必须**写入 `web/admin/.env.local` 后再启动管理后台开发服务器。推荐直接用脚本：
+`web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。`VITE_IAM_ADMIN_CLIENT_ID` 来自数据库里的 `iam-admin` 应用，**必须**写入 `web/admin/.env.local` 后再启动管理后台开发服务器。
+
+如果完全没有现成的数据库/配置/服务，只需要已安装 Go、Node/pnpm、PostgreSQL，在仓库根目录运行：
+
+```powershell
+.\first-login.bat
+```
+
+它会使用 `.tmp\dev-pgdata` 启动本地 PostgreSQL、迁移、创建 `admin@example.com`、写入 `.env.local` 并启动三个服务。默认登录账号：
+
+```text
+http://127.0.0.1:5180/admin/dashboard
+admin@example.com / admin password 12345
+```
+
+已有数据库/服务时也可用脚本：
 
 ```powershell
 # 在启动后端的同一个 PowerShell 窗口（已设置 $env:LIONIAM_DB_DSN）：

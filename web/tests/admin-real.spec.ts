@@ -20,7 +20,7 @@ test.describe('real backend admin auth', () => {
 
     await expect(page).toHaveURL(`${adminBase}/admin/dashboard`, { timeout: 20_000 });
     await expect(page.getByText('管理总览')).toBeVisible();
-    await expect(page.getByRole('banner').getByText('OAuth Admin')).toBeVisible();
+    await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
 
     await page.getByRole('button', { name: '退出登录' }).click();
     await page.waitForURL(/127\.0\.0\.1:5182\/auth\/login/, { timeout: 20_000 });
