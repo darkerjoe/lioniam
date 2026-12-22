@@ -160,14 +160,22 @@ pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 `web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。`VITE_IAM_ADMIN_CLIENT_ID` 来自数据库里的 `iam-admin` 应用，**必须**写入 `web/admin/.env.local` 后再启动管理后台开发服务器。推荐直接用脚本：
 
 ```powershell
-# 仓库根目录；已有服务窗口时只修管理后台配置
-.\setup-admin-client.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable"
+# 在启动后端的同一个 PowerShell 窗口（已设置 $env:LIONIAM_DB_DSN）：
+.\setup-admin-client.bat
 
-# 或一键启动后端、认证前端、管理后台（自动迁移、确保签名密钥、写 .env.local）
-.\dev-up.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable"
+# 或一键启动后端、认证前端、管理后台（自动迁移、确保签名密钥、写 .env.local）：
+.\dev-up.bat
 ```
 
-若 `LIONIAM_DB_DSN` 已在环境中，可省略 `-Dsn`。脚本会重建/复用 `iam-admin` 客户端并覆盖 `web/admin/.env.local` 中的 `VITE_IAM_ADMIN_CLIENT_ID`；修配置后需重启管理后台开发服务器。启动后打开 `http://127.0.0.1:5180/admin/dashboard`，会跳转到认证前端登录。完整说明见 [15-本地验证一页通](<C:/doc-workspace/lioniam/15-本地验证一页通.md>)。
+若换了新窗口，才需要显式指定 DSN。按本文本地开发示例是 `lioniam` 库；按 [12-测试指南](<C:/doc-workspace/lioniam/12-测试指南.md>) 第 2 步创建的是 `lioniam_test` 库：
+
+```powershell
+.\setup-admin-client.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable"
+# 或
+.\setup-admin-client.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam_test?sslmode=disable"
+```
+
+脚本会重建/复用 `iam-admin` 客户端并覆盖 `web/admin/.env.local` 中的 `VITE_IAM_ADMIN_CLIENT_ID`；修配置后需重启管理后台开发服务器。启动后打开 `http://127.0.0.1:5180/admin/dashboard`，会跳转到认证前端登录。完整说明见 [15-本地验证一页通](<C:/doc-workspace/lioniam/15-本地验证一页通.md>)。
 
 Playwright 用例位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 

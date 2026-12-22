@@ -101,7 +101,7 @@ try {
         $Dsn = $env:LIONIAM_DB_DSN
     }
     if ([string]::IsNullOrWhiteSpace($Dsn)) {
-        throw "缺少数据库 DSN。请先设置 `$env:LIONIAM_DB_DSN，或运行: .\dev-up.bat -Dsn 'postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable'"
+        throw "缺少数据库 DSN。请在启动后端的同一个 PowerShell 窗口运行 .\setup-admin-client.bat，或先设置 `$env:LIONIAM_DB_DSN。若按 12-测试指南创建，库名是 lioniam_test，例如: .\setup-admin-client.bat -Dsn 'postgres://postgres@127.0.0.1:5432/lioniam_test?sslmode=disable'"
     }
     $env:LIONIAM_DB_DSN = $Dsn
 
