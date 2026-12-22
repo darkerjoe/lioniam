@@ -1,7 +1,9 @@
 ﻿param(
     [string]$PgBin = '',
     [int]$Workers = 4,
-    [int]$Iterations = 5
+    [int]$Iterations = 5,
+    [ValidateSet('all', 'login', 'token')]
+    [string]$Suite = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,11 +77,16 @@ try {
         $env:LIONIAM_PERF_ITERATIONS = "$Iterations"
         $env:GOPRIVATE = if ($env:GOPRIVATE) { $env:GOPRIVATE } else { 'github.com/darkerjoe/*' }
 
-        Write-Step "login baseline (workers=$Workers iterations=$Iterations)"
-        & go test ./bootstrap -run '^TestLoginPerformanceBaseline$' -count=1 -v
-        if ($LASTEXITCODE -ne 0) { throw "login performance baseline failed" }
+        $pattern = switch ($Suite) {
+            'login' { '^TestLoginPerformanceBaseline$' }
+            'token' { '^TestTokenIntrospectionPerformanceBaseline$' }
+            default { '^(TestLoginPerformanceBaseline|TestTokenIntrospectionPerformanceBaseline)$' }
+        }
+        Write-Step "performance baselines (suite=$Suite workers=$Workers iterations=$Iterations)"
+        & go test ./bootstrap -run $pattern -count=1 -v
+        if ($LASTEXITCODE -ne 0) { throw "performance baseline failed" }
         Write-Host ""
-        Write-Host "登录性能冒烟基线通过。结果为本机基线，不构成生产容量承诺。" -ForegroundColor Green
+        Write-Host "性能冒烟基线通过。结果为本机基线，不构成生产容量承诺。" -ForegroundColor Green
     } finally {
         & (Join-Path $pg 'pg_ctl.exe') -D $dataDir stop -m fast -w -t 15 *> $null
         if (Test-Path $tempBase) {
@@ -88,6 +95,6 @@ try {
     }
 } catch {
     Write-Host ""
-    Write-Host "登录性能基线失败: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "性能基线失败: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
