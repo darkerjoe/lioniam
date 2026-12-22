@@ -21,6 +21,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -177,6 +178,240 @@ func (s *RoleStore) BindInvitationRoles(ctx context.Context, invitationID, tenan
 		return bumpRevision(ctx, s.pool, tenantID, now)
 	}
 	return nil
+}
+
+func (s *RoleStore) ListRoles(ctx context.Context, tenantID string, limit, offset int) ([]domain.Role, int64, error) {
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM roles WHERE tenant_id = $1::uuid`, tenantID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("authz role: count: %w", err)
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, roleSelect+`
+		WHERE tenant_id = $1::uuid ORDER BY is_system DESC, code ASC LIMIT $2 OFFSET $3`, tenantID, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("authz role: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.Role
+	for rows.Next() {
+		role, err := scanRole(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		permissionIDs, err := s.rolePermissionIDs(ctx, role.ID)
+		if err != nil {
+			return nil, 0, err
+		}
+		role.PermissionIDs = permissionIDs
+		result = append(result, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("authz role: rows: %w", err)
+	}
+	return result, total, nil
+}
+
+func (s *RoleStore) FindRoleByID(ctx context.Context, tenantID, roleID string) (domain.Role, error) {
+	role, err := scanRole(database.Conn(ctx, s.pool).QueryRow(ctx, roleSelect+`
+		WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantID, roleID))
+	if err != nil {
+		return domain.Role{}, err
+	}
+	permissionIDs, err := s.rolePermissionIDs(ctx, role.ID)
+	if err != nil {
+		return domain.Role{}, err
+	}
+	role.PermissionIDs = permissionIDs
+	return role, nil
+}
+
+func (s *RoleStore) CreateRole(ctx context.Context, role domain.Role, permissionIDs []string, now time.Time) error {
+	conn := database.Conn(ctx, s.pool)
+	if _, err := conn.Exec(ctx, `INSERT INTO roles (id, tenant_id, code, name, description, is_system, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), FALSE, $6, $6)`,
+		role.ID, role.TenantID, role.Code, role.Name, role.Description, now); err != nil {
+		if isRolePGError(err, "23505") {
+			return domain.ErrConflict
+		}
+		return fmt.Errorf("authz role: create: %w", err)
+	}
+	for _, permissionID := range permissionIDs {
+		if _, err := conn.Exec(ctx, `INSERT INTO role_permissions (role_id, permission_id)
+			VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, role.ID, permissionID); err != nil {
+			if isRolePGError(err, "23503") {
+				return domain.ErrNotFound
+			}
+			return fmt.Errorf("authz role: create permission link: %w", err)
+		}
+	}
+	return bumpRevision(ctx, s.pool, role.TenantID, now)
+}
+
+func (s *RoleStore) UpdateRole(ctx context.Context, role domain.Role, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE roles SET name = $3, description = NULLIF($4, ''), updated_at = $5
+		WHERE tenant_id = $1::uuid AND id = $2::uuid AND is_system = FALSE`,
+		role.TenantID, role.ID, role.Name, role.Description, now)
+	if err != nil {
+		return fmt.Errorf("authz role: update: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return bumpRevision(ctx, s.pool, role.TenantID, now)
+}
+
+func (s *RoleStore) DeleteRole(ctx context.Context, tenantID, roleID string, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `DELETE FROM roles WHERE tenant_id = $1::uuid AND id = $2::uuid AND is_system = FALSE`, tenantID, roleID)
+	if err != nil {
+		if isRolePGError(err, "23503") {
+			return domain.ErrConflict
+		}
+		return fmt.Errorf("authz role: delete: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return bumpRevision(ctx, s.pool, tenantID, now)
+}
+
+func (s *RoleStore) SetRolePermissions(ctx context.Context, tenantID, roleID string, permissionIDs []string, now time.Time) error {
+	conn := database.Conn(ctx, s.pool)
+	tag, err := conn.Exec(ctx, `UPDATE roles SET updated_at = $3 WHERE tenant_id = $1::uuid AND id = $2::uuid AND is_system = FALSE`, tenantID, roleID, now)
+	if err != nil {
+		return fmt.Errorf("authz role: touch permissions: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	if _, err := conn.Exec(ctx, `DELETE FROM role_permissions WHERE role_id = $1::uuid`, roleID); err != nil {
+		return fmt.Errorf("authz role: clear permissions: %w", err)
+	}
+	for _, permissionID := range permissionIDs {
+		if _, err := conn.Exec(ctx, `INSERT INTO role_permissions (role_id, permission_id)
+			VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, roleID, permissionID); err != nil {
+			if isRolePGError(err, "23503") {
+				return domain.ErrNotFound
+			}
+			return fmt.Errorf("authz role: set permission link: %w", err)
+		}
+	}
+	return bumpRevision(ctx, s.pool, tenantID, now)
+}
+
+func (s *RoleStore) ListBindings(ctx context.Context, tenantID, subjectID, roleID string, limit, offset int) ([]domain.RoleBinding, int64, error) {
+	query := `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid`
+	args := []any{tenantID}
+	if subjectID != "" {
+		args = append(args, subjectID)
+		query += fmt.Sprintf(` AND subject_id = $%d::uuid`, len(args))
+	}
+	if roleID != "" {
+		args = append(args, roleID)
+		query += fmt.Sprintf(` AND role_id = $%d::uuid`, len(args))
+	}
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, query, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("authz role: count bindings: %w", err)
+	}
+	listQuery := `SELECT id::text, tenant_id::text, subject_type, subject_id::text, role_id::text,
+		COALESCE(granted_by_user_id::text, ''), created_at FROM role_bindings WHERE tenant_id = $1::uuid`
+	listArgs := []any{tenantID}
+	if subjectID != "" {
+		listArgs = append(listArgs, subjectID)
+		listQuery += fmt.Sprintf(` AND subject_id = $%d::uuid`, len(listArgs))
+	}
+	if roleID != "" {
+		listArgs = append(listArgs, roleID)
+		listQuery += fmt.Sprintf(` AND role_id = $%d::uuid`, len(listArgs))
+	}
+	listArgs = append(listArgs, limit, offset)
+	listQuery += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(listArgs)-1, len(listArgs))
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, listQuery, listArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("authz role: list bindings: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.RoleBinding
+	for rows.Next() {
+		var binding domain.RoleBinding
+		if err := rows.Scan(&binding.ID, &binding.TenantID, &binding.SubjectType, &binding.SubjectID,
+			&binding.RoleID, &binding.GrantedByUserID, &binding.CreatedAt); err != nil {
+			return nil, 0, fmt.Errorf("authz role: scan binding: %w", err)
+		}
+		result = append(result, binding)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("authz role: binding rows: %w", err)
+	}
+	return result, total, nil
+}
+
+func (s *RoleStore) CreateBinding(ctx context.Context, binding domain.RoleBinding) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO role_bindings (
+		id, tenant_id, subject_type, subject_id, role_id, granted_by_user_id, created_at
+	) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, NULLIF($6, '')::uuid, $7)
+		ON CONFLICT (tenant_id, subject_type, subject_id, role_id) DO NOTHING`,
+		binding.ID, binding.TenantID, binding.SubjectType, binding.SubjectID, binding.RoleID, binding.GrantedByUserID, binding.CreatedAt)
+	if err != nil {
+		if isRolePGError(err, "23503") {
+			return domain.ErrNotFound
+		}
+		return fmt.Errorf("authz role: create binding: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrConflict
+	}
+	return bumpRevision(ctx, s.pool, binding.TenantID, binding.CreatedAt)
+}
+
+func (s *RoleStore) DeleteBinding(ctx context.Context, tenantID, bindingID string, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `DELETE FROM role_bindings WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantID, bindingID)
+	if err != nil {
+		return fmt.Errorf("authz role: delete binding: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return bumpRevision(ctx, s.pool, tenantID, now)
+}
+
+func (s *RoleStore) rolePermissionIDs(ctx context.Context, roleID string) ([]string, error) {
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT permission_id::text FROM role_permissions WHERE role_id = $1::uuid ORDER BY permission_id`, roleID)
+	if err != nil {
+		return nil, fmt.Errorf("authz role: list permissions: %w", err)
+	}
+	defer rows.Close()
+	var result []string
+	for rows.Next() {
+		var permissionID string
+		if err := rows.Scan(&permissionID); err != nil {
+			return nil, fmt.Errorf("authz role: scan permission id: %w", err)
+		}
+		result = append(result, permissionID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("authz role: permission rows: %w", err)
+	}
+	return result, nil
+}
+
+const roleSelect = `SELECT id::text, tenant_id::text, code, name, COALESCE(description, ''), is_system, created_at, updated_at
+	FROM roles`
+
+func scanRole(row interface{ Scan(...any) error }) (domain.Role, error) {
+	var role domain.Role
+	if err := row.Scan(&role.ID, &role.TenantID, &role.Code, &role.Name, &role.Description,
+		&role.IsSystem, &role.CreatedAt, &role.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Role{}, domain.ErrNotFound
+		}
+		return domain.Role{}, fmt.Errorf("authz role: scan: %w", err)
+	}
+	return role, nil
+}
+
+func isRolePGError(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
 func bumpRevision(ctx context.Context, pool *pgxpool.Pool, tenantID string, now time.Time) error {

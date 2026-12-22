@@ -32,6 +32,15 @@ type RoleStore interface {
 	FindByTenantCode(ctx context.Context, tenantID, code string) (domain.Role, error)
 	ValidateTenantRoles(ctx context.Context, tenantID string, roleIDs []string) error
 	BindInvitationRoles(ctx context.Context, invitationID, tenantID, userID, grantedBy string, now time.Time) error
+	ListRoles(ctx context.Context, tenantID string, limit, offset int) ([]domain.Role, int64, error)
+	FindRoleByID(ctx context.Context, tenantID, roleID string) (domain.Role, error)
+	CreateRole(ctx context.Context, role domain.Role, permissionIDs []string, now time.Time) error
+	UpdateRole(ctx context.Context, role domain.Role, now time.Time) error
+	DeleteRole(ctx context.Context, tenantID, roleID string, now time.Time) error
+	SetRolePermissions(ctx context.Context, tenantID, roleID string, permissionIDs []string, now time.Time) error
+	ListBindings(ctx context.Context, tenantID, subjectID, roleID string, limit, offset int) ([]domain.RoleBinding, int64, error)
+	CreateBinding(ctx context.Context, binding domain.RoleBinding) error
+	DeleteBinding(ctx context.Context, tenantID, bindingID string, now time.Time) error
 }
 
 type UserReader interface {
@@ -45,6 +54,7 @@ type PlatformAdminChecker interface {
 type CatalogReader interface {
 	FindPermission(ctx context.Context, permissionKey string) (applicationdomain.Permission, error)
 	FindResourceType(ctx context.Context, appID, key string) (applicationdomain.ResourceType, error)
+	FindPermissionsByIDs(ctx context.Context, ids []string) ([]applicationdomain.Permission, error)
 }
 
 type AuditWriter interface {

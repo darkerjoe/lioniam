@@ -296,6 +296,10 @@ func (s *Service) ListPermissions(ctx context.Context, appID string) ([]domain.P
 	return s.opts.Catalog.ListPermissions(ctx, appID)
 }
 
+func (s *Service) FindPermissionsByIDs(ctx context.Context, ids []string) ([]domain.Permission, error) {
+	return s.opts.Catalog.FindPermissionsByIDs(ctx, ids)
+}
+
 // AuthenticateClient 校验客户端身份；method 为 client_secret_basic / client_secret_post / none。
 func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret, method string) (domain.Application, error) {
 	app, err := s.opts.Apps.FindByID(ctx, clientID)

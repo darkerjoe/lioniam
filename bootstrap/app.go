@@ -178,6 +178,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
+	if err := registerAdminRoutes(app, runtimeAPI); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
 
 	oauthHandler := protocol.NewHandler(cfg.PublicURL, oauthService, signingKeys, cfg.SigningKeyAlg)
 	oauthHandler.CookieSecure = cfg.CookieSecure

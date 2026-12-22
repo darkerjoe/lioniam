@@ -91,7 +91,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		Name: "Runtime User Client", Slug: "runtime-user-" + suffix, ClientType: applicationdomain.ClientPublic,
 		TokenEndpointAuthMethod: applicationdomain.AuthMethodNone,
 		AllowedGrantTypes:       []string{"authorization_code"},
-		RedirectURIs:            []string{redirectURI}, AllowedScopes: []string{"iam.runtime"},
+		RedirectURIs:            []string{redirectURI}, AllowedScopes: []string{"iam.runtime", "iam.admin"},
 	})
 	if err != nil {
 		t.Fatalf("create user client: %v", err)
@@ -112,6 +112,10 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	resourceType := serviceApp.Slug + ".widget"
 	permissionKey := resourceType + ".read"
+	servicePermission, err := app.Apps.FindPermission(ctx, permissionKey)
+	if err != nil {
+		t.Fatalf("find service permission: %v", err)
+	}
 
 	verifier := "runtime-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
 	memberToken := issueUserAccessToken(t, app, member.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
@@ -125,6 +129,9 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("issue service token: %v", err)
 	}
 	serviceAccessToken := serviceToken.AccessToken
+	memberAdminToken := issueUserAccessTokenWithScope(t, app, member.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
+	tenantAdminAdminToken := issueUserAccessTokenWithScope(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
+	platformAdminAdminToken := issueUserAccessTokenWithScope(t, app, platformAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
 
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
@@ -214,6 +221,108 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("unexpected batch outcomes: %+v", decisions)
 	}
 
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("tenant admin me status = %d payload=%v", status, payload)
+	}
+	adminMe := dataObject(t, payload)
+	if adminMe["platform_admin"] != false || len(adminMe["tenants"].([]any)) != 1 {
+		t.Fatalf("unexpected tenant admin context: %+v", adminMe)
+	}
+	tenantEntry := tenantEntryFor(adminMe["tenants"], tenantA.ID)
+	if tenantEntry == nil || !containsAny(tenantEntry["permissions"], "iam.role.manage") {
+		t.Fatalf("tenant admin should have tenant role permissions: %+v", tenantEntry)
+	}
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", memberAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("non-admin me status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("platform admin me status = %d payload=%v", status, payload)
+	}
+	platformMe := dataObject(t, payload)
+	if platformMe["platform_admin"] != true || len(platformMe["tenants"].([]any)) < 2 || tenantEntryFor(platformMe["tenants"], tenantB.ID) == nil {
+		t.Fatalf("unexpected platform admin context: %+v", platformMe)
+	}
+
+	rolesURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/roles"
+	status, payload = apiJSON(t, http.MethodGet, rolesURL, tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("role list status = %d payload=%v", status, payload)
+	}
+	if _, ok := payload["meta"].(map[string]any); !ok {
+		t.Fatalf("role list missing pagination meta: %+v", payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, rolesURL, tenantAdminAdminToken, map[string]any{
+		"code": "reviewer_" + suffix, "name": "Runtime Reviewer", "permission_ids": []string{servicePermission.ID},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create custom role status = %d payload=%v", status, payload)
+	}
+	customRole := dataObject(t, payload)
+	customRoleID, _ := customRole["id"].(string)
+	if customRoleID == "" || customRole["is_system"] != false || !containsAny(customRole["permission_ids"], servicePermission.ID) {
+		t.Fatalf("unexpected custom role: %+v", customRole)
+	}
+	iamPermission, err := app.Apps.FindPermission(ctx, "iam.member.manage")
+	if err != nil {
+		t.Fatalf("find iam permission: %v", err)
+	}
+	status, _ = apiJSON(t, http.MethodPost, rolesURL, tenantAdminAdminToken, map[string]any{
+		"code": "bad_" + suffix, "name": "Bad Role", "permission_ids": []string{iamPermission.ID},
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("custom role with iam permission status = %d, want 403", status)
+	}
+	systemRole, err := app.Authz.FindRoleByCode(ctx, tenantA.ID, "tenant_admin")
+	if err != nil {
+		t.Fatalf("find system role: %v", err)
+	}
+	status, _ = apiJSON(t, http.MethodPatch, rolesURL+"/"+systemRole.ID, tenantAdminAdminToken, map[string]any{"name": "Renamed"})
+	if status != http.StatusForbidden {
+		t.Fatalf("system role update status = %d, want 403", status)
+	}
+	bindingsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/role-bindings"
+	status, payload = apiJSON(t, http.MethodPost, bindingsURL, tenantAdminAdminToken, map[string]any{
+		"subject_type": "user", "subject_id": member.ID, "role_id": customRoleID,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create role binding status = %d payload=%v", status, payload)
+	}
+	binding := dataObject(t, payload)
+	bindingID, _ := binding["id"].(string)
+	if bindingID == "" {
+		t.Fatalf("binding id missing: %+v", binding)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
+	})
+	if status != http.StatusOK || dataObject(t, payload)["allow"] != true || dataObject(t, payload)["reason"] != "role_permission" {
+		t.Fatalf("custom role permission should allow: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, bindingsURL+"?subject_id="+url.QueryEscape(member.ID), tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list role bindings status = %d payload=%v", status, payload)
+	}
+	if bindings, ok := payload["data"].([]any); !ok || len(bindings) < 1 {
+		t.Fatalf("expected custom role binding: %+v", payload)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, bindingsURL+"/"+bindingID, tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete role binding status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
+	})
+	if status != http.StatusOK || dataObject(t, payload)["allow"] != false || dataObject(t, payload)["reason"] != "no_matching_policy" {
+		t.Fatalf("role binding removal should deny: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, rolesURL+"/"+customRoleID, tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete custom role status = %d payload=%v", status, payload)
+	}
+
 	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revision status = %d payload=%v", status, payload)
@@ -279,9 +388,44 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != false {
 		t.Fatalf("ACL should be gone after delete: status=%d payload=%v", status, payload)
 	}
+	adminGrantsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/grants"
+	status, payload = apiJSON(t, http.MethodPost, adminGrantsURL, tenantAdminAdminToken, map[string]any{
+		"resource_type": resourceType, "resource_id": "widget-2", "subject_type": "user",
+		"subject_id": member.ID, "permission_key": permissionKey,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("admin create grant status = %d payload=%v", status, payload)
+	}
+	adminGrant := dataObject(t, payload)
+	adminGrantID, _ := adminGrant["id"].(string)
+	if adminGrantID == "" || adminGrant["granted_by_user_id"] != tenantAdmin.ID {
+		t.Fatalf("unexpected admin grant: %+v", adminGrant)
+	}
+	status, payload = apiJSON(t, http.MethodGet, adminGrantsURL, tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin list grants status = %d payload=%v", status, payload)
+	}
+	if grants, ok := payload["data"].([]any); !ok || len(grants) != 1 {
+		t.Fatalf("unexpected admin grants list: %+v", payload)
+	}
+	status, _ = apiJSON(t, http.MethodPost, adminGrantsURL, memberAdminToken, map[string]any{
+		"resource_type": resourceType, "resource_id": "widget-3", "subject_type": "user",
+		"subject_id": member.ID, "permission_key": permissionKey,
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("non-admin create grant status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, adminGrantsURL+"/"+adminGrantID, tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin delete grant status = %d payload=%v", status, payload)
+	}
 }
 
 func issueUserAccessToken(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier string) string {
+	return issueUserAccessTokenWithScope(t, app, email, password, clientID, redirectURI, verifier, "iam.runtime")
+}
+
+func issueUserAccessTokenWithScope(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier, scope string) string {
 	t.Helper()
 	ctx := context.Background()
 	login, err := app.Auth.Login(ctx, identityservice.LoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
@@ -290,7 +434,7 @@ func issueUserAccessToken(t *testing.T, app *Application, email, password, clien
 	}
 	challenge := crypto.PKCEChallengeS256(verifier)
 	authorizeResult, err := app.OAuthSvc.Authorize(ctx, oauthservice.AuthorizeInput{
-		ClientID: clientID, RedirectURI: redirectURI, ResponseType: "code", Scope: "iam.runtime",
+		ClientID: clientID, RedirectURI: redirectURI, ResponseType: "code", Scope: scope,
 		State: "runtime-state", CodeChallenge: challenge, CodeChallengeMethod: "S256",
 	}, login.SessionToken)
 	if err != nil {
@@ -349,6 +493,20 @@ func dataObject(t *testing.T, payload map[string]any) map[string]any {
 		t.Fatalf("response data is not an object: %+v", payload)
 	}
 	return data
+}
+
+func tenantEntryFor(value any, tenantID string) map[string]any {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if ok && entry["tenant_id"] == tenantID {
+			return entry
+		}
+	}
+	return nil
 }
 
 func containsAny(value any, target string) bool {

@@ -60,6 +60,58 @@ func (s *AccessStore) ListActiveTenants(ctx context.Context, userID string) ([]s
 	return tenantIDs, homeTenantID, nil
 }
 
+func (s *AccessStore) ListAdminAccess(ctx context.Context, userID string, platformAdmin bool) ([]domain.TenantAccess, error) {
+	query := `SELECT t.id::text, t.name, p.permission_key
+		FROM memberships m
+		JOIN tenants t ON t.id = m.tenant_id
+		JOIN role_bindings rb ON rb.tenant_id = m.tenant_id AND rb.subject_type = 'user' AND rb.subject_id = m.user_id
+		JOIN role_permissions rp ON rp.role_id = rb.role_id
+		JOIN permissions p ON p.id = rp.permission_id
+		JOIN applications a ON a.app_id = p.app_id AND a.is_system = TRUE
+		WHERE m.user_id = $1::uuid AND m.status = 'active' AND t.status = 'active'
+		GROUP BY t.id, t.name, p.permission_key
+		ORDER BY t.name ASC, t.id ASC, p.permission_key ASC`
+	if platformAdmin {
+		query = `SELECT t.id::text, t.name, COALESCE(p.permission_key, '')
+			FROM tenants t
+			LEFT JOIN permissions p ON p.app_id = (SELECT app_id FROM applications WHERE is_system = TRUE ORDER BY app_id LIMIT 1)
+			WHERE t.status = 'active'
+			ORDER BY t.name ASC, t.id ASC, p.permission_key ASC`
+	}
+	var rows pgx.Rows
+	var err error
+	if platformAdmin {
+		rows, err = database.Conn(ctx, s.pool).Query(ctx, query)
+	} else {
+		rows, err = database.Conn(ctx, s.pool).Query(ctx, query, userID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("authz access: list admin access: %w", err)
+	}
+	defer rows.Close()
+	index := map[string]int{}
+	var result []domain.TenantAccess
+	for rows.Next() {
+		var tenantID, name, permission string
+		if err := rows.Scan(&tenantID, &name, &permission); err != nil {
+			return nil, fmt.Errorf("authz access: scan admin access: %w", err)
+		}
+		position, exists := index[tenantID]
+		if !exists {
+			position = len(result)
+			index[tenantID] = position
+			result = append(result, domain.TenantAccess{TenantID: tenantID, Name: name})
+		}
+		if permission != "" {
+			result[position].Permissions = append(result[position].Permissions, permission)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("authz access: admin access rows: %w", err)
+	}
+	return result, nil
+}
+
 func (s *AccessStore) TenantActive(ctx context.Context, tenantID string) (bool, error) {
 	var exists bool
 	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT EXISTS (
@@ -170,6 +222,14 @@ func (s *AccessStore) ListGrants(ctx context.Context, filter domain.GrantFilter)
 		query += fmt.Sprintf(` AND rg.resource_id = $%d`, len(args))
 	}
 	query += ` ORDER BY rg.created_at DESC, rg.id DESC`
+	if filter.Limit > 0 {
+		args = append(args, filter.Limit)
+		query += fmt.Sprintf(` LIMIT $%d`, len(args))
+		if filter.Offset > 0 {
+			args = append(args, filter.Offset)
+			query += fmt.Sprintf(` OFFSET $%d`, len(args))
+		}
+	}
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("authz access: list grants: %w", err)
@@ -187,6 +247,32 @@ func (s *AccessStore) ListGrants(ctx context.Context, filter domain.GrantFilter)
 		return nil, fmt.Errorf("authz access: grant rows: %w", err)
 	}
 	return result, nil
+}
+
+func (s *AccessStore) CountGrants(ctx context.Context, filter domain.GrantFilter) (int64, error) {
+	query := `SELECT COUNT(*) FROM resource_grants rg JOIN permissions p ON p.permission_key = rg.permission_key WHERE 1 = 1`
+	var args []any
+	if filter.TenantID != "" {
+		args = append(args, filter.TenantID)
+		query += fmt.Sprintf(` AND rg.tenant_id = $%d::uuid`, len(args))
+	}
+	if filter.AppID != "" {
+		args = append(args, filter.AppID)
+		query += fmt.Sprintf(` AND p.app_id = $%d::uuid`, len(args))
+	}
+	if filter.ResourceType != "" {
+		args = append(args, filter.ResourceType)
+		query += fmt.Sprintf(` AND rg.resource_type = $%d`, len(args))
+	}
+	if filter.ResourceID != "" {
+		args = append(args, filter.ResourceID)
+		query += fmt.Sprintf(` AND rg.resource_id = $%d`, len(args))
+	}
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, query, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("authz access: count grants: %w", err)
+	}
+	return total, nil
 }
 
 const grantSelect = `SELECT id::text, tenant_id::text, resource_type, resource_id, subject_type, subject_id::text,

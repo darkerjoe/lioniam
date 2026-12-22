@@ -73,10 +73,13 @@ type GrantFilter struct {
 	AppID        string
 	ResourceType string
 	ResourceID   string
+	Limit        int
+	Offset       int
 }
 
 type AccessRepository interface {
 	ListActiveTenants(ctx context.Context, userID string) (tenantIDs []string, homeTenantID string, err error)
+	ListAdminAccess(ctx context.Context, userID string, platformAdmin bool) ([]TenantAccess, error)
 	TenantActive(ctx context.Context, tenantID string) (bool, error)
 	HasRolePermission(ctx context.Context, tenantID, userID, permissionKey string) (bool, error)
 	HasResourceGrant(ctx context.Context, tenantID, resourceType, resourceID, userID, permissionKey string, now time.Time) (bool, error)
@@ -86,4 +89,5 @@ type AccessRepository interface {
 	FindGrantByID(ctx context.Context, grantID string) (ResourceGrant, error)
 	DeleteGrant(ctx context.Context, grantID string) error
 	ListGrants(ctx context.Context, filter GrantFilter) ([]ResourceGrant, error)
+	CountGrants(ctx context.Context, filter GrantFilter) (int64, error)
 }

@@ -126,3 +126,61 @@ func registerRuntimeRoutes(app *liongo.App, api *authzinterfaces.API) error {
 	}
 	return nil
 }
+
+func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
+	if api == nil {
+		return nil
+	}
+	actions := map[string]core.DispatchHandler{
+		"admin.me":                       api.AdminMe,
+		"admin.roles.collection":         api.AdminRolesCollection,
+		"admin.roles.item":               api.AdminRoleItem,
+		"admin.roles.permissions":        api.AdminRolePermissions,
+		"admin.role_bindings.collection": api.AdminBindingsCollection,
+		"admin.role_bindings.item":       api.AdminBindingItem,
+		"admin.grants.collection":        api.AdminGrantsCollection,
+		"admin.grants.item":              api.AdminGrantItem,
+	}
+	for name, handler := range actions {
+		if err := app.RegisterAction(name, handler); err != nil {
+			return err
+		}
+	}
+	routes := []*core.RouteSpec{
+		{RouteName: "admin.me", ActionName: "admin.me", Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/me"},
+		{
+			RouteName: "admin.roles.collection", ActionName: "admin.roles.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/tenants/{tenant_id}/roles",
+		},
+		{
+			RouteName: "admin.roles.item", ActionName: "admin.roles.item",
+			Protocols: []string{"http"}, Operations: []string{"GET", "PATCH", "DELETE"}, Target: "/v1/admin/tenants/{tenant_id}/roles/{role_id}",
+		},
+		{
+			RouteName: "admin.roles.permissions", ActionName: "admin.roles.permissions",
+			Protocols: []string{"http"}, Operations: []string{"PUT"}, Target: "/v1/admin/tenants/{tenant_id}/roles/{role_id}/permissions",
+		},
+		{
+			RouteName: "admin.role_bindings.collection", ActionName: "admin.role_bindings.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/tenants/{tenant_id}/role-bindings",
+		},
+		{
+			RouteName: "admin.role_bindings.item", ActionName: "admin.role_bindings.item",
+			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/admin/tenants/{tenant_id}/role-bindings/{binding_id}",
+		},
+		{
+			RouteName: "admin.grants.collection", ActionName: "admin.grants.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/tenants/{tenant_id}/grants",
+		},
+		{
+			RouteName: "admin.grants.item", ActionName: "admin.grants.item",
+			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/admin/tenants/{tenant_id}/grants/{grant_id}",
+		},
+	}
+	for _, route := range routes {
+		if err := app.RegisterRoute(route); err != nil {
+			return err
+		}
+	}
+	return nil
+}

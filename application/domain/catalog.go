@@ -57,5 +57,6 @@ type CatalogRepository interface {
 	ListResourceTypes(ctx context.Context, appID string) ([]ResourceType, error)
 	CreatePermission(ctx context.Context, permission Permission) error
 	FindPermission(ctx context.Context, permissionKey string) (Permission, error)
+	FindPermissionsByIDs(ctx context.Context, ids []string) ([]Permission, error)
 	ListPermissions(ctx context.Context, appID string) ([]Permission, error)
 }

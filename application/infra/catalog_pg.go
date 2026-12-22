@@ -106,6 +106,29 @@ func (s *CatalogStore) FindPermission(ctx context.Context, permissionKey string)
 	return permission, nil
 }
 
+func (s *CatalogStore) FindPermissionsByIDs(ctx context.Context, ids []string) ([]domain.Permission, error) {
+	if len(ids) == 0 {
+		return []domain.Permission{}, nil
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, app_id::text, permission_key,
+		resource_type, action, COALESCE(description, ''), created_at FROM permissions
+		WHERE id = ANY($1::uuid[]) ORDER BY permission_key`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("application catalog: find permissions by ids: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.Permission
+	for rows.Next() {
+		var item domain.Permission
+		if err := rows.Scan(&item.ID, &item.AppID, &item.PermissionKey, &item.ResourceType,
+			&item.Action, &item.Description, &item.CreatedAt); err != nil {
+			return nil, fmt.Errorf("application catalog: scan permission: %w", err)
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
 func (s *CatalogStore) ListPermissions(ctx context.Context, appID string) ([]domain.Permission, error) {
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, app_id::text, permission_key,
 		resource_type, action, COALESCE(description, ''), created_at FROM permissions

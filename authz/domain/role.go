@@ -16,17 +16,39 @@ import (
 	"time"
 )
 
-// ErrNotFound 表示角色不存在。
+// ErrNotFound 表示角色/绑定/资源不存在。
 var ErrNotFound = errors.New("authz: not found")
+
+var (
+	ErrForbidden = errors.New("authz: forbidden")
+	ErrConflict  = errors.New("authz: conflict")
+)
 
 // Role 是租户内角色。
 type Role struct {
-	ID          string
+	ID            string
+	TenantID      string
+	Code          string
+	Name          string
+	Description   string
+	IsSystem      bool
+	PermissionIDs []string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type RoleBinding struct {
+	ID              string
+	TenantID        string
+	SubjectType     string
+	SubjectID       string
+	RoleID          string
+	GrantedByUserID string
+	CreatedAt       time.Time
+}
+
+type TenantAccess struct {
 	TenantID    string
-	Code        string
 	Name        string
-	Description string
-	IsSystem    bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	Permissions []string
 }

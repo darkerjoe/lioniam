@@ -266,8 +266,12 @@ func (a *API) fail(err error) core.Reply {
 		return response.Fail(http.StatusBadRequest, 43005, "权限键或资源类型未登记")
 	case errors.Is(err, authzdomain.ErrGrantNotFound):
 		return response.Fail(http.StatusNotFound, 44004, "资源授权不存在或参数不匹配")
-	case errors.Is(err, authzdomain.ErrGrantConflict):
-		return response.Fail(http.StatusConflict, 44003, "资源授权已存在")
+	case errors.Is(err, authzdomain.ErrGrantConflict), errors.Is(err, authzdomain.ErrConflict):
+		return response.Fail(http.StatusConflict, 44003, "资源已存在或冲突")
+	case errors.Is(err, authzdomain.ErrForbidden):
+		return response.Fail(http.StatusForbidden, 40300, "无权限执行该操作")
+	case errors.Is(err, authzdomain.ErrNotFound):
+		return response.Fail(http.StatusNotFound, 40400, "资源不存在")
 	default:
 		return response.Fail(http.StatusBadRequest, 40000, "请求参数无效")
 	}
@@ -364,9 +368,14 @@ func decisionResponse(decision authzdomain.Decision) map[string]any {
 }
 
 func grantResponse(grant authzdomain.ResourceGrant) map[string]any {
+	var grantedBy any
+	if grant.GrantedByUserID != "" {
+		grantedBy = grant.GrantedByUserID
+	}
 	return map[string]any{
 		"id": grant.ID, "tenant_id": grant.TenantID, "resource_type": grant.ResourceType,
 		"resource_id": grant.ResourceID, "subject_type": grant.SubjectType, "subject_id": grant.SubjectID,
-		"permission_key": grant.PermissionKey, "expires_at": grant.ExpiresAt, "created_at": grant.CreatedAt,
+		"permission_key": grant.PermissionKey, "granted_by_user_id": grantedBy,
+		"expires_at": grant.ExpiresAt, "created_at": grant.CreatedAt,
 	}
 }
