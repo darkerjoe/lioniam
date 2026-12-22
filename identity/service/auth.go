@@ -103,6 +103,58 @@ func New(opts Options) (*AuthService, error) {
 	return &AuthService{opts: opts}, nil
 }
 
+// BootstrapActiveUser 创建已激活用户与密码凭据，仅供运维 CLI/引导使用，不暴露 HTTP。
+func (s *AuthService) BootstrapActiveUser(ctx context.Context, email, displayName, password string) (domain.User, error) {
+	normalized, err := normalizeEmail(email)
+	if err != nil {
+		return domain.User{}, err
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = displayNameFromEmail(normalized)
+	}
+	if count := utf8.RuneCountInString(displayName); count < 1 || count > 100 {
+		return domain.User{}, domain.ErrBadRequest("display name must be 1-100 characters")
+	}
+	if err := crypto.ValidatePassword(password); err != nil {
+		return domain.User{}, domain.ErrBadRequest(err.Error())
+	}
+	if _, err := s.opts.Users.FindByEmail(ctx, normalized); err == nil {
+		return domain.User{}, domain.ErrEmailConflict()
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return domain.User{}, domain.ErrInternal(err)
+	}
+	now := s.now()
+	userID, err := ids.New()
+	if err != nil {
+		return domain.User{}, domain.ErrInternal(err)
+	}
+	credentialID, err := ids.New()
+	if err != nil {
+		return domain.User{}, domain.ErrInternal(err)
+	}
+	passwordHash, err := crypto.HashPassword(password)
+	if err != nil {
+		return domain.User{}, domain.ErrInternal(err)
+	}
+	user := domain.User{
+		ID: userID, Email: normalized, EmailVerifiedAt: &now, DisplayName: displayName,
+		Status: domain.UserActive, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Users.Create(txCtx, user); err != nil {
+			return err
+		}
+		return s.opts.Credentials.Upsert(txCtx, domain.Credential{
+			ID: credentialID, UserID: userID, Type: "password", SecretHash: passwordHash,
+			Status: "active", CreatedAt: now, UpdatedAt: now,
+		})
+	}); err != nil {
+		return domain.User{}, err
+	}
+	return user, nil
+}
+
 // RegisterInput 是注册申请输入。
 type RegisterInput struct {
 	Email             string
@@ -237,11 +289,19 @@ type ApproveRegistrationInput struct {
 	ReviewerUserID string
 }
 
+// ApproveRegistrationResult 是审核通过结果；ActivationToken 仅供受信运维/测试使用，不通过 HTTP 返回。
+type ApproveRegistrationResult struct {
+	RequestID       string
+	UserID          string
+	ActivationToken string
+}
+
 // ApproveRegistration 审核通过注册申请并发送激活邮件。
 // 说明：租户成员/角色绑定由后续多租户接入流程补齐；本用例先完成平台账号激活闭环。
-func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegistrationInput) error {
+func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegistrationInput) (ApproveRegistrationResult, error) {
 	now := s.now()
-	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+	var result ApproveRegistrationResult
+	err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		request, err := s.opts.Registrations.FindByID(txCtx, input.RequestID)
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
@@ -297,9 +357,17 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			return err
 		}
 		link := s.link("/activate", token)
-		return s.enqueueEmail(txCtx, request.Email, "激活你的 LionIAM 账号",
-			fmt.Sprintf("请在 %s 内打开链接设置密码并激活账号：%s", s.opts.ActivationTTL, link), request.ID)
+		if err := s.enqueueEmail(txCtx, request.Email, "激活你的 LionIAM 账号",
+			fmt.Sprintf("请在 %s 内打开链接设置密码并激活账号：%s", s.opts.ActivationTTL, link), request.ID); err != nil {
+			return err
+		}
+		result = ApproveRegistrationResult{RequestID: request.ID, UserID: user.ID, ActivationToken: token}
+		return nil
 	})
+	if err != nil {
+		return ApproveRegistrationResult{}, err
+	}
+	return result, nil
 }
 
 // RejectRegistration 拒绝注册申请。

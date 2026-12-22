@@ -250,5 +250,6 @@ type RegistrationRepository interface {
 	Create(ctx context.Context, request RegistrationRequest) error
 	FindByID(ctx context.Context, id string) (RegistrationRequest, error)
 	FindLatestOpenByEmail(ctx context.Context, email string) (RegistrationRequest, error)
+	FindPendingReviewByEmail(ctx context.Context, email string) (RegistrationRequest, error)
 	Update(ctx context.Context, request RegistrationRequest) error
 }

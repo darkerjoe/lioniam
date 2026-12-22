@@ -7,7 +7,7 @@
 // +----------------------------------------------------------------------
 // | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
 // +----------------------------------------------------------------------
-// | Description: 运维 CLI 骨架（M1：version / gen-key）
+// | Description: 运维 CLI（version / gen-key / M2 引导与审核命令）
 // +----------------------------------------------------------------------
 package main
 
@@ -23,7 +23,7 @@ import (
 	"os"
 )
 
-const version = "0.1.0-m1"
+const version = "0.2.0-m2"
 
 func main() {
 	if err := run(); err != nil {
@@ -34,7 +34,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite> [flags]")
 		return nil
 	}
 	switch os.Args[1] {
@@ -43,6 +43,16 @@ func run() error {
 		return nil
 	case "gen-key":
 		return genKey(os.Args[2:])
+	case "bootstrap-admin":
+		return bootstrapAdmin(os.Args[2:])
+	case "create-tenant":
+		return createTenant(os.Args[2:])
+	case "approve-registration":
+		return approveRegistration(os.Args[2:])
+	case "reject-registration":
+		return rejectRegistration(os.Args[2:])
+	case "invite":
+		return inviteUser(os.Args[2:])
 	default:
 		return fmt.Errorf("unknown command %q", os.Args[1])
 	}

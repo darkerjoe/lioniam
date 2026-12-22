@@ -73,7 +73,16 @@ go run ./cmd/lioniam-worker
 # 运维 CLI：版本与签名密钥生成
 go run ./cmd/lioniam-admin version
 go run ./cmd/lioniam-admin gen-key -out ./secrets/signing-key.pem -alg RS256
+
+# M2 运维 CLI（需要 LIONIAM_DB_DSN；-print-link 仅在 development/test 输出）
+go run ./cmd/lioniam-admin bootstrap-admin -email admin@example.com -password "..." -display-name "Platform Admin"
+go run ./cmd/lioniam-admin create-tenant -name Acme -slug acme
+go run ./cmd/lioniam-admin approve-registration -email user@example.com -reviewer-email admin@example.com -print-link
+go run ./cmd/lioniam-admin reject-registration -email user@example.com -reviewer-email admin@example.com -reason "..."
+go run ./cmd/lioniam-admin invite -tenant-id <uuid> -email user@example.com -invited-by admin@example.com -print-link
 ```
+
+`approve-registration`/`reject-registration` 要求 reviewer 是 `platform_admins` 成员；`-print-link` 是本地开发便利开关，生产环境请配置 SMTP 并依赖 Worker 发信。
 
 最小可用端点：
 
@@ -155,12 +164,13 @@ CI 还包含：
 - `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；服务层测试覆盖注册激活与重置流程；
 - 租户/成员/邀请仓储与用例：租户创建、邀请创建、邀请令牌接受与成员关系；`/v1/auth/activate` 同时接受审核激活令牌和邀请令牌；
 - Worker 处理 `email.send` Outbox 事件（log/SMTP）；
+- `lioniam-admin` 运维命令：`bootstrap-admin`、`create-tenant`、`approve-registration`、`reject-registration`、`invite`；
 - `web/auth` 真实表单 + API 客户端；Playwright 通过路由 mock 验证登录 CSRF/注册页面（4 passed）。
 
 **M2 尚未完成（下一批）：**
 
-- 审核/邀请/租户成员的管理接口（Admin API 在 M4；当前审核仅服务/测试层）；
-- 邀请的管理入口（Admin API/CLI）、租户角色绑定与多租户注册接入；
+- 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
+- 租户角色绑定、邀请目标角色落地与多租户注册接入；
 - 登录限流、审计事件记录、`/v1/auth/flow`（依赖 M3 授权请求）；
 - 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
 - 真实数据库集成测试进入 CI。

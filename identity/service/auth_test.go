@@ -197,6 +197,15 @@ func (f *fakeRegistrations) FindLatestOpenByEmail(_ context.Context, email strin
 	return domain.RegistrationRequest{}, domain.ErrNotFound
 }
 
+func (f *fakeRegistrations) FindPendingReviewByEmail(_ context.Context, email string) (domain.RegistrationRequest, error) {
+	for _, request := range f.byID {
+		if request.Email == email && request.Status == domain.RegistrationPendingReview {
+			return request, nil
+		}
+	}
+	return domain.RegistrationRequest{}, domain.ErrNotFound
+}
+
 func (f *fakeRegistrations) Update(_ context.Context, request domain.RegistrationRequest) error {
 	f.byID[request.ID] = request
 	return nil
@@ -257,7 +266,7 @@ func TestRegistrationToLoginFlow(t *testing.T) {
 		t.Fatalf("status after verify = %s", registrations.byID[registered.RequestID].Status)
 	}
 
-	if err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
+	if _, err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
 		t.Fatalf("ApproveRegistration: %v", err)
 	}
 	activationToken := tokenFromEmail(t, outbox.lastEmail())
@@ -363,7 +372,7 @@ func TestPasswordResetFlow(t *testing.T) {
 	if _, err := svc.VerifyEmail(ctx, tokenFromEmail(t, outbox.lastEmail())); err != nil {
 		t.Fatalf("VerifyEmail: %v", err)
 	}
-	if err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
+	if _, err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
 		t.Fatalf("ApproveRegistration: %v", err)
 	}
 	if err := svc.Activate(ctx, tokenFromEmail(t, outbox.lastEmail()), "first valid password"); err != nil {

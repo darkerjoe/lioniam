@@ -82,6 +82,13 @@ func (s *RegistrationStore) FindLatestOpenByEmail(ctx context.Context, email str
 	return scanRegistration(row)
 }
 
+// FindPendingReviewByEmail 查找邮箱待审核的注册申请。
+func (s *RegistrationStore) FindPendingReviewByEmail(ctx context.Context, email string) (domain.RegistrationRequest, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT `+registrationColumns+` FROM user_registration_requests
+		WHERE email = $1 AND status = 'pending_review' ORDER BY created_at DESC LIMIT 1`, email)
+	return scanRegistration(row)
+}
+
 // Update 更新注册申请可变字段。
 func (s *RegistrationStore) Update(ctx context.Context, request domain.RegistrationRequest) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE user_registration_requests SET
