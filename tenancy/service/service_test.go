@@ -1,0 +1,192 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	"github.com/darkerjoe/lioniam/platform/clock"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/tenancy/domain"
+)
+
+type fakeTx struct{}
+
+func (fakeTx) WithTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
+type fakeOutbox struct {
+	events []auditdomain.OutboxEvent
+}
+
+func (f *fakeOutbox) Enqueue(_ context.Context, event auditdomain.OutboxEvent) error {
+	f.events = append(f.events, event)
+	return nil
+}
+
+type fakeTenants struct {
+	byID map[string]domain.Tenant
+}
+
+func (f *fakeTenants) Create(_ context.Context, tenant domain.Tenant) error {
+	f.byID[tenant.ID] = tenant
+	return nil
+}
+
+func (f *fakeTenants) FindByID(_ context.Context, id string) (domain.Tenant, error) {
+	tenant, ok := f.byID[id]
+	if !ok {
+		return domain.Tenant{}, domain.ErrNotFound
+	}
+	return tenant, nil
+}
+
+func (f *fakeTenants) FindBySlug(_ context.Context, slug string) (domain.Tenant, error) {
+	for _, tenant := range f.byID {
+		if tenant.Slug == slug {
+			return tenant, nil
+		}
+	}
+	return domain.Tenant{}, domain.ErrNotFound
+}
+
+type fakeMemberships struct {
+	items []domain.Membership
+}
+
+func (f *fakeMemberships) Create(_ context.Context, membership domain.Membership) error {
+	f.items = append(f.items, membership)
+	return nil
+}
+
+func (f *fakeMemberships) HasActiveMembership(_ context.Context, userID string) (bool, error) {
+	for _, membership := range f.items {
+		if membership.UserID == userID && membership.Status == domain.MembershipActive {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeMemberships) FindByTenantUser(_ context.Context, tenantID, userID string) (domain.Membership, error) {
+	for _, membership := range f.items {
+		if membership.TenantID == tenantID && membership.UserID == userID {
+			return membership, nil
+		}
+	}
+	return domain.Membership{}, domain.ErrNotFound
+}
+
+type fakeInvitations struct {
+	byID        map[string]domain.Invitation
+	invitedRole []string
+}
+
+func (f *fakeInvitations) Create(_ context.Context, invitation domain.Invitation) error {
+	f.byID[invitation.ID] = invitation
+	return nil
+}
+
+func (f *fakeInvitations) FindPendingByTokenHash(_ context.Context, tokenHash string, now time.Time) (domain.Invitation, error) {
+	for _, invitation := range f.byID {
+		if invitation.TokenHash == tokenHash && invitation.Status == domain.InvitationPending && invitation.ExpiresAt.After(now) {
+			return invitation, nil
+		}
+	}
+	return domain.Invitation{}, domain.ErrNotFound
+}
+
+func (f *fakeInvitations) FindPendingByTenantEmail(_ context.Context, tenantID, email string) (domain.Invitation, error) {
+	for _, invitation := range f.byID {
+		if invitation.TenantID == tenantID && invitation.Email == email && invitation.Status == domain.InvitationPending {
+			return invitation, nil
+		}
+	}
+	return domain.Invitation{}, domain.ErrNotFound
+}
+
+func (f *fakeInvitations) CreateRoleLinks(_ context.Context, _ string, roleIDs []string) error {
+	f.invitedRole = append(f.invitedRole, roleIDs...)
+	return nil
+}
+
+func (f *fakeInvitations) Accept(_ context.Context, invitationID, userID string, now time.Time) error {
+	invitation, ok := f.byID[invitationID]
+	if !ok || invitation.Status != domain.InvitationPending {
+		return domain.ErrNotFound
+	}
+	invitation.Status = domain.InvitationAccepted
+	invitation.AcceptedByUserID = userID
+	invitation.AcceptedAt = &now
+	f.byID[invitationID] = invitation
+	return nil
+}
+
+type fakeUsers struct {
+	emails map[string]bool
+}
+
+func (f *fakeUsers) ExistsByEmail(_ context.Context, email string) (bool, error) {
+	return f.emails[email], nil
+}
+
+func TestInviteAndAcceptCreatesMembership(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	invitations := &fakeInvitations{byID: map[string]domain.Invitation{}}
+	memberships := &fakeMemberships{}
+	outbox := &fakeOutbox{}
+	svc, err := New(Options{
+		Tenants:       &fakeTenants{byID: map[string]domain.Tenant{}},
+		Memberships:   memberships,
+		Invitations:   invitations,
+		Users:         &fakeUsers{emails: map[string]bool{}},
+		Tx:            fakeTx{},
+		Outbox:        outbox,
+		Clock:         clock.Fixed{At: now},
+		AuthUIBaseURL: "https://iam.example.com/auth",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tenant, err := svc.CreateTenant(ctx, CreateTenantInput{Name: "Acme", Slug: "acme"})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	result, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: "new@example.com", InvitedByUserID: "admin-1"})
+	if err != nil {
+		t.Fatalf("Invite: %v", err)
+	}
+	if result.Token == "" || result.InvitationID == "" {
+		t.Fatalf("unexpected invite result: %+v", result)
+	}
+	if len(outbox.events) != 1 || outbox.events[0].EventType != auditdomain.EventEmailSend {
+		t.Fatalf("unexpected outbox events: %+v", outbox.events)
+	}
+	var payload auditdomain.EmailSendPayload
+	if err := json.Unmarshal(outbox.events[0].Payload, &payload); err != nil {
+		t.Fatalf("email payload: %v", err)
+	}
+	if !strings.Contains(payload.Text, "token="+result.Token) {
+		t.Fatalf("invitation link missing token: %q", payload.Text)
+	}
+
+	invitation, err := svc.FindPendingByTokenHash(ctx, crypto.HashToken(result.Token), now)
+	if err != nil {
+		t.Fatalf("FindPendingByTokenHash: %v", err)
+	}
+	if err := svc.AcceptInvitation(ctx, invitation, "user-1", now); err != nil {
+		t.Fatalf("AcceptInvitation: %v", err)
+	}
+	if len(memberships.items) != 1 {
+		t.Fatalf("memberships = %d, want 1", len(memberships.items))
+	}
+	if membership := memberships.items[0]; !membership.IsHome || membership.TenantID != tenant.ID || membership.UserID != "user-1" {
+		t.Fatalf("unexpected membership: %+v", membership)
+	}
+	if invitations.byID[invitation.ID].Status != domain.InvitationAccepted {
+		t.Fatalf("invitation status = %s", invitations.byID[invitation.ID].Status)
+	}
+}

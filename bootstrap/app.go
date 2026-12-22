@@ -24,6 +24,7 @@ import (
 	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
+	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,6 +39,7 @@ type Application struct {
 	Metrics  *liongo.MetricsRegistry
 	Services *ddd.Registry
 	Auth     *identityservice.AuthService
+	Tenancy  *tenancyservice.Service
 	cfg      config.Config
 }
 
@@ -60,7 +62,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		pool = opened
 	}
 
-	authService, err := newAuthService(pool, cfg)
+	tenancyService, err := newTenancyService(pool, cfg)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	authService, err := newAuthService(pool, cfg, tenancyService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -118,6 +127,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		Metrics:  metrics,
 		Services: newServiceRegistry(),
 		Auth:     authService,
+		Tenancy:  tenancyService,
 		cfg:      cfg,
 	}, nil
 }

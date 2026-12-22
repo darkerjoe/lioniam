@@ -1,0 +1,249 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 租户、成员与邀请用例服务（M2）
+// +----------------------------------------------------------------------
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/mail"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	"github.com/darkerjoe/lioniam/platform/clock"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/platform/ids"
+	"github.com/darkerjoe/lioniam/tenancy/domain"
+)
+
+// TxManager 是事务边界接口。
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(context.Context) error) error
+}
+
+// Outbox 是事务性 Outbox 写入接口。
+type Outbox interface {
+	Enqueue(ctx context.Context, event auditdomain.OutboxEvent) error
+}
+
+// UserDirectory 用于在发出邀请前检查邮箱是否已是用户。
+type UserDirectory interface {
+	ExistsByEmail(ctx context.Context, email string) (bool, error)
+}
+
+// Options 是租户服务依赖。
+type Options struct {
+	Tenants     domain.TenantRepository
+	Memberships domain.MembershipRepository
+	Invitations domain.InvitationRepository
+	Users       UserDirectory
+	Tx          TxManager
+	Outbox      Outbox
+	Clock       clock.Clock
+
+	AuthUIBaseURL string
+	InvitationTTL time.Duration
+}
+
+// Service 编排租户创建与邀请用例。
+type Service struct {
+	opts Options
+}
+
+// New 创建租户服务。
+func New(opts Options) (*Service, error) {
+	if opts.Tenants == nil || opts.Memberships == nil || opts.Invitations == nil {
+		return nil, fmt.Errorf("tenancy service: repositories are required")
+	}
+	if opts.Tx == nil || opts.Outbox == nil {
+		return nil, fmt.Errorf("tenancy service: transaction manager and outbox are required")
+	}
+	if opts.Clock == nil {
+		opts.Clock = clock.System{}
+	}
+	if opts.InvitationTTL <= 0 {
+		opts.InvitationTTL = 7 * 24 * time.Hour
+	}
+	if strings.TrimSpace(opts.AuthUIBaseURL) == "" {
+		return nil, fmt.Errorf("tenancy service: AuthUIBaseURL is required")
+	}
+	return &Service{opts: opts}, nil
+}
+
+// CreateTenantInput 是创建租户输入。
+type CreateTenantInput struct {
+	Name string
+	Slug string
+}
+
+// CreateTenant 创建租户。
+func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (domain.Tenant, error) {
+	name := strings.TrimSpace(input.Name)
+	slug := strings.ToLower(strings.TrimSpace(input.Slug))
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		return domain.Tenant{}, fmt.Errorf("tenant name must be 1-100 characters")
+	}
+	if slug == "" || len(slug) > 64 {
+		return domain.Tenant{}, fmt.Errorf("tenant slug must be 1-64 characters")
+	}
+	id, err := ids.New()
+	if err != nil {
+		return domain.Tenant{}, err
+	}
+	now := s.now()
+	tenant := domain.Tenant{
+		ID: id, Name: name, Slug: slug, Status: domain.TenantActive,
+		Settings: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		return s.opts.Tenants.Create(txCtx, tenant)
+	}); err != nil {
+		return domain.Tenant{}, err
+	}
+	return tenant, nil
+}
+
+// InviteInput 是邀请输入。
+type InviteInput struct {
+	TenantID        string
+	Email           string
+	InvitedByUserID string
+}
+
+// InviteResult 是邀请结果；Token 仅用于生成邮件/开发期人工转发。
+type InviteResult struct {
+	InvitationID string
+	Token        string
+	ExpiresAt    time.Time
+}
+
+// Invite 创建一次性租户邀请并写入 Outbox 邮件。
+func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, error) {
+	email, err := normalizeEmail(input.Email)
+	if err != nil {
+		return InviteResult{}, err
+	}
+	now := s.now()
+	tenant, err := s.opts.Tenants.FindByID(ctx, input.TenantID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return InviteResult{}, fmt.Errorf("tenant not found")
+		}
+		return InviteResult{}, err
+	}
+	if tenant.Status != domain.TenantActive {
+		return InviteResult{}, fmt.Errorf("tenant is not active")
+	}
+	if s.opts.Users != nil {
+		exists, err := s.opts.Users.ExistsByEmail(ctx, email)
+		if err != nil {
+			return InviteResult{}, err
+		}
+		if exists {
+			return InviteResult{}, fmt.Errorf("email is already registered")
+		}
+	}
+	if _, err := s.opts.Invitations.FindPendingByTenantEmail(ctx, tenant.ID, email); err == nil {
+		return InviteResult{}, fmt.Errorf("an active invitation already exists for this email")
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return InviteResult{}, err
+	}
+	rawToken, err := crypto.RandomToken()
+	if err != nil {
+		return InviteResult{}, err
+	}
+	id, err := ids.New()
+	if err != nil {
+		return InviteResult{}, err
+	}
+	invitation := domain.Invitation{
+		ID: id, TenantID: tenant.ID, Email: email, TokenHash: crypto.HashToken(rawToken),
+		Status: domain.InvitationPending, InvitedByUserID: input.InvitedByUserID,
+		ExpiresAt: now.Add(s.opts.InvitationTTL), CreatedAt: now,
+	}
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Invitations.Create(txCtx, invitation); err != nil {
+			return err
+		}
+		link := strings.TrimRight(s.opts.AuthUIBaseURL, "/") + "/activate?token=" + url.QueryEscape(rawToken)
+		eventID, err := ids.New()
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(auditdomain.EmailSendPayload{
+			To: []string{email}, Subject: "邀请你加入 LionIAM",
+			Text: fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, s.opts.InvitationTTL, link),
+		})
+		if err != nil {
+			return err
+		}
+		return s.opts.Outbox.Enqueue(txCtx, auditdomain.OutboxEvent{
+			ID: eventID, EventType: auditdomain.EventEmailSend,
+			AggregateType: "invitation", AggregateID: invitation.ID,
+			Payload: payload, AvailableAt: s.now(),
+		})
+	}); err != nil {
+		return InviteResult{}, err
+	}
+	return InviteResult{InvitationID: invitation.ID, Token: rawToken, ExpiresAt: invitation.ExpiresAt}, nil
+}
+
+// FindPendingByTokenHash 查询待接受邀请。
+func (s *Service) FindPendingByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.Invitation, error) {
+	return s.opts.Invitations.FindPendingByTokenHash(ctx, tokenHash, now)
+}
+
+// AcceptInvitation 消费邀请并创建成员关系。
+// 邀请中携带的角色（invitation_roles）在角色/绑定管理接入后一并落地；当前只创建成员关系。
+func (s *Service) AcceptInvitation(ctx context.Context, invitation domain.Invitation, userID string, now time.Time) error {
+	if invitation.ID == "" {
+		return domain.ErrNotFound
+	}
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Invitations.Accept(txCtx, invitation.ID, userID, now); err != nil {
+			return err
+		}
+		hasHome, err := s.opts.Memberships.HasActiveMembership(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		membershipID, err := ids.New()
+		if err != nil {
+			return err
+		}
+		return s.opts.Memberships.Create(txCtx, domain.Membership{
+			ID: membershipID, TenantID: invitation.TenantID, UserID: userID,
+			Status: domain.MembershipActive, IsHome: !hasHome, JoinedAt: &now,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	})
+}
+
+func (s *Service) now() time.Time {
+	return s.opts.Clock.Now().UTC()
+}
+
+func normalizeEmail(raw string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" || strings.ContainsAny(value, "\r\n") {
+		return "", fmt.Errorf("invalid email")
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Address != value || !strings.Contains(value, "@") {
+		return "", fmt.Errorf("invalid email")
+	}
+	return value, nil
+}

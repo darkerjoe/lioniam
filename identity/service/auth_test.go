@@ -10,6 +10,8 @@ import (
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/identity/domain"
 	"github.com/darkerjoe/lioniam/platform/clock"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
 type fakeTx struct{}
@@ -285,6 +287,69 @@ func TestRegistrationToLoginFlow(t *testing.T) {
 	}
 	if _, err := svc.Login(ctx, LoginInput{Identifier: "alice@example.com", Password: "wrong password"}); err == nil {
 		t.Fatal("wrong password should fail")
+	}
+}
+
+type fakeInvitationService struct {
+	invitation     tenancydomain.Invitation
+	acceptedUserID string
+}
+
+func (f *fakeInvitationService) FindPendingByTokenHash(_ context.Context, tokenHash string, now time.Time) (tenancydomain.Invitation, error) {
+	if tokenHash != crypto.HashToken("invitation-token") || f.invitation.Status != tenancydomain.InvitationPending || !f.invitation.ExpiresAt.After(now) {
+		return tenancydomain.Invitation{}, tenancydomain.ErrNotFound
+	}
+	return f.invitation, nil
+}
+
+func (f *fakeInvitationService) AcceptInvitation(_ context.Context, invitation tenancydomain.Invitation, userID string, now time.Time) error {
+	if invitation.ID != f.invitation.ID {
+		return tenancydomain.ErrNotFound
+	}
+	f.acceptedUserID = userID
+	f.invitation.Status = tenancydomain.InvitationAccepted
+	f.invitation.AcceptedByUserID = userID
+	f.invitation.AcceptedAt = &now
+	return nil
+}
+
+func TestActivateWithInvitationToken(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	outbox := &fakeOutbox{}
+	users := &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}}
+	credentials := &fakeCredentials{byUser: map[string]domain.Credential{}}
+	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
+	tokens := &fakeTokens{byHash: map[string]domain.OneTimeToken{}}
+	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{}}
+	invitations := &fakeInvitationService{invitation: tenancydomain.Invitation{
+		ID: "inv-1", TenantID: "tenant-1", Email: "invited@example.com",
+		Status: tenancydomain.InvitationPending, ExpiresAt: now.Add(time.Hour),
+	}}
+	svc, err := New(Options{
+		Users: users, Credentials: credentials, Sessions: sessions,
+		Tokens: tokens, Registrations: registrations, Tx: fakeTx{}, Outbox: outbox,
+		Invitations: invitations, Clock: clock.Fixed{At: now},
+		AuthUIBaseURL: "https://iam.example.com/auth",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := svc.Activate(ctx, "invitation-token", "invited user password"); err != nil {
+		t.Fatalf("Activate invitation: %v", err)
+	}
+	user, err := users.FindByEmail(ctx, "invited@example.com")
+	if err != nil {
+		t.Fatalf("find invited user: %v", err)
+	}
+	if user.Status != domain.UserActive || user.DisplayName != "invited" {
+		t.Fatalf("unexpected invited user: %+v", user)
+	}
+	if len(credentials.byUser) != 1 {
+		t.Fatalf("credentials created = %d, want 1", len(credentials.byUser))
+	}
+	if invitations.acceptedUserID != user.ID {
+		t.Fatalf("accepted user = %q, want %q", invitations.acceptedUserID, user.ID)
 	}
 }
 

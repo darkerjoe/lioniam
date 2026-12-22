@@ -27,6 +27,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/ids"
+	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
 // TxManager 是事务边界接口。
@@ -39,6 +40,12 @@ type Outbox interface {
 	Enqueue(ctx context.Context, event auditdomain.OutboxEvent) error
 }
 
+// InvitationService 是邀请接受端口；实现位于 tenancy 上下文。
+type InvitationService interface {
+	FindPendingByTokenHash(ctx context.Context, tokenHash string, now time.Time) (tenancydomain.Invitation, error)
+	AcceptInvitation(ctx context.Context, invitation tenancydomain.Invitation, userID string, now time.Time) error
+}
+
 // Options 是认证服务依赖。
 type Options struct {
 	Users         domain.UserRepository
@@ -48,6 +55,7 @@ type Options struct {
 	Registrations domain.RegistrationRepository
 	Tx            TxManager
 	Outbox        Outbox
+	Invitations   InvitationService
 	Clock         clock.Clock
 
 	AuthUIBaseURL        string
@@ -328,6 +336,9 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 		token, err := s.opts.Tokens.Consume(txCtx, tokenHash, domain.TokenRegistrationActivation, now)
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
+				if s.opts.Invitations != nil {
+					return s.activateInvitation(txCtx, tokenHash, password, now)
+				}
 				return domain.ErrTokenInvalid()
 			}
 			return err
@@ -381,6 +392,66 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 		}
 		return nil
 	})
+}
+
+// activateInvitation 接受租户邀请：创建激活用户、凭据、成员关系。
+func (s *AuthService) activateInvitation(ctx context.Context, tokenHash, password string, now time.Time) error {
+	invitation, err := s.opts.Invitations.FindPendingByTokenHash(ctx, tokenHash, now)
+	if err != nil {
+		if errors.Is(err, tenancydomain.ErrNotFound) {
+			return domain.ErrTokenInvalid()
+		}
+		return err
+	}
+	if _, err := s.opts.Users.FindByEmail(ctx, invitation.Email); err == nil {
+		return domain.ErrEmailConflict()
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	userID, err := ids.New()
+	if err != nil {
+		return err
+	}
+	passwordHash, err := crypto.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	credentialID, err := ids.New()
+	if err != nil {
+		return err
+	}
+	user := domain.User{
+		ID: userID, Email: invitation.Email, EmailVerifiedAt: &now,
+		DisplayName: displayNameFromEmail(invitation.Email), Status: domain.UserActive,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.opts.Users.Create(ctx, user); err != nil {
+		return err
+	}
+	if err := s.opts.Credentials.Upsert(ctx, domain.Credential{
+		ID: credentialID, UserID: userID, Type: "password", SecretHash: passwordHash,
+		Status: "active", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return err
+	}
+	if err := s.opts.Invitations.AcceptInvitation(ctx, invitation, userID, now); err != nil {
+		if errors.Is(err, tenancydomain.ErrNotFound) {
+			return domain.ErrTokenInvalid()
+		}
+		return err
+	}
+	return nil
+}
+
+func displayNameFromEmail(email string) string {
+	local := strings.SplitN(email, "@", 2)[0]
+	if local == "" {
+		return "User"
+	}
+	if utf8.RuneCountInString(local) > 100 {
+		return string([]rune(local)[:100])
+	}
+	return local
 }
 
 // LoginInput 是登录输入。

@@ -7,17 +7,24 @@
 // +----------------------------------------------------------------------
 // | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
 // +----------------------------------------------------------------------
-// | Description: DDD 用例服务注册表与认证服务装配
+// | Description: 用例服务装配（身份、租户、邀请）
 // +----------------------------------------------------------------------
 package bootstrap
 
 import (
+	"context"
+	"errors"
+
 	"github.com/darkerjoe/liongo/ddd"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
+	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
+	tenancyinfra "github.com/darkerjoe/lioniam/tenancy/infra"
+	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -26,7 +33,7 @@ func newServiceRegistry() *ddd.Registry {
 	return ddd.NewRegistry()
 }
 
-func newAuthService(pool *pgxpool.Pool, cfg config.Config) (*identityservice.AuthService, error) {
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identityservice.InvitationService) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -38,8 +45,40 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config) (*identityservice.Aut
 		Registrations:      identityinfra.NewRegistrationStore(pool),
 		Tx:                 database.NewTxManager(pool),
 		Outbox:             auditinfra.NewOutboxStore(pool),
+		Invitations:        invitations,
 		AuthUIBaseURL:      cfg.AuthUIBaseURL,
 		SessionIdleTTL:     cfg.SessionIdleTTL,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
 	})
+}
+
+func newTenancyService(pool *pgxpool.Pool, cfg config.Config) (*tenancyservice.Service, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return tenancyservice.New(tenancyservice.Options{
+		Tenants:       tenancyinfra.NewTenantStore(pool),
+		Memberships:   tenancyinfra.NewMembershipStore(pool),
+		Invitations:   tenancyinfra.NewInvitationStore(pool),
+		Users:         &userDirectory{users: identityinfra.NewUserStore(pool)},
+		Tx:            database.NewTxManager(pool),
+		Outbox:        auditinfra.NewOutboxStore(pool),
+		Clock:         clock.System{},
+		AuthUIBaseURL: cfg.AuthUIBaseURL,
+	})
+}
+
+type userDirectory struct {
+	users *identityinfra.UserStore
+}
+
+func (d *userDirectory) ExistsByEmail(ctx context.Context, email string) (bool, error) {
+	_, err := d.users.FindByEmail(ctx, email)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, identitydomain.ErrNotFound) {
+		return false, nil
+	}
+	return false, err
 }

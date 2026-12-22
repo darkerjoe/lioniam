@@ -611,7 +611,7 @@ components:
       properties:
         token:
           type: string
-          description: 审核通过后的激活一次性令牌。
+          description: 激活一次性令牌：审核通过后的激活令牌，或租户邀请令牌。
         password:
           type: string
           format: password
@@ -2988,7 +2988,7 @@ paths:
       operationId: activate
       summary: 激活账号并设置密码
       description: |
-        审核通过后通过一次性令牌激活账号并设置密码。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        通过一次性令牌激活账号并设置密码。令牌可为审核通过的激活令牌或租户邀请令牌；邀请激活同时创建成员关系。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
         错误码示例：40000、41004（激活令牌无效/过期/已使用）、41005（状态冲突）、
         40300（CSRF 失败）、42900、50000。
       security: []
