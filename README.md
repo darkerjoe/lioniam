@@ -234,7 +234,10 @@ pnpm exec playwright test tests/admin-real.spec.ts
 CI 还包含：
 
 - **PostgreSQL 16 迁移门禁**：`postgres:16` service container 上执行 `migrate up → down → up`；
+- **Go 漏洞扫描**：`govulncheck` v1.11.0；
+- **Go 静态安全扫描**：`gosec` v2.31.0；
 - **前端 Lint**：`pnpm lint`（ESLint 9 flat config）；
+- **前端依赖审计**：`pnpm audit`（含 devDependencies）；
 - **前端 E2E**：安装 Playwright Chromium 后运行 `pnpm test:e2e`。
 
 > 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
