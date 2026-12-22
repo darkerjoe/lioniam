@@ -22,6 +22,8 @@ import (
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	oauthinfra "github.com/darkerjoe/lioniam/oauth/infra"
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
@@ -57,6 +59,13 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identitys
 		LoginMaxFailures:   cfg.LoginMaxFailures,
 		LoginWindow:        cfg.LoginWindow,
 	})
+}
+
+func newOAuthFlowService(pool *pgxpool.Pool) (*oauthservice.FlowService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return oauthservice.NewFlowService(oauthinfra.NewFlowStore(pool))
 }
 
 func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {

@@ -161,7 +161,7 @@ CI 还包含：
 - 身份、租户、应用、OAuth、授权、审计表的完整迁移骨架（`0002`–`0009`）；
 - PBKDF2 密码哈希/校验/策略（与 identity 模块编码格式兼容）、事务上下文；
 - 注册申请→邮箱验证→审核→激活、登录/会话/登出、密码重置领域与用例服务；
-- `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；服务层测试覆盖注册激活与重置流程；
+- `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；`/v1/auth/flow` 返回授权请求品牌/scopes/登录态；服务层测试覆盖注册激活与重置流程；
 - 租户/成员/邀请仓储与用例：租户创建、邀请创建、邀请令牌接受与成员关系；`/v1/auth/activate` 同时接受审核激活令牌和邀请令牌；
 - 租户创建预置 `tenant_admin` 系统角色与租户级权限，邀请可携带角色并在接受时转换为 `role_bindings`；注册审核禁止自审；
 - Worker 处理 `email.send` Outbox 事件（log/SMTP）；
@@ -173,9 +173,9 @@ CI 还包含：
 
 - 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
 - 多租户注册审核（目标租户成员/角色联动）与角色管理接口；
-- `/v1/auth/flow`（依赖 M3 授权请求）；注册/重置/邀请的进一步限流与审计覆盖；
+- 前端使用 flow 品牌字段；注册/重置/邀请的进一步限流与审计覆盖；
 - 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
-- 真实数据库集成测试进入 CI。
+- 认证前端真实后端浏览器 E2E。
 
 **尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
 

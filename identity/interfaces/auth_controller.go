@@ -23,6 +23,7 @@ import (
 	"github.com/darkerjoe/liongo/mvc"
 	"github.com/darkerjoe/lioniam/identity/domain"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 )
 
@@ -35,6 +36,7 @@ const (
 // AuthController 是 /v1/auth/* 的 MVC 控制器。
 type AuthController struct {
 	Service            *identityservice.AuthService
+	FlowService        *oauthservice.FlowService
 	CookieSecure       bool
 	SessionAbsoluteTTL time.Duration
 }
@@ -64,15 +66,37 @@ func (c *AuthController) Session(ctx *mvc.Context) error {
 	return c.ok(ctx, data)
 }
 
-// Flow 返回授权流程上下文（OAuth 请求接入在 M3 完成；M2 不伪造流程数据）。
+// Flow 返回授权流程上下文；只暴露受控品牌字段与当前登录状态。
 func (c *AuthController) Flow(ctx *mvc.Context) error {
-	if c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
+	if c.FlowService == nil {
+		return c.fail(ctx, domain.ErrUnavailable("oauth flow service unavailable"))
 	}
-	if strings.TrimSpace(ctx.Query("request_id")) == "" {
+	requestID := strings.TrimSpace(ctx.Query("request_id"))
+	if requestID == "" {
 		return c.fail(ctx, domain.ErrBadRequest("request_id is required"))
 	}
-	return c.fail(ctx, &domain.Error{Code: 41004, HTTPStatus: http.StatusNotFound, Message: "authorization request not found"})
+	flow, err := c.FlowService.Get(ctx.Request.Ctx(), requestID, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, oauthservice.ErrFlowNotFound) {
+			return c.fail(ctx, &domain.Error{Code: 41004, HTTPStatus: http.StatusNotFound, Message: "authorization request not found"})
+		}
+		return c.fail(ctx, domain.ErrInternal(err))
+	}
+	loggedIn := false
+	if token := c.sessionToken(ctx); token != "" && c.Service != nil {
+		if _, err := c.Service.CurrentSession(ctx.Request.Ctx(), token); err == nil {
+			loggedIn = true
+		}
+	}
+	return c.ok(ctx, map[string]any{
+		"request_id": flow.RequestID,
+		"app": map[string]any{
+			"app_id": flow.AppID, "slug": flow.AppSlug, "name": flow.AppName, "branding": flow.Branding,
+		},
+		"scopes":     flow.Scopes,
+		"logged_in":  loggedIn,
+		"expires_at": flow.ExpiresAt.Format(time.RFC3339Nano),
+	})
 }
 
 // Login 校验密码并建立 IAM 会话。

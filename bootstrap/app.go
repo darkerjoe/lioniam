@@ -23,6 +23,7 @@ import (
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
@@ -42,6 +43,7 @@ type Application struct {
 	Auth     *identityservice.AuthService
 	Tenancy  *tenancyservice.Service
 	Authz    *authzservice.Service
+	Flow     *oauthservice.FlowService
 	cfg      config.Config
 }
 
@@ -85,8 +87,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
+	flowService, err := newOAuthFlowService(pool)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
+		FlowService:        flowService,
 		CookieSecure:       cfg.CookieSecure,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
 	}
@@ -138,6 +148,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		Auth:     authService,
 		Tenancy:  tenancyService,
 		Authz:    authzService,
+		Flow:     flowService,
 		cfg:      cfg,
 	}, nil
 }
