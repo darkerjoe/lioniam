@@ -298,13 +298,21 @@ CI 还包含：
 
 ## 验证记录
 
+一键验证（仓库根目录）：
+
+```powershell
+.\verify-local.bat
+```
+
+脚本会自动运行后端测试/race/vet/build、临时 PostgreSQL 集成测试、SDK 测试和前端 lint/typecheck/build/E2E。说明见 [15-本地验证一页通](<C:/doc-workspace/lioniam/15-本地验证一页通.md>)。
+
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
 - 真实 PostgreSQL OAuth 集成测试（授权码 + PKCE、令牌、刷新轮换/复用、Client Credentials、自省、撤销、UserInfo、Logout、JWKS、redirect/PKCE/response_type/scope 负向用例）通过；
 - 真实 PostgreSQL 应用接入集成测试（申请→审批/拒绝、禁止自审、资源类型/权限目录、secret 创建/退役/撤销、审计事件）通过；
 - 签名密钥轮换集成测试（register→activate→JWKS 多密钥→签名新 kid→retire 后旧 kid 不可校验）通过；
-- `pnpm test:e2e` 5 passed + 3 skipped（认证前端 mock 与 `iam-admin` PKCE 回调 mock）；管理后台真实 OAuth 登录/登出 E2E 1 passed；
+- `pnpm test:e2e` 6 passed + 4 skipped（认证前端 mock、`iam-admin` 登录与后台主流程）；真实后端 E2E 需配置环境后执行；
 - 真实后端认证 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
 - Runtime/Admin 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL；管理员上下文、角色/绑定管理与权限限制；管理 ACL；应用创建/更新/启停、凭据生命周期、目录登记、接入申请审批/拒绝；审计查询与平台管理员授予/撤销；用户启停与注册审核/跨租户拒绝；租户创建/更新、成员添加/角色替换/移除、邀请创建/撤销；authorize 决策审计）通过；
