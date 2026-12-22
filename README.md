@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 功能实现与本地验证完成**（远端 CI 待确认）：M1、M2 已完成；M3 已落地 OAuth 客户端与凭据管理、应用接入申请与权限目录、授权码 + PKCE、刷新轮换、Client Credentials、发现文档/JWKS、签名密钥轮换、introspection/revocation/userinfo/logout，以及 `web/admin` 的 `iam-admin` OAuth PKCE 登录壳。Admin/Runtime API、角色 ACL、Go SDK 与部署编排在 M4 及以后。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 第一批已落地 authz 引擎（资源 ACL、策略版本、平台管理员语义）与 Runtime API（resolve/authorize/authorize:batch/revision/grants）。Admin API、Go SDK、`web/admin` 业务管理页面与部署编排继续推进。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -130,6 +130,7 @@ go run ./cmd/lioniam-admin list-signing-keys
 - `GET /.well-known/openid-configuration`、`GET /oauth2/jwks` → 发现文档与 JWKS
 - `GET /oauth2/authorize`、`POST /oauth2/token` → 授权码 + PKCE、刷新轮换、Client Credentials
 - `POST /oauth2/introspect`、`POST /oauth2/revoke`、`GET/POST /oauth2/userinfo`、`GET/POST /oauth2/logout`
+- Runtime API（Bearer 令牌 + `iam.runtime`）：`POST /v1/principals/resolve`、`POST /v1/authz/authorize`、`POST /v1/authz/authorize:batch`、`GET /v1/authz/revision`、`POST/GET /v1/grants`、`DELETE /v1/grants/{grant_id}`
 
 无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
@@ -262,8 +263,18 @@ CI 还包含：
 
 - 当前签名密钥私钥仍通过 `signing_keys.key_ref` 指向 PEM 文件，KMS/密钥材料加密存储尚未接入；
 - 过期 `oauth_authorize_requests`、`authorization_codes`、`refresh_tokens` 的清理任务尚未实现；
-- 新提交的远端 CI 结果待确认；
-- Admin/Runtime API（含应用接入申请 HTTP 入口、Admin 管理与角色 ACL）在 M4 实现，Go SDK 与部署编排在后续里程碑。
+- Admin API（含应用接入申请 HTTP 入口、Admin 管理与角色 ACL）在 M4 实现，Go SDK 与部署编排在后续里程碑。
+
+**M4 进行中（第一批）：**
+
+- authz 领域/仓储：`Principal`、`Decision`、`resource_grants`、`authz_revisions`、平台管理员语义；
+- Principal resolve、角色权限/资源 ACL 决策、授权判定默认拒绝与平台管理员显式租户判定；
+- Runtime API：`/v1/principals/resolve`、`/v1/authz/authorize`、`/v1/authz/authorize:batch`、`/v1/authz/revision`、`/v1/grants` 与 `/v1/grants/{grant_id}`；
+- Runtime Bearer 认证与 subject_type/scope 边界；`/v1/grants` 仅接受服务令牌并校验应用目录归属；
+- ACL 创建/删除与策略版本递增同事务并写审计；角色绑定/邀请角色绑定递增策略版本；
+- 真实 PostgreSQL Runtime 集成测试覆盖 Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本与资源 ACL 生命周期。
+
+**M4 尚未完成：** Admin API、角色/绑定/ACL 管理接口、`/v1/admin/me`、平台管理员授予/撤销接口、authorize 决策审计、Go SDK 与 `core.Authorizer` 适配器、`web/admin` 业务页面、越权/并发/审计系统测试。
 
 ## 验证记录
 
@@ -276,5 +287,6 @@ CI 还包含：
 - `pnpm test:e2e` 5 passed + 3 skipped（认证前端 mock 与 `iam-admin` PKCE 回调 mock）；管理后台真实 OAuth 登录/登出 E2E 1 passed；
 - 真实后端认证 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
-- 远端 CI 对 M2 提交已确认全绿；M3 新提交待确认。
+- Runtime 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL）通过；
+- 远端 CI 对 M3 提交已确认全绿；M4 新提交待确认。
 - 本地配置样例见 `deploy/config.example.env`。

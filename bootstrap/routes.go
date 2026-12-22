@@ -18,6 +18,7 @@ import (
 
 	"github.com/darkerjoe/liongo"
 	"github.com/darkerjoe/liongo/core"
+	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	"github.com/darkerjoe/lioniam/platform/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -65,6 +66,57 @@ func registerRoutes(app *liongo.App, pool *pgxpool.Pool) error {
 			Protocols:  []string{"http"},
 			Operations: []string{"GET"},
 			Target:     "/readyz",
+		},
+	}
+	for _, route := range routes {
+		if err := app.RegisterRoute(route); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func registerRuntimeRoutes(app *liongo.App, api *authzinterfaces.API) error {
+	if api == nil {
+		return nil
+	}
+	actions := map[string]core.DispatchHandler{
+		"principals.resolve":    api.Resolve,
+		"authz.authorize":       api.Authorize,
+		"authz.authorize.batch": api.AuthorizeBatch,
+		"authz.revision":        api.Revision,
+		"grants.collection":     api.GrantsCollection,
+		"grants.delete":         api.DeleteGrant,
+	}
+	for name, handler := range actions {
+		if err := app.RegisterAction(name, handler); err != nil {
+			return err
+		}
+	}
+	routes := []*core.RouteSpec{
+		{
+			RouteName: "runtime.principal.resolve", ActionName: "principals.resolve",
+			Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/principals/resolve",
+		},
+		{
+			RouteName: "runtime.authz.authorize", ActionName: "authz.authorize",
+			Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/authz/authorize",
+		},
+		{
+			RouteName: "runtime.authz.authorize.batch", ActionName: "authz.authorize.batch",
+			Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/authz/authorize:batch",
+		},
+		{
+			RouteName: "runtime.authz.revision", ActionName: "authz.revision",
+			Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/authz/revision",
+		},
+		{
+			RouteName: "runtime.grants.collection", ActionName: "grants.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/grants",
+		},
+		{
+			RouteName: "runtime.grants.delete", ActionName: "grants.delete",
+			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/grants/{grant_id}",
 		},
 	}
 	for _, route := range routes {

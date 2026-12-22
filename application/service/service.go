@@ -277,6 +277,25 @@ func (s *Service) FindBySlug(ctx context.Context, slug string) (domain.Applicati
 	return s.opts.Apps.FindBySlug(ctx, slug)
 }
 
+func (s *Service) FindPermission(ctx context.Context, permissionKey string) (domain.Permission, error) {
+	return s.opts.Catalog.FindPermission(ctx, permissionKey)
+}
+
+func (s *Service) FindResourceType(ctx context.Context, appID, key string) (domain.ResourceType, error) {
+	if _, err := uuid.Parse(appID); err != nil {
+		return domain.ResourceType{}, domain.ErrNotFound
+	}
+	return s.opts.Catalog.FindResourceType(ctx, appID, key)
+}
+
+func (s *Service) ListResourceTypes(ctx context.Context, appID string) ([]domain.ResourceType, error) {
+	return s.opts.Catalog.ListResourceTypes(ctx, appID)
+}
+
+func (s *Service) ListPermissions(ctx context.Context, appID string) ([]domain.Permission, error) {
+	return s.opts.Catalog.ListPermissions(ctx, appID)
+}
+
 // AuthenticateClient 校验客户端身份；method 为 client_secret_basic / client_secret_post / none。
 func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret, method string) (domain.Application, error) {
 	app, err := s.opts.Apps.FindByID(ctx, clientID)

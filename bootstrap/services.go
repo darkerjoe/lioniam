@@ -125,7 +125,16 @@ func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {
 	if pool == nil {
 		return nil, nil
 	}
-	return authzservice.New(authzinfra.NewRoleStore(pool))
+	return authzservice.NewWithOptions(authzservice.AccessOptions{
+		Roles:          authzinfra.NewRoleStore(pool),
+		Access:         authzinfra.NewAccessStore(pool),
+		Users:          identityinfra.NewUserStore(pool),
+		PlatformAdmins: authzinfra.NewPlatformAdminStore(pool),
+		Catalog:        applicationinfra.NewCatalogStore(pool),
+		Audit:          auditinfra.NewAuditStore(pool),
+		Tx:             database.NewTxManager(pool),
+		Clock:          clock.System{},
+	})
 }
 
 func newTenancyService(pool *pgxpool.Pool, cfg config.Config, roles tenancyservice.RoleService) (*tenancyservice.Service, error) {

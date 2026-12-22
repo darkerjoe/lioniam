@@ -205,6 +205,29 @@ func (s *OAuthService) authenticateClient(ctx context.Context, clientID, clientS
 	return app, nil
 }
 
+type AccessToken struct {
+	SubjectID   string
+	SubjectType string
+	ClientID    string
+	Scope       string
+	Claims      jwt.MapClaims
+}
+
+func (s *OAuthService) VerifyAccessToken(ctx context.Context, raw string) (AccessToken, error) {
+	claims, err := s.parseAccessToken(ctx, raw)
+	if err != nil {
+		return AccessToken{}, &OAuthError{Code: "invalid_token", Description: "access token is invalid or expired", Status: http.StatusUnauthorized}
+	}
+	token := AccessToken{
+		SubjectID: claimString(claims, "sub"), SubjectType: claimString(claims, "subject_type"),
+		ClientID: claimString(claims, "client_id"), Scope: claimString(claims, "scope"), Claims: claims,
+	}
+	if token.SubjectID == "" || token.SubjectType == "" || token.ClientID == "" {
+		return AccessToken{}, &OAuthError{Code: "invalid_token", Description: "access token has invalid claims", Status: http.StatusUnauthorized}
+	}
+	return token, nil
+}
+
 func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)

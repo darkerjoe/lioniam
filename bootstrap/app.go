@@ -20,6 +20,7 @@ import (
 	"github.com/darkerjoe/liongo"
 	"github.com/darkerjoe/liongo/ddd"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
@@ -129,6 +130,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
+	var runtimeAPI *authzinterfaces.API
+	if authzService != nil && oauthService != nil {
+		runtimeAPI = &authzinterfaces.API{Service: authzService, Tokens: oauthService}
+	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
 		FlowService:        flowService,
@@ -162,6 +167,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 
 	if err := registerRoutes(app, pool); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	if err := registerRuntimeRoutes(app, runtimeAPI); err != nil {
 		if pool != nil {
 			pool.Close()
 		}

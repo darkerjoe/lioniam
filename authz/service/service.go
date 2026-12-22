@@ -16,7 +16,11 @@ import (
 	"fmt"
 	"time"
 
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/authz/domain"
+	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
+	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/ids"
 )
 
@@ -30,17 +34,61 @@ type RoleStore interface {
 	BindInvitationRoles(ctx context.Context, invitationID, tenantID, userID, grantedBy string, now time.Time) error
 }
 
-// Service 编排租户角色种子与邀请角色绑定。
-type Service struct {
-	roles RoleStore
+type UserReader interface {
+	FindByID(ctx context.Context, id string) (identitydomain.User, error)
 }
 
-// New 创建 authz 服务。
+type PlatformAdminChecker interface {
+	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
+}
+
+type CatalogReader interface {
+	FindPermission(ctx context.Context, permissionKey string) (applicationdomain.Permission, error)
+	FindResourceType(ctx context.Context, appID, key string) (applicationdomain.ResourceType, error)
+}
+
+type AuditWriter interface {
+	Record(ctx context.Context, event auditdomain.AuditEvent) error
+}
+
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(context.Context) error) error
+}
+
+type AccessOptions struct {
+	Roles          RoleStore
+	Access         domain.AccessRepository
+	Users          UserReader
+	PlatformAdmins PlatformAdminChecker
+	Catalog        CatalogReader
+	Audit          AuditWriter
+	Tx             TxManager
+	Clock          clock.Clock
+}
+
+// Service 编排租户角色、授权判定与资源 ACL 用例。
+type Service struct {
+	roles RoleStore
+	opts  AccessOptions
+}
+
+// New 创建仅具备租户角色能力的 authz 服务。
 func New(roles RoleStore) (*Service, error) {
 	if roles == nil {
 		return nil, fmt.Errorf("authz service: role store is required")
 	}
-	return &Service{roles: roles}, nil
+	return &Service{roles: roles, opts: AccessOptions{Roles: roles}}, nil
+}
+
+// NewWithOptions 创建完整 authz 服务（角色、判定、资源 ACL、审计）。
+func NewWithOptions(opts AccessOptions) (*Service, error) {
+	if opts.Roles == nil || opts.Access == nil || opts.Users == nil || opts.PlatformAdmins == nil || opts.Catalog == nil {
+		return nil, fmt.Errorf("authz service: roles, access, users, platform admin and catalog are required")
+	}
+	if opts.Clock == nil {
+		opts.Clock = clock.System{}
+	}
+	return &Service{roles: opts.Roles, opts: opts}, nil
 }
 
 // ProvisionTenant 为租户创建 tenant_admin 系统角色与租户级权限。
@@ -62,6 +110,10 @@ func (s *Service) ProvisionTenant(ctx context.Context, tenantID string, now time
 // AssignMemberRole 将租户默认 member 角色绑定给用户。
 func (s *Service) AssignMemberRole(ctx context.Context, tenantID, userID, grantedBy string, now time.Time) error {
 	return s.roles.AssignRoleByCode(ctx, tenantID, userID, "member", grantedBy, now)
+}
+
+func (s *Service) AssignRoleByCode(ctx context.Context, tenantID, userID, code, grantedBy string) error {
+	return s.roles.AssignRoleByCode(ctx, tenantID, userID, code, grantedBy, s.now())
 }
 
 // ValidateTenantRoles 校验角色属于租户。

@@ -1,0 +1,365 @@
+package bootstrap
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
+	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
+	"github.com/darkerjoe/lioniam/platform/config"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/platform/ids"
+	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
+)
+
+func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
+	dsn := os.Getenv("LIONIAM_TEST_DB_DSN")
+	if dsn == "" {
+		t.Skip("LIONIAM_TEST_DB_DSN is not set")
+	}
+	keyPath := writeTestSigningKey(t)
+	cfg := config.Config{
+		Env: "development", HTTPAddr: "127.0.0.1:0", PublicURL: "http://issuer.test",
+		APIAudience: "lioniam-api", AuthUIBaseURL: "http://127.0.0.1:5182/auth",
+		DBDSN: dsn, DBMaxConns: 10, DBConnectTTL: 5 * time.Second,
+		CookieSecure: false, SessionIdleTTL: 30 * time.Minute, SessionAbsoluteTTL: 12 * time.Hour,
+		AuthCodeTTL: time.Minute, AccessTokenTTL: 10 * time.Minute, RefreshTokenTTL: 24 * time.Hour,
+		SigningKeyProvider: "file", SigningKeyFile: keyPath, SigningKeyKID: "test", SigningKeyAlg: "RS256",
+		AppSecretPepper:  "test-pepper",
+		LoginMaxFailures: 5, LoginWindow: 15 * time.Minute,
+		RegisterMaxAttempts: 5, RegisterWindow: 15 * time.Minute,
+		ResetMaxAttempts: 5, ResetWindow: 15 * time.Minute,
+		InvitationMaxAttempts: 20, InvitationWindow: 15 * time.Minute,
+	}
+	ctx := context.Background()
+	app, err := New(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("bootstrap.New: %v", err)
+	}
+	defer app.Close()
+
+	suffix := ids.MustNew()
+	member, err := app.Auth.BootstrapActiveUser(ctx, "runtime-member-"+suffix+"@example.com", "Member", "valid password 123")
+	if err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	tenantAdmin, err := app.Auth.BootstrapActiveUser(ctx, "runtime-admin-"+suffix+"@example.com", "Tenant Admin", "valid password 123")
+	if err != nil {
+		t.Fatalf("create tenant admin: %v", err)
+	}
+	platformAdmin, err := app.Auth.BootstrapActiveUser(ctx, "runtime-platform-"+suffix+"@example.com", "Platform Admin", "valid password 123")
+	if err != nil {
+		t.Fatalf("create platform admin: %v", err)
+	}
+	tenantA, err := app.Tenancy.CreateTenant(ctx, tenancyservice.CreateTenantInput{Name: "Runtime A", Slug: "runtime-a-" + suffix})
+	if err != nil {
+		t.Fatalf("create tenant A: %v", err)
+	}
+	tenantB, err := app.Tenancy.CreateTenant(ctx, tenancyservice.CreateTenantInput{Name: "Runtime B", Slug: "runtime-b-" + suffix})
+	if err != nil {
+		t.Fatalf("create tenant B: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID, member.ID, now); err != nil {
+		t.Fatalf("join member: %v", err)
+	}
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID, tenantAdmin.ID, now); err != nil {
+		t.Fatalf("join tenant admin: %v", err)
+	}
+	if err := app.Authz.AssignRoleByCode(ctx, tenantA.ID, tenantAdmin.ID, "tenant_admin", ""); err != nil {
+		t.Fatalf("assign tenant admin role: %v", err)
+	}
+	if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, platformAdmin.ID, ""); err != nil {
+		t.Fatalf("grant platform admin: %v", err)
+	}
+
+	redirectURI := "https://runtime-user.example.com/callback"
+	userClient, _, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "Runtime User Client", Slug: "runtime-user-" + suffix, ClientType: applicationdomain.ClientPublic,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodNone,
+		AllowedGrantTypes:       []string{"authorization_code"},
+		RedirectURIs:            []string{redirectURI}, AllowedScopes: []string{"iam.runtime"},
+	})
+	if err != nil {
+		t.Fatalf("create user client: %v", err)
+	}
+	serviceApp, serviceSecret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "Runtime Service", Slug: "runtime-svc-" + suffix, ClientType: applicationdomain.ClientConfidential,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodPost,
+		AllowedGrantTypes:       []string{"client_credentials"}, AllowedScopes: []string{"iam.runtime"},
+	})
+	if err != nil {
+		t.Fatalf("create service app: %v", err)
+	}
+	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: serviceApp.AppID, Key: "widget"}); err != nil {
+		t.Fatalf("register resource type: %v", err)
+	}
+	if _, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: serviceApp.AppID, ResourceKey: "widget", Action: "read"}); err != nil {
+		t.Fatalf("register permission: %v", err)
+	}
+	resourceType := serviceApp.Slug + ".widget"
+	permissionKey := resourceType + ".read"
+
+	verifier := "runtime-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	memberToken := issueUserAccessToken(t, app, member.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
+	adminToken := issueUserAccessToken(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
+	platformToken := issueUserAccessToken(t, app, platformAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
+	serviceToken, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
+		GrantType: "client_credentials", ClientID: serviceApp.AppID, ClientSecret: serviceSecret,
+		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
+	})
+	if err != nil {
+		t.Fatalf("issue service token: %v", err)
+	}
+	serviceAccessToken := serviceToken.AccessToken
+
+	server := httptest.NewServer(app.Handler)
+	defer server.Close()
+
+	status, payload := apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", memberToken, map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("resolve status = %d payload=%v", status, payload)
+	}
+	principal := dataObject(t, payload)
+	if principal["platform_admin"] != false || !containsAny(principal["tenant_ids"], tenantA.ID) || principal["home_tenant_id"] != tenantA.ID {
+		t.Fatalf("unexpected principal: %+v", principal)
+	}
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", memberToken, map[string]any{"tenant_id": tenantB.ID})
+	if status != http.StatusForbidden {
+		t.Fatalf("resolve non-member tenant status = %d, want 403", status)
+	}
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", platformToken, map[string]any{"tenant_id": tenantB.ID})
+	if status != http.StatusOK {
+		t.Fatalf("platform admin resolve tenant B status = %d, want 200", status)
+	}
+
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("member authorize status = %d payload=%v", status, payload)
+	}
+	decision := dataObject(t, payload)
+	if decision["allow"] != false || decision["reason"] != "no_matching_policy" {
+		t.Fatalf("unexpected member decision: %+v", decision)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", adminToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("tenant admin authorize status = %d", status)
+	}
+	decision = dataObject(t, payload)
+	if decision["allow"] != true || decision["reason"] != "role_permission" {
+		t.Fatalf("unexpected tenant admin decision: %+v", decision)
+	}
+	if _, ok := decision["fields"].(map[string]any); !ok {
+		t.Fatalf("allow decision should include fields: %+v", decision)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", platformToken, map[string]any{
+		"tenant_id": tenantB.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("platform admin authorize status = %d", status)
+	}
+	decision = dataObject(t, payload)
+	if decision["allow"] != true || decision["reason"] != "platform_admin" {
+		t.Fatalf("unexpected platform admin decision: %+v", decision)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.unknown.action",
+	})
+	if status != http.StatusOK || dataObject(t, payload)["reason"] != "unknown_permission" {
+		t.Fatalf("unknown permission should deny: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "other.type", "id": "member-1"}, "action": "iam.member.manage",
+	})
+	if status != http.StatusOK || dataObject(t, payload)["reason"] != "resource_type_mismatch" {
+		t.Fatalf("resource type mismatch should deny: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantB.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+	})
+	if status != http.StatusOK || dataObject(t, payload)["reason"] != "tenant_mismatch" {
+		t.Fatalf("tenant mismatch should deny: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize:batch", adminToken, map[string]any{
+		"requests": []any{
+			map[string]any{"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage"},
+			map[string]any{"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "w1"}, "action": permissionKey},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("batch status = %d payload=%v", status, payload)
+	}
+	decisions, ok := dataObject(t, payload)["decisions"].([]any)
+	if !ok || len(decisions) != 2 {
+		t.Fatalf("unexpected batch decisions: %+v", payload)
+	}
+	if decisions[0].(map[string]any)["allow"] != true || decisions[1].(map[string]any)["allow"] != false {
+		t.Fatalf("unexpected batch outcomes: %+v", decisions)
+	}
+
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revision status = %d payload=%v", status, payload)
+	}
+	revisionBefore := dataObject(t, payload)["policy_version"].(string)
+
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource_type": resourceType, "resource_id": "widget-1",
+		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create grant status = %d payload=%v", status, payload)
+	}
+	grant := dataObject(t, payload)
+	grantID, _ := grant["id"].(string)
+	if grantID == "" {
+		t.Fatalf("grant id missing: %+v", grant)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revision after grant status = %d", status)
+	}
+	revisionAfter := dataObject(t, payload)["policy_version"].(string)
+	beforeNumber, _ := strconv.Atoi(revisionBefore)
+	afterNumber, _ := strconv.Atoi(revisionAfter)
+	if beforeNumber <= 1 {
+		t.Fatalf("role/membership changes should advance revision, got %s", revisionBefore)
+	}
+	if afterNumber <= beforeNumber {
+		t.Fatalf("revision did not increase: %s -> %s", revisionBefore, revisionAfter)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
+	})
+	if status != http.StatusOK || dataObject(t, payload)["allow"] != true || dataObject(t, payload)["reason"] != "resource_grant" {
+		t.Fatalf("ACL should allow member: status=%d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/grants?tenant_id="+url.QueryEscape(tenantA.ID), serviceAccessToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list grants status = %d payload=%v", status, payload)
+	}
+	if grants, ok := payload["data"].([]any); !ok || len(grants) != 1 {
+		t.Fatalf("unexpected grants list: %+v", payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource_type": resourceType, "resource_id": "widget-1",
+		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("duplicate grant status = %d payload=%v", status, payload)
+	}
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", memberToken, map[string]any{})
+	if status != http.StatusForbidden {
+		t.Fatalf("user token grants status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, server.URL+"/v1/grants/"+grantID, serviceAccessToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete grant status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
+		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
+	})
+	if status != http.StatusOK || dataObject(t, payload)["allow"] != false {
+		t.Fatalf("ACL should be gone after delete: status=%d payload=%v", status, payload)
+	}
+}
+
+func issueUserAccessToken(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier string) string {
+	t.Helper()
+	ctx := context.Background()
+	login, err := app.Auth.Login(ctx, identityservice.LoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
+	if err != nil {
+		t.Fatalf("login %s: %v", email, err)
+	}
+	challenge := crypto.PKCEChallengeS256(verifier)
+	authorizeResult, err := app.OAuthSvc.Authorize(ctx, oauthservice.AuthorizeInput{
+		ClientID: clientID, RedirectURI: redirectURI, ResponseType: "code", Scope: "iam.runtime",
+		State: "runtime-state", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+	}, login.SessionToken)
+	if err != nil {
+		t.Fatalf("authorize user token: %v", err)
+	}
+	location, err := url.Parse(authorizeResult.RedirectURL)
+	if err != nil || location.Query().Get("code") == "" {
+		t.Fatalf("authorize redirect has no code: %q", authorizeResult.RedirectURL)
+	}
+	token, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
+		GrantType: "authorization_code", Code: location.Query().Get("code"), RedirectURI: redirectURI,
+		CodeVerifier: verifier, ClientID: clientID, ClientAuthMethod: "none",
+	})
+	if err != nil {
+		t.Fatalf("exchange user code: %v", err)
+	}
+	return token.AccessToken
+}
+
+func apiJSON(t *testing.T, method, target, token string, body any) (int, map[string]any) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(method, target, reader)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("request %s %s: %v", method, target, err)
+	}
+	defer response.Body.Close()
+	var payload map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode response %s %s: %v", method, target, err)
+	}
+	return response.StatusCode, payload
+}
+
+func dataObject(t *testing.T, payload map[string]any) map[string]any {
+	t.Helper()
+	data, ok := payload["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("response data is not an object: %+v", payload)
+	}
+	return data
+}
+
+func containsAny(value any, target string) bool {
+	items, ok := value.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}

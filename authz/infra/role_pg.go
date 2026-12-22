@@ -59,6 +59,10 @@ func (s *RoleStore) ProvisionTenantAdmin(ctx context.Context, tenantID, roleID s
 		ON CONFLICT DO NOTHING`, actualID, tenantAdminPermissions); err != nil {
 		return fmt.Errorf("authz role: provision tenant admin permissions: %w", err)
 	}
+	if _, err := conn.Exec(ctx, `INSERT INTO authz_revisions (tenant_id, revision, updated_at)
+		VALUES ($1::uuid, 1, $2) ON CONFLICT (tenant_id) DO NOTHING`, tenantID, now); err != nil {
+		return fmt.Errorf("authz role: initialize revision: %w", err)
+	}
 	return nil
 }
 
@@ -85,12 +89,16 @@ func (s *RoleStore) AssignRoleByCode(ctx context.Context, tenantID, userID, code
 	if err != nil {
 		return err
 	}
-	if _, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO role_bindings (
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO role_bindings (
 		id, tenant_id, subject_type, subject_id, role_id, granted_by_user_id, created_at
 	) VALUES ($1::uuid, $2::uuid, 'user', $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6)
 	ON CONFLICT (tenant_id, subject_type, subject_id, role_id) DO NOTHING`,
-		bindingID, tenantID, userID, role.ID, grantedBy, now); err != nil {
+		bindingID, tenantID, userID, role.ID, grantedBy, now)
+	if err != nil {
 		return fmt.Errorf("authz role: assign by code: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return bumpRevision(ctx, s.pool, tenantID, now)
 	}
 	return nil
 }
@@ -147,18 +155,37 @@ func (s *RoleStore) BindInvitationRoles(ctx context.Context, invitationID, tenan
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("authz role: invitation roles: %w", err)
 	}
+	inserted := false
 	for _, roleID := range roleIDs {
 		bindingID, err := ids.New()
 		if err != nil {
 			return err
 		}
-		if _, err := conn.Exec(ctx, `INSERT INTO role_bindings (
+		tag, err := conn.Exec(ctx, `INSERT INTO role_bindings (
 			id, tenant_id, subject_type, subject_id, role_id, granted_by_user_id, created_at
 		) VALUES ($1::uuid, $2::uuid, 'user', $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6)
 		ON CONFLICT (tenant_id, subject_type, subject_id, role_id) DO NOTHING`,
-			bindingID, tenantID, userID, roleID, grantedBy, now); err != nil {
+			bindingID, tenantID, userID, roleID, grantedBy, now)
+		if err != nil {
 			return fmt.Errorf("authz role: bind invitation role: %w", err)
 		}
+		if tag.RowsAffected() > 0 {
+			inserted = true
+		}
+	}
+	if inserted {
+		return bumpRevision(ctx, s.pool, tenantID, now)
+	}
+	return nil
+}
+
+func bumpRevision(ctx context.Context, pool *pgxpool.Pool, tenantID string, now time.Time) error {
+	_, err := database.Conn(ctx, pool).Exec(ctx, `INSERT INTO authz_revisions (tenant_id, revision, updated_at)
+		VALUES ($1::uuid, 2, $2)
+		ON CONFLICT (tenant_id) DO UPDATE SET revision = authz_revisions.revision + 1, updated_at = EXCLUDED.updated_at`,
+		tenantID, now)
+	if err != nil {
+		return fmt.Errorf("authz role: bump revision: %w", err)
 	}
 	return nil
 }
