@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M2 实现进行中**：M1 工程骨架已完成；M2 已落地身份/注册/会话后端基础与首版 `/v1/auth/*` MVC API，OAuth2/OIDC 协议实现仍在 M3，`web/auth` 真实表单与邀请/审核管理接口仍在后续阶段。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M2 实现进行中**：M1 工程骨架已完成；M2 已落地身份/注册/会话后端基础、首版 `/v1/auth/*` MVC API 与 `web/auth` 真实表单；OAuth2/OIDC 协议实现仍在 M3，邀请/审核管理接口仍在后续阶段。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -100,7 +100,7 @@ pnpm dev:auth    # http://127.0.0.1:5182/auth/login
 pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 ```
 
-管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。前端当前仍为页面骨架：`web/auth` 尚未接入真实表单与 `/v1/auth/*`，管理后台的真实 OAuth 登录与 `/v1/admin/*` 在 M3/M4 接入。
+管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`；管理后台仍是页面骨架，真实 OAuth 登录与 `/v1/admin/*` 在 M3/M4 接入。
 
 Playwright 骨架位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 
@@ -153,14 +153,15 @@ CI 还包含：
 - PBKDF2 密码哈希/校验/策略（与 identity 模块编码格式兼容）、事务上下文；
 - 注册申请→邮箱验证→审核→激活、登录/会话/登出、密码重置领域与用例服务；
 - `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；服务层测试覆盖注册激活与重置流程；
-- Worker 处理 `email.send` Outbox 事件（log/SMTP）。
+- Worker 处理 `email.send` Outbox 事件（log/SMTP）；
+- `web/auth` 真实表单 + API 客户端；Playwright 通过路由 mock 验证登录 CSRF/注册页面（4 passed）。
 
 **M2 尚未完成（下一批）：**
 
 - 审核/邀请/租户成员的管理接口（Admin API 在 M4；当前审核仅服务/测试层）；
 - 邀请接受、租户角色绑定与多租户注册接入；
 - 登录限流、审计事件记录、`/v1/auth/flow`（依赖 M3 授权请求）；
-- `web/auth` 真实表单接入与 E2E、管理后台业务页面；
+- 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
 - 真实数据库集成测试进入 CI。
 
 **尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
@@ -170,5 +171,5 @@ CI 还包含：
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- Playwright smoke 2 passed；
+- Playwright 4 passed（登录/注册表单与页面骨架，当前用 route mock）；
 - 本地配置样例见 `deploy/config.example.env`。
