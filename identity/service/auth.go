@@ -55,6 +55,11 @@ type InvitationService interface {
 	AcceptInvitation(ctx context.Context, invitation tenancydomain.Invitation, userID string, now time.Time) error
 }
 
+// MembershipService 是租户成员创建端口；实现位于 tenancy 上下文。
+type MembershipService interface {
+	JoinTenant(ctx context.Context, tenantID, userID string, now time.Time) error
+}
+
 // Options 是认证服务依赖。
 type Options struct {
 	Users         domain.UserRepository
@@ -66,6 +71,7 @@ type Options struct {
 	Outbox        Outbox
 	Audit         AuditWriter
 	Invitations   InvitationService
+	Memberships   MembershipService
 	Throttle      security.Throttle
 	Clock         clock.Clock
 
@@ -525,6 +531,11 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 			}
 			if json.Unmarshal(token.Metadata, &metadata) == nil && metadata.RegistrationRequestID != "" {
 				if request, findErr := s.opts.Registrations.FindByID(txCtx, metadata.RegistrationRequestID); findErr == nil {
+					if request.RequestedTenantID != "" && s.opts.Memberships != nil {
+						if err := s.opts.Memberships.JoinTenant(txCtx, request.RequestedTenantID, user.ID, now); err != nil {
+							return err
+						}
+					}
 					request.Status = domain.RegistrationCompleted
 					request.UpdatedAt = now
 					if err := s.opts.Registrations.Update(txCtx, request); err != nil {

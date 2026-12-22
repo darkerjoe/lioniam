@@ -167,12 +167,13 @@ CI 还包含：
 - Worker 处理 `email.send` Outbox 事件（log/SMTP）；
 - 登录按邮箱/IP 限流（`LIONIAM_LOGIN_MAX_FAILURES`、`LIONIAM_LOGIN_WINDOW`）；认证/审核关键操作写 `audit_events`；
 - `lioniam-admin` 运维命令：`bootstrap-admin`、`create-tenant`、`approve-registration`、`reject-registration`、`invite`；
-- `web/auth` 真实表单 + API 客户端；Playwright 通过路由 mock 验证登录 CSRF/注册页面（4 passed）。
+- 注册申请携带 `requested_tenant_id` 时，在激活阶段创建目标租户成员关系；
+- `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）。
 
 **M2 尚未完成（下一批）：**
 
 - 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
-- 多租户注册审核（目标租户成员/角色联动）与角色管理接口；
+- 多租户注册审核中的角色联动与角色管理接口；
 - 前端使用 flow 品牌字段；注册/重置/邀请的进一步限流与审计覆盖；
 - 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
 - 认证前端真实后端浏览器 E2E。
@@ -184,5 +185,5 @@ CI 还包含：
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- Playwright 4 passed（登录/注册表单与页面骨架，当前用 route mock）；
+- Playwright 5 passed（登录/注册/品牌与页面骨架，当前用 route mock）；
 - 本地配置样例见 `deploy/config.example.env`。

@@ -231,6 +231,43 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 	return InviteResult{InvitationID: invitation.ID, Token: rawToken, ExpiresAt: invitation.ExpiresAt}, nil
 }
 
+// JoinTenant 为已激活用户创建成员关系；已存在时保持幂等。
+func (s *Service) JoinTenant(ctx context.Context, tenantID, userID string, now time.Time) error {
+	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("tenant and user are required")
+	}
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		tenant, err := s.opts.Tenants.FindByID(txCtx, tenantID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("tenant not found")
+			}
+			return err
+		}
+		if tenant.Status != domain.TenantActive {
+			return fmt.Errorf("tenant is not active")
+		}
+		if _, err := s.opts.Memberships.FindByTenantUser(txCtx, tenantID, userID); err == nil {
+			return nil
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		hasHome, err := s.opts.Memberships.HasActiveMembership(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		membershipID, err := ids.New()
+		if err != nil {
+			return err
+		}
+		return s.opts.Memberships.Create(txCtx, domain.Membership{
+			ID: membershipID, TenantID: tenantID, UserID: userID,
+			Status: domain.MembershipActive, IsHome: !hasHome, JoinedAt: &now,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	})
+}
+
 // FindPendingByTokenHash 查询待接受邀请。
 func (s *Service) FindPendingByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.Invitation, error) {
 	return s.opts.Invitations.FindPendingByTokenHash(ctx, tokenHash, now)

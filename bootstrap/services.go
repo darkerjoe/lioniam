@@ -38,7 +38,7 @@ func newServiceRegistry() *ddd.Registry {
 	return ddd.NewRegistry()
 }
 
-func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identityservice.InvitationService) (*identityservice.AuthService, error) {
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -51,7 +51,8 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identitys
 		Tx:                 database.NewTxManager(pool),
 		Outbox:             auditinfra.NewOutboxStore(pool),
 		Audit:              auditinfra.NewAuditStore(pool),
-		Invitations:        invitations,
+		Invitations:        tenancy,
+		Memberships:        tenancy,
 		Throttle:           security.NewPGThrottle(pool),
 		AuthUIBaseURL:      cfg.AuthUIBaseURL,
 		SessionIdleTTL:     cfg.SessionIdleTTL,

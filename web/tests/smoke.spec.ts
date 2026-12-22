@@ -58,6 +58,34 @@ test('认证前端登录提交 CSRF 并显示登录成功', async ({ page }) => 
   expect(loginBody.password).toBe('correct horse battery staple');
 });
 
+test('认证前端展示授权应用品牌', async ({ page }) => {
+  await page.route('**/v1/auth/flow**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        message: 'ok',
+        data: {
+          request_id: '019b0000-0000-7000-8000-000000000999',
+          app: {
+            app_id: '019b0000-0000-7000-8000-000000001001',
+            slug: 'demo',
+            name: 'Demo App',
+            branding: { display_name: 'Demo Brand', primary_color: '#123456' },
+          },
+          scopes: ['openid', 'profile'],
+          logged_in: false,
+          expires_at: '2026-12-31T00:00:00Z',
+        },
+      }),
+    });
+  });
+
+  await page.goto(`${authBase}/auth/login?request_id=019b0000-0000-7000-8000-000000000999`);
+  await expect(page.getByText('登录到 Demo Brand')).toBeVisible();
+});
+
 test('认证前端注册申请表单可用', async ({ page }) => {
   await mockSession(page);
   let registerBody: Record<string, unknown> = {};

@@ -58,6 +58,34 @@ body {
   margin-bottom: 16px;
 }
 
+.auth-app-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #f9fafb;
+  color: #1f2937;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.auth-app-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.auth-app-logo {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
 .auth-hint {
   margin: 16px 0 0;
   color: #4b5563;

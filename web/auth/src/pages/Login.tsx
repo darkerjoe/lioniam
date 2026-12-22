@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Input, Result } from 'antd';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router-dom';
-import { type AuthUser, friendlyError, login, logout } from '../api/auth';
+import { type AuthFlowData, type AuthUser, friendlyError, getFlow, login, logout } from '../api/auth';
 
 type LoginValues = {
   identifier: string;
@@ -15,6 +15,35 @@ export function Login() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [flow, setFlow] = useState<AuthFlowData | null>(null);
+
+  useEffect(() => {
+    if (!requestID) {
+      return undefined;
+    }
+    let active = true;
+    getFlow(requestID)
+      .then((data) => {
+        if (active) {
+          setFlow(data);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setFlow(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestID]);
+
+  const branding = flow?.app.branding;
+  const brandName = branding?.display_name || flow?.app.name;
+  const brandColor = branding?.primary_color && /^#[0-9A-Fa-f]{6}$/.test(branding.primary_color)
+    ? branding.primary_color
+    : undefined;
+  const logoURL = branding?.logo_url && branding.logo_url.startsWith('https://') ? branding.logo_url : undefined;
 
   async function handleFinish(values: LoginValues) {
     setError('');
@@ -67,6 +96,16 @@ export function Login() {
 
   return (
     <Card className="auth-card" title="登录" bordered={false}>
+      {brandName ? (
+        <div className="auth-app-brand">
+          {logoURL ? (
+            <img className="auth-app-logo" src={logoURL} alt="" />
+          ) : brandColor ? (
+            <span className="auth-app-mark" style={{ backgroundColor: brandColor }} aria-hidden="true" />
+          ) : null}
+          <span>登录到 {brandName}</span>
+        </div>
+      ) : null}
       {error ? <Alert type="error" message={error} className="auth-notice" /> : null}
       <Form<LoginValues> layout="vertical" onFinish={(values) => void handleFinish(values)}>
         <Form.Item

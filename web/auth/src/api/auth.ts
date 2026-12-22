@@ -12,6 +12,27 @@ export type AuthSessionData = {
   csrf_token: string;
 };
 
+export type Branding = {
+  display_name?: string | null;
+  primary_color?: string | null;
+  logo_url?: string | null;
+  terms_url?: string | null;
+  privacy_url?: string | null;
+};
+
+export type AuthFlowData = {
+  request_id: string;
+  app: {
+    app_id: string;
+    slug: string;
+    name: string;
+    branding: Branding;
+  };
+  scopes: string[];
+  logged_in: boolean;
+  expires_at: string;
+};
+
 export type AuthLoginResponse = {
   user: AuthUser;
   redirect_to: string | null;
@@ -26,6 +47,12 @@ export type VerifyResponse = {
   request_id: string;
   status: string;
 };
+
+export async function getFlow(requestID: string): Promise<AuthFlowData> {
+  const query = new URLSearchParams({ request_id: requestID });
+  const response = await request<AuthFlowData>(`/v1/auth/flow?${query.toString()}`);
+  return response.data;
+}
 
 export async function getSession(): Promise<AuthSessionData> {
   const response = await request<AuthSessionData>('/v1/auth/session');
