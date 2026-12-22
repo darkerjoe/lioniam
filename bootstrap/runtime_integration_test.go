@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -433,6 +435,107 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	status, payload = apiJSON(t, http.MethodDelete, adminGrantsURL+"/"+adminGrantID, tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("admin delete grant status = %d payload=%v", status, payload)
+	}
+
+	// Tenant isolation matrix: tenant A admin must not reach tenant B administration endpoints.
+	tenantBBase := server.URL + "/v1/admin/tenants/" + tenantB.ID
+	for _, path := range []string{
+		"/roles", "/role-bindings", "/grants", "/members", "/invitations",
+	} {
+		status, _ = apiJSON(t, http.MethodGet, tenantBBase+path, tenantAdminAdminToken, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("cross-tenant GET %s status = %d, want 403", path, status)
+		}
+	}
+	status, _ = apiJSON(t, http.MethodPost, tenantBBase+"/grants", tenantAdminAdminToken, map[string]any{
+		"resource_type": resourceType, "resource_id": "cross-tenant", "subject_type": "user",
+		"subject_id": member.ID, "permission_key": permissionKey,
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("cross-tenant grant create status = %d, want 403", status)
+	}
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/platform-admins", tenantAdminAdminToken, map[string]any{
+		"user_id": member.ID,
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin grant platform admin status = %d, want 403", status)
+	}
+
+	// Concurrent admin grant creation must not lose policy revision increments.
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("concurrency revision before status = %d payload=%v", status, payload)
+	}
+	revisionBeforeText, _ := dataObject(t, payload)["policy_version"].(string)
+	revisionBeforeNumber, err := strconv.Atoi(revisionBeforeText)
+	if err != nil {
+		t.Fatalf("parse revision before: %v", err)
+	}
+	const concurrentGrants = 8
+	var wg sync.WaitGroup
+	var failures []string
+	var failureMu sync.Mutex
+	for i := 0; i < concurrentGrants; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			body, err := json.Marshal(map[string]any{
+				"resource_type": resourceType, "resource_id": fmt.Sprintf("concurrent-%d", index),
+				"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+			})
+			if err != nil {
+				failureMu.Lock()
+				failures = append(failures, err.Error())
+				failureMu.Unlock()
+				return
+			}
+			request, err := http.NewRequest(http.MethodPost, adminGrantsURL, bytes.NewReader(body))
+			if err != nil {
+				failureMu.Lock()
+				failures = append(failures, err.Error())
+				failureMu.Unlock()
+				return
+			}
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+tenantAdminAdminToken)
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				failureMu.Lock()
+				failures = append(failures, err.Error())
+				failureMu.Unlock()
+				return
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				failureMu.Lock()
+				failures = append(failures, fmt.Sprintf("status %d", response.StatusCode))
+				failureMu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if len(failures) > 0 {
+		t.Fatalf("concurrent grant failures: %v", failures)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("concurrency revision after status = %d payload=%v", status, payload)
+	}
+	revisionAfterText, _ := dataObject(t, payload)["policy_version"].(string)
+	revisionAfterNumber, err := strconv.Atoi(revisionAfterText)
+	if err != nil {
+		t.Fatalf("parse revision after: %v", err)
+	}
+	if revisionAfterNumber != revisionBeforeNumber+concurrentGrants {
+		t.Fatalf("concurrent grant revision = %d, want %d (before %d)",
+			revisionAfterNumber, revisionBeforeNumber+concurrentGrants, revisionBeforeNumber)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&action=grant.created&size=100", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("concurrent grant audit list status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) < concurrentGrants {
+		t.Fatalf("expected concurrent grant audit events: %+v", payload)
 	}
 
 	adminAppsURL := server.URL + "/v1/admin/applications"
@@ -900,6 +1003,17 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	status, payload = apiJSON(t, http.MethodGet, invitationsURL+"?status=revoked&size=100", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revoked invitation list status = %d payload=%v", status, payload)
+	}
+
+	// The last platform administrator cannot be removed.
+	var platformAdminCount int
+	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM platform_admins`).Scan(&platformAdminCount); err != nil {
+		t.Fatalf("count platform admins: %v", err)
+	}
+	if platformAdminCount == 1 {
+		if err := app.Authz.RevokePlatformAdmin(ctx, platformAdmin.ID, platformAdmin.ID); err == nil {
+			t.Fatal("removing the last platform administrator should fail")
+		}
 	}
 }
 

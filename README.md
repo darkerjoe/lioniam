@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器，并完成 `web/admin` 全量管理页面（总览/用户/注册审核/租户成员邀请/应用凭据目录接入申请/角色绑定 ACL/审计/平台管理员）。剩余工作为主流程 E2E、M4 越权/并发/审计系统测试与整体收尾。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 已完成实现与本地验证**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器、`web/admin` 全量管理页面，以及租户隔离/越权/并发/审计系统测试与管理后台 E2E。最新提交待远端 CI 确认。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -289,10 +289,12 @@ CI 还包含：
 - `web/admin` 第一批：集中 API client（Bearer、错误信封、401 重新授权）、AdminContext/租户切换；总览统计；用户列表/搜索/详情/启停/注销；注册申请筛选/通过/拒绝与角色分配；
 - `web/admin` 第二批：租户列表/创建/编辑与当前租户详情；成员列表/添加/状态与角色全量替换/移除；邀请列表/创建/撤销；审计事件过滤/分页/元数据查看；平台管理员列表/授予/撤销；
 - `web/admin` 第三批：应用列表/创建/编辑/启停/详情；应用凭据创建/退役/撤销；应用接入申请通过/拒绝；资源类型/权限目录登记；角色/绑定/资源 ACL 管理；一次密钥显式展示与不持久化；
+- 系统测试：租户隔离矩阵、越权/提权负向用例、并发 grant 创建与 revision 精确递增、最后平台管理员保护、决策/管理审计；
+- 管理后台 E2E：管理员 OAuth/PKCE 登录、管理员上下文、用户停用、角色/应用/租户页面主流程；
 - ACL 创建/删除与策略版本递增同事务并写审计；角色/绑定变更递增策略版本；
-- 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理、authorize 决策审计。
+- 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理、authorize 决策审计、并发与隔离。
 
-**M4 尚未完成：** 管理后台主流程 E2E；越权/并发/审计系统测试；M4 整体收尾验证。
+**M4 远端 CI 待确认。**
 
 ## 验证记录
 
@@ -307,6 +309,6 @@ CI 还包含：
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
 - Runtime/Admin 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL；管理员上下文、角色/绑定管理与权限限制；管理 ACL；应用创建/更新/启停、凭据生命周期、目录登记、接入申请审批/拒绝；审计查询与平台管理员授予/撤销；用户启停与注册审核/跨租户拒绝；租户创建/更新、成员添加/角色替换/移除、邀请创建/撤销；authorize 决策审计）通过；
 - Go SDK 独立模块 `go vet ./...`、`go test -race ./...` 通过；
-- `web/admin` typecheck/build/lint 通过；管理员登录 E2E（PKCE + 管理员上下文 mock）通过；
+- `web/admin` typecheck/build/lint 通过；管理员登录与主流程 E2E 通过（6 passed，4 个真实后端用例按环境跳过）；
 - 远端 CI 对 M3 提交已确认全绿；M4 新提交待确认。
 - 本地配置样例见 `deploy/config.example.env`。

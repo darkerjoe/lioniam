@@ -80,7 +80,7 @@ test('管理后台通过 iam-admin PKCE 登录并显示当前用户', async ({ p
   });
 
   await page.goto(`${adminBase}/admin/dashboard`);
-  await expect(page).toHaveTitle('LionIAM 管理后台');
+  await expect(page).toHaveTitle('LionIAM 管理后台', { timeout: 15_000 });
   await expect(page.getByText('管理总览')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('banner').getByText('E2E Admin')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('管理员上下文')).toBeVisible({ timeout: 15_000 });
