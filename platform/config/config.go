@@ -45,10 +45,11 @@ type Config struct {
 	AccessTokenTTL     time.Duration
 	RefreshTokenTTL    time.Duration
 
-	SigningKeyFile  string
-	SigningKeyKID   string
-	SigningKeyAlg   string
-	AppSecretPepper string
+	SigningKeyProvider string
+	SigningKeyFile     string
+	SigningKeyKID      string
+	SigningKeyAlg      string
+	AppSecretPepper    string
 
 	MailBackend  string
 	SMTPHost     string
@@ -73,6 +74,7 @@ func Load() (Config, error) {
 		AuthCodeTTL:        getDuration("LIONIAM_AUTH_CODE_TTL", 60*time.Second),
 		AccessTokenTTL:     getDuration("LIONIAM_ACCESS_TOKEN_TTL", 10*time.Minute),
 		RefreshTokenTTL:    getDuration("LIONIAM_REFRESH_TOKEN_TTL", 14*24*time.Hour),
+		SigningKeyProvider: getEnv("LIONIAM_SIGNING_KEY_PROVIDER", "file"),
 		SigningKeyFile:     getSecret("LIONIAM_SIGNING_KEY_FILE"),
 		SigningKeyKID:      getEnv("LIONIAM_SIGNING_KEY_KID", "v1"),
 		SigningKeyAlg:      getEnv("LIONIAM_SIGNING_KEY_ALG", "RS256"),
@@ -120,6 +122,11 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.DBDSN) == "" {
 			return fmt.Errorf("config: LIONIAM_DB_DSN is required in production")
 		}
+	}
+	switch c.SigningKeyProvider {
+	case "", "file":
+	default:
+		return fmt.Errorf("config: signing key provider %q is not supported in M1 (only file)", c.SigningKeyProvider)
 	}
 	if c.SigningKeyFile != "" && c.SigningKeyAlg == "" {
 		return fmt.Errorf("config: LIONIAM_SIGNING_KEY_ALG is required when signing key is configured")
