@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOPRIVATE: github.com/darkerjoe/*
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@v4
       - name: Check framework read token
@@ -44,20 +45,12 @@ jobs:
           ref: v0.20.0
           path: framework
           persist-credentials: false
-      - name: Create local framework workspace
-        run: |
-          cat > go.work <<'EOF'
-          go 1.26.0
-
-          use (
-            .
-            ./framework
-          )
-          EOF
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Use local framework module
+        run: go mod edit -replace github.com/darkerjoe/liongo=./framework
       - name: Check formatting
         run: |
           files="$(gofmt -l $(git ls-files '*.go'))"

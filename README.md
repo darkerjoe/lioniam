@@ -114,7 +114,7 @@ pnpm test:e2e
 
 - `LIONGO_READ_TOKEN`：细粒度 PAT，对 `darkerjoe/liongo` 具有 `Contents: Read` 权限（classic PAT 的 `repo` scope 也可以）。
 
-CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，并生成临时 `go.work`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
+CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，然后以 `GOWORK=off` 执行临时 `go mod edit -replace github.com/darkerjoe/liongo=./framework`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
 
 > 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
 
