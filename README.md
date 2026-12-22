@@ -324,7 +324,7 @@ CI 还包含：
 - 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录性能基线（本机 4×10 次 p95=1.382s）；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；
 - 前端安全头参考配置：`deploy/nginx/lioniam.conf`；
-- 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit --prod` 无已知漏洞；
+- 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
 - 待完成：公开一致性套件执行、独立渗透测试、真实网关 CSP 验证、扩展性能/稳定性与 Worker/SMTP/密钥轮换演练、首个试点应用验收；安全评审与试点清单见项目文档 `17`/`18`。
 
 **M4 远端 CI 待确认；M5 尚未进入发布门禁。**
