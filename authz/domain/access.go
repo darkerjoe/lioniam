@@ -85,6 +85,7 @@ type AccessRepository interface {
 	HasResourceGrant(ctx context.Context, tenantID, resourceType, resourceID, userID, permissionKey string, now time.Time) (bool, error)
 	GetRevision(ctx context.Context, tenantID string) (string, error)
 	IncrementRevision(ctx context.Context, tenantID string, now time.Time) error
+	IncrementAllRevisions(ctx context.Context, now time.Time) error
 	CreateGrant(ctx context.Context, grant ResourceGrant) error
 	FindGrantByID(ctx context.Context, grantID string) (ResourceGrant, error)
 	DeleteGrant(ctx context.Context, grantID string) error

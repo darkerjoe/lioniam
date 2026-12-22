@@ -49,6 +49,10 @@ type UserReader interface {
 
 type PlatformAdminChecker interface {
 	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
+	Grant(ctx context.Context, userID, grantedBy string) error
+	Revoke(ctx context.Context, userID string) error
+	List(ctx context.Context, limit, offset int) ([]domain.PlatformAdmin, int64, error)
+	Count(ctx context.Context) (int64, error)
 }
 
 type CatalogReader interface {

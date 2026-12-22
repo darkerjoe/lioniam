@@ -18,6 +18,7 @@ import (
 
 	"github.com/darkerjoe/liongo"
 	"github.com/darkerjoe/liongo/core"
+	auditinterfaces "github.com/darkerjoe/lioniam/audit/interfaces"
 	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	"github.com/darkerjoe/lioniam/platform/response"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -132,14 +133,16 @@ func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
 		return nil
 	}
 	actions := map[string]core.DispatchHandler{
-		"admin.me":                       api.AdminMe,
-		"admin.roles.collection":         api.AdminRolesCollection,
-		"admin.roles.item":               api.AdminRoleItem,
-		"admin.roles.permissions":        api.AdminRolePermissions,
-		"admin.role_bindings.collection": api.AdminBindingsCollection,
-		"admin.role_bindings.item":       api.AdminBindingItem,
-		"admin.grants.collection":        api.AdminGrantsCollection,
-		"admin.grants.item":              api.AdminGrantItem,
+		"admin.me":                         api.AdminMe,
+		"admin.roles.collection":           api.AdminRolesCollection,
+		"admin.roles.item":                 api.AdminRoleItem,
+		"admin.roles.permissions":          api.AdminRolePermissions,
+		"admin.role_bindings.collection":   api.AdminBindingsCollection,
+		"admin.role_bindings.item":         api.AdminBindingItem,
+		"admin.grants.collection":          api.AdminGrantsCollection,
+		"admin.grants.item":                api.AdminGrantItem,
+		"admin.platform_admins.collection": api.AdminPlatformAdminsCollection,
+		"admin.platform_admins.item":       api.AdminPlatformAdminItem,
 	}
 	for name, handler := range actions {
 		if err := app.RegisterAction(name, handler); err != nil {
@@ -176,6 +179,14 @@ func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
 			RouteName: "admin.grants.item", ActionName: "admin.grants.item",
 			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/admin/tenants/{tenant_id}/grants/{grant_id}",
 		},
+		{
+			RouteName: "admin.platform_admins.collection", ActionName: "admin.platform_admins.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/platform-admins",
+		},
+		{
+			RouteName: "admin.platform_admins.item", ActionName: "admin.platform_admins.item",
+			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/admin/platform-admins/{user_id}",
+		},
 	}
 	for _, route := range routes {
 		if err := app.RegisterRoute(route); err != nil {
@@ -183,4 +194,17 @@ func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
 		}
 	}
 	return nil
+}
+
+func registerAuditRoutes(app *liongo.App, api *auditinterfaces.API) error {
+	if api == nil {
+		return nil
+	}
+	if err := app.RegisterAction("admin.audit_events", api.AdminAuditEvents); err != nil {
+		return err
+	}
+	return app.RegisterRoute(&core.RouteSpec{
+		RouteName: "admin.audit_events", ActionName: "admin.audit_events",
+		Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/audit-events",
+	})
 }

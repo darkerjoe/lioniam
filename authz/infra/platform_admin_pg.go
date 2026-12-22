@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/darkerjoe/lioniam/authz/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -37,6 +38,52 @@ func (s *PlatformAdminStore) Grant(ctx context.Context, userID, grantedBy string
 		return fmt.Errorf("authz platform admin: grant: %w", err)
 	}
 	return nil
+}
+
+func (s *PlatformAdminStore) Revoke(ctx context.Context, userID string) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `DELETE FROM platform_admins WHERE user_id = $1::uuid`, userID)
+	if err != nil {
+		return fmt.Errorf("authz platform admin: revoke: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *PlatformAdminStore) Count(ctx context.Context) (int64, error) {
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM platform_admins`).Scan(&total); err != nil {
+		return 0, fmt.Errorf("authz platform admin: count: %w", err)
+	}
+	return total, nil
+}
+
+func (s *PlatformAdminStore) List(ctx context.Context, limit, offset int) ([]domain.PlatformAdmin, int64, error) {
+	total, err := s.Count(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT pa.user_id::text, COALESCE(pa.granted_by_user_id::text, ''),
+		pa.created_at, u.display_name, u.email
+		FROM platform_admins pa JOIN users u ON u.id = pa.user_id
+		ORDER BY pa.created_at DESC, pa.user_id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("authz platform admin: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.PlatformAdmin
+	for rows.Next() {
+		var item domain.PlatformAdmin
+		if err := rows.Scan(&item.UserID, &item.GrantedByUserID, &item.CreatedAt, &item.DisplayName, &item.Email); err != nil {
+			return nil, 0, fmt.Errorf("authz platform admin: scan: %w", err)
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("authz platform admin: rows: %w", err)
+	}
+	return result, total, nil
 }
 
 // IsPlatformAdmin 判断用户是否为平台管理员。

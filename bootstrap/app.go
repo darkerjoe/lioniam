@@ -21,6 +21,7 @@ import (
 	"github.com/darkerjoe/liongo/ddd"
 	applicationinterfaces "github.com/darkerjoe/lioniam/application/interfaces"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	auditinterfaces "github.com/darkerjoe/lioniam/audit/interfaces"
 	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
@@ -141,6 +142,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			Service: applicationService, Authz: authzService, Tokens: oauthService,
 		}
 	}
+	auditQueryService, err := newAuditQueryService(pool)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	var auditAPI *auditinterfaces.API
+	if auditQueryService != nil && oauthService != nil && authzService != nil {
+		auditAPI = &auditinterfaces.API{Service: auditQueryService, Tokens: oauthService, Authz: authzService}
+	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
 		FlowService:        flowService,
@@ -192,6 +204,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 	if err := registerApplicationRoutes(app, applicationAPI); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	if err := registerAuditRoutes(app, auditAPI); err != nil {
 		if pool != nil {
 			pool.Close()
 		}

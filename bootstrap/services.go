@@ -19,6 +19,7 @@ import (
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
+	auditservice "github.com/darkerjoe/lioniam/audit/service"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
@@ -119,6 +120,13 @@ func newOAuthFlowService(pool *pgxpool.Pool) (*oauthservice.FlowService, error) 
 		return nil, nil
 	}
 	return oauthservice.NewFlowService(oauthinfra.NewFlowStore(pool))
+}
+
+func newAuditQueryService(pool *pgxpool.Pool) (*auditservice.QueryService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return auditservice.NewQueryService(auditinfra.NewAuditStore(pool))
 }
 
 func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {

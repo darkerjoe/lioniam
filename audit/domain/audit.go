@@ -11,7 +11,10 @@
 // +----------------------------------------------------------------------
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // AuditEvent 是追加写审计事件；Metadata 必须为脱敏 JSON。
 type AuditEvent struct {
@@ -29,4 +32,19 @@ type AuditEvent struct {
 	Reason     string
 	RequestID  string
 	Metadata   []byte
+}
+
+type AuditFilter struct {
+	TenantID  string
+	ActorType string
+	ActorID   string
+	Action    string
+	From      *time.Time
+	To        *time.Time
+	Limit     int
+	Offset    int
+}
+
+type AuditQueryRepository interface {
+	List(ctx context.Context, filter AuditFilter) ([]AuditEvent, int64, error)
 }

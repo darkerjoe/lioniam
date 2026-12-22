@@ -569,6 +569,56 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list application requests status = %d payload=%v", status, payload)
 	}
+
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&size=100", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("tenant admin audit list status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
+		t.Fatalf("expected tenant audit events: %+v", payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID), memberAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("non-admin audit list status = %d, want 403", status)
+	}
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events", tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin global audit list status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?action=platform_admin.granted&size=100", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("platform admin audit list status = %d payload=%v", status, payload)
+	}
+
+	platformAdminsURL := server.URL + "/v1/admin/platform-admins"
+	status, payload = apiJSON(t, http.MethodGet, platformAdminsURL, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("platform admin list status = %d payload=%v", status, payload)
+	}
+	platformAdmins, ok := payload["data"].([]any)
+	if !ok || len(platformAdmins) == 0 {
+		t.Fatalf("platform admin list empty: %+v", payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, platformAdminsURL, tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin platform admin list status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodPost, platformAdminsURL, platformAdminAdminToken, map[string]any{"user_id": member.ID})
+	if status != http.StatusOK || dataObject(t, payload)["user_id"] != member.ID {
+		t.Fatalf("grant platform admin status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", memberAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["platform_admin"] != true {
+		t.Fatalf("new platform admin me status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, platformAdminsURL+"/"+member.ID, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revoke platform admin status = %d payload=%v", status, payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", memberAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("revoked platform admin me status = %d, want 403", status)
+	}
 }
 
 func issueUserAccessToken(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier string) string {

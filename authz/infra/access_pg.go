@@ -170,6 +170,16 @@ func (s *AccessStore) IncrementRevision(ctx context.Context, tenantID string, no
 	return nil
 }
 
+func (s *AccessStore) IncrementAllRevisions(ctx context.Context, now time.Time) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO authz_revisions (tenant_id, revision, updated_at)
+		SELECT id, 2, $1 FROM tenants
+		ON CONFLICT (tenant_id) DO UPDATE SET revision = authz_revisions.revision + 1, updated_at = EXCLUDED.updated_at`, now)
+	if err != nil {
+		return fmt.Errorf("authz access: increment all revisions: %w", err)
+	}
+	return nil
+}
+
 func (s *AccessStore) CreateGrant(ctx context.Context, grant domain.ResourceGrant) error {
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO resource_grants (
 		id, tenant_id, resource_type, resource_id, subject_type, subject_id,

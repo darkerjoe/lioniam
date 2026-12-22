@@ -165,6 +165,93 @@ func (s *Service) AdminContext(ctx context.Context, userID string) (AdminContext
 	return AdminContext{UserID: user.ID, DisplayName: user.DisplayName, PlatformAdmin: platformAdmin, Tenants: tenants}, nil
 }
 
+func (s *Service) ListPlatformAdmins(ctx context.Context, actorUserID string, limit, offset int) ([]domain.PlatformAdmin, int64, error) {
+	if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
+		return nil, 0, err
+	}
+	if s.opts.PlatformAdmins == nil {
+		return nil, 0, fmt.Errorf("authz service: platform admin store is not configured")
+	}
+	return s.opts.PlatformAdmins.List(ctx, limit, offset)
+}
+
+func (s *Service) GrantPlatformAdmin(ctx context.Context, actorUserID, targetUserID string) (domain.PlatformAdmin, error) {
+	if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
+		return domain.PlatformAdmin{}, err
+	}
+	if _, err := uuid.Parse(targetUserID); err != nil {
+		return domain.PlatformAdmin{}, domain.ErrNotFound
+	}
+	target, err := s.opts.Users.FindByID(ctx, targetUserID)
+	if err != nil || target.Status != identitydomain.UserActive {
+		return domain.PlatformAdmin{}, domain.ErrNotFound
+	}
+	already, err := s.opts.PlatformAdmins.IsPlatformAdmin(ctx, targetUserID)
+	if err != nil {
+		return domain.PlatformAdmin{}, err
+	}
+	if already {
+		return domain.PlatformAdmin{
+			UserID: targetUserID, GrantedByUserID: actorUserID, DisplayName: target.DisplayName, Email: target.Email,
+		}, nil
+	}
+	now := s.now()
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.PlatformAdmins.Grant(txCtx, targetUserID, actorUserID); err != nil {
+			return err
+		}
+		if err := s.opts.Access.IncrementAllRevisions(txCtx, now); err != nil {
+			return err
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			ActorType: "user", ActorID: actorUserID, Action: "platform_admin.granted",
+			TargetType: "user", TargetID: targetUserID, Result: "success",
+		})
+	}); err != nil {
+		return domain.PlatformAdmin{}, err
+	}
+	return domain.PlatformAdmin{
+		UserID: targetUserID, GrantedByUserID: actorUserID, CreatedAt: now,
+		DisplayName: target.DisplayName, Email: target.Email,
+	}, nil
+}
+
+func (s *Service) RevokePlatformAdmin(ctx context.Context, actorUserID, targetUserID string) error {
+	if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
+		return err
+	}
+	if _, err := uuid.Parse(targetUserID); err != nil {
+		return domain.ErrNotFound
+	}
+	isAdmin, err := s.opts.PlatformAdmins.IsPlatformAdmin(ctx, targetUserID)
+	if err != nil {
+		return err
+	}
+	if !isAdmin {
+		return domain.ErrNotFound
+	}
+	count, err := s.opts.PlatformAdmins.Count(ctx)
+	if err != nil {
+		return err
+	}
+	if count <= 1 {
+		return fmt.Errorf("%w: cannot remove the last platform administrator", domain.ErrConflict)
+	}
+	now := s.now()
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.PlatformAdmins.Revoke(txCtx, targetUserID); err != nil {
+			return err
+		}
+		if err := s.opts.Access.IncrementAllRevisions(txCtx, now); err != nil {
+			return err
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			ActorType: "user", ActorID: actorUserID, Action: "platform_admin.revoked",
+			TargetType: "user", TargetID: targetUserID, Result: "success",
+		})
+	})
+}
+
 func (s *Service) ListRoles(ctx context.Context, actorUserID, tenantID string, limit, offset int) ([]domain.Role, int64, error) {
 	if err := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.role.manage"); err != nil {
 		return nil, 0, err

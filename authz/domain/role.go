@@ -52,3 +52,11 @@ type TenantAccess struct {
 	Name        string
 	Permissions []string
 }
+
+type PlatformAdmin struct {
+	UserID          string
+	GrantedByUserID string
+	CreatedAt       time.Time
+	DisplayName     string
+	Email           string
+}

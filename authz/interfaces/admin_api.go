@@ -155,6 +155,67 @@ func (a *API) AdminRoleItem(ctx context.Context, invocation core.Invocation) (co
 	}
 }
 
+func (a *API) AdminPlatformAdminsCollection(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
+	if a.Service == nil || a.Tokens == nil {
+		return response.Fail(http.StatusServiceUnavailable, 50300, "authz service unavailable"), nil
+	}
+	r, err := rawRequest(invocation)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	access, err := a.authenticateAdmin(ctx, r)
+	if err != nil {
+		return a.fail(err), nil
+	}
+	switch r.Method {
+	case http.MethodGet:
+		admins, _, err := a.Service.ListPlatformAdmins(ctx, access.SubjectID, 1000, 0)
+		if err != nil {
+			return a.fail(err), nil
+		}
+		items := make([]map[string]any, 0, len(admins))
+		for _, admin := range admins {
+			items = append(items, platformAdminResponse(admin))
+		}
+		return response.OK(items), nil
+	case http.MethodPost:
+		var body struct {
+			UserID string `json:"user_id"`
+		}
+		if err := decodeRequiredJSON(r, &body); err != nil {
+			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
+		}
+		admin, err := a.Service.GrantPlatformAdmin(ctx, access.SubjectID, body.UserID)
+		if err != nil {
+			return a.fail(err), nil
+		}
+		return response.OK(platformAdminResponse(admin)), nil
+	default:
+		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
+	}
+}
+
+func (a *API) AdminPlatformAdminItem(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
+	if a.Service == nil || a.Tokens == nil {
+		return response.Fail(http.StatusServiceUnavailable, 50300, "authz service unavailable"), nil
+	}
+	r, err := rawRequest(invocation)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	if r.Method != http.MethodDelete {
+		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
+	}
+	access, err := a.authenticateAdmin(ctx, r)
+	if err != nil {
+		return a.fail(err), nil
+	}
+	if err := a.Service.RevokePlatformAdmin(ctx, access.SubjectID, pathParam(invocation, "user_id")); err != nil {
+		return a.fail(err), nil
+	}
+	return response.OK(map[string]any{}), nil
+}
+
 func (a *API) AdminRolePermissions(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
 	if a.Service == nil || a.Tokens == nil {
 		return response.Fail(http.StatusServiceUnavailable, 50300, "authz service unavailable"), nil
@@ -402,6 +463,17 @@ func roleResponse(role authzdomain.Role) map[string]any {
 		"id": role.ID, "tenant_id": role.TenantID, "code": role.Code, "name": role.Name,
 		"description": role.Description, "is_system": role.IsSystem, "permission_ids": permissionIDs,
 		"created_at": role.CreatedAt, "updated_at": role.UpdatedAt,
+	}
+}
+
+func platformAdminResponse(admin authzdomain.PlatformAdmin) map[string]any {
+	var grantedBy any
+	if admin.GrantedByUserID != "" {
+		grantedBy = admin.GrantedByUserID
+	}
+	return map[string]any{
+		"user_id": admin.UserID, "granted_by_user_id": grantedBy, "created_at": admin.CreatedAt,
+		"display_name": admin.DisplayName, "email": admin.Email,
 	}
 }
 
