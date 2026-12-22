@@ -2,7 +2,8 @@
     [string]$PgBin = '',
     [int]$Workers = 4,
     [int]$Iterations = 5,
-    [ValidateSet('all', 'login', 'token', 'runtime')]
+    [int]$SoakSeconds = 10,
+    [ValidateSet('all', 'login', 'token', 'runtime', 'soak')]
     [string]$Suite = 'all'
 )
 
@@ -75,13 +76,15 @@ try {
         $env:LIONIAM_PERF_DB_DSN = $dsn
         $env:LIONIAM_PERF_WORKERS = "$Workers"
         $env:LIONIAM_PERF_ITERATIONS = "$Iterations"
+        $env:LIONIAM_PERF_SOAK_SECONDS = "$SoakSeconds"
         $env:GOPRIVATE = if ($env:GOPRIVATE) { $env:GOPRIVATE } else { 'github.com/darkerjoe/*' }
 
         $pattern = switch ($Suite) {
             'login' { '^TestLoginPerformanceBaseline$' }
             'token' { '^TestTokenIntrospectionPerformanceBaseline$' }
             'runtime' { '^TestRuntimeAuthorizationPerformanceBaseline$' }
-            default { '^(TestLoginPerformanceBaseline|TestTokenIntrospectionPerformanceBaseline|TestRuntimeAuthorizationPerformanceBaseline)$' }
+            'soak' { '^TestTokenIntrospectionSoakBaseline$' }
+            default { '^(TestLoginPerformanceBaseline|TestTokenIntrospectionPerformanceBaseline|TestRuntimeAuthorizationPerformanceBaseline|TestTokenIntrospectionSoakBaseline)$' }
         }
         Write-Step "performance baselines (suite=$Suite workers=$Workers iterations=$Iterations)"
         & go test ./bootstrap -run $pattern -count=1 -v

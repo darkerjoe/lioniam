@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -414,6 +415,113 @@ func logLatency(t *testing.T, label string, result latencyResult, workers, itera
 	if result.errors > 0 {
 		t.Fatalf("%s baseline had %d errors; first=%v", label, result.errors, result.firstErr)
 	}
+}
+
+// TestTokenIntrospectionSoakBaseline 在固定时长内持续执行 token + introspect，
+// 用于发现短时间冒烟看不到的错误率、连接泄漏或延迟漂移。默认 10 秒，可由
+// LIONIAM_PERF_SOAK_SECONDS 调整；仍只在一次性临时数据库上运行。
+func TestTokenIntrospectionSoakBaseline(t *testing.T) {
+	dsn := os.Getenv("LIONIAM_PERF_DB_DSN")
+	if dsn == "" {
+		t.Skip("LIONIAM_PERF_DB_DSN is not set")
+	}
+	workers := envInt("LIONIAM_PERF_WORKERS", 4)
+	soakSeconds := envInt("LIONIAM_PERF_SOAK_SECONDS", 10)
+	if workers < 1 || soakSeconds < 1 {
+		t.Fatal("LIONIAM_PERF_WORKERS and LIONIAM_PERF_SOAK_SECONDS must be positive")
+	}
+	keyPath := writeTestSigningKey(t)
+	cfg := config.Config{
+		Env: "development", HTTPAddr: "127.0.0.1:0", PublicURL: "http://issuer.test",
+		APIAudience: "lioniam-api", AuthUIBaseURL: "http://127.0.0.1:5182/auth",
+		DBDSN: dsn, DBMaxConns: 10, DBConnectTTL: 5 * time.Second,
+		CookieSecure: false, SessionIdleTTL: 30 * time.Minute, SessionAbsoluteTTL: 12 * time.Hour,
+		AuthCodeTTL: time.Minute, AccessTokenTTL: 10 * time.Minute, RefreshTokenTTL: 24 * time.Hour,
+		SigningKeyProvider: "file", SigningKeyFile: keyPath, SigningKeyKID: "soak-token", SigningKeyAlg: "RS256",
+		AppSecretPepper:  "perf-pepper",
+		LoginMaxFailures: 5, LoginWindow: 15 * time.Minute,
+		RegisterMaxAttempts: 5, RegisterWindow: 15 * time.Minute,
+		ResetMaxAttempts: 5, ResetWindow: 15 * time.Minute,
+		InvitationMaxAttempts: 20, InvitationWindow: 15 * time.Minute,
+	}
+	ctx := context.Background()
+	app, err := New(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("bootstrap.New: %v", err)
+	}
+	defer app.Close()
+	client, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "Soak Token", Slug: "soak-token-" + ids.MustNew(), ClientType: applicationdomain.ClientConfidential,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodPost, AllowedGrantTypes: []string{"client_credentials"},
+		AllowedScopes: []string{"iam.runtime"},
+	})
+	if err != nil {
+		t.Fatalf("create confidential app: %v", err)
+	}
+	server := httptest.NewServer(app.Handler)
+	defer server.Close()
+	warmup, err := clientCredentialsToken(server.URL, client.AppID, secret)
+	if err != nil {
+		t.Fatalf("warmup token: %v", err)
+	}
+	if err := introspectToken(server.URL, warmup, client.AppID, secret); err != nil {
+		t.Fatalf("warmup introspection: %v", err)
+	}
+
+	soakCtx, cancel := context.WithTimeout(ctx, time.Duration(soakSeconds)*time.Second)
+	defer cancel()
+	start := time.Now()
+	var mu sync.Mutex
+	durations := make([]time.Duration, 0, workers*1000)
+	errorsCount := 0
+	var firstErr error
+	iterations := 0
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for soakCtx.Err() == nil {
+				iterationStart := time.Now()
+				accessToken, err := clientCredentialsToken(server.URL, client.AppID, secret)
+				if err == nil {
+					err = introspectToken(server.URL, accessToken, client.AppID, secret)
+				}
+				duration := time.Since(iterationStart)
+				mu.Lock()
+				durations = append(durations, duration)
+				iterations++
+				if err != nil {
+					errorsCount++
+					if firstErr == nil {
+						firstErr = err
+					}
+				}
+				mu.Unlock()
+				if err != nil {
+					time.Sleep(50 * time.Millisecond)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
+	t.Logf("token soak: duration=%s workers=%d iterations=%d errors=%d throughput=%.1f/s", elapsed.Round(time.Millisecond), workers, iterations, errorsCount, float64(iterations)/elapsed.Seconds())
+	if len(durations) == 0 {
+		t.Fatalf("soak produced no samples: %v", firstErr)
+	}
+	t.Logf("token soak latency: p50=%s p95=%s max=%s", percentileDuration(durations, 0.50), percentileDuration(durations, 0.95), durations[len(durations)-1])
+	if errorsCount > 0 {
+		t.Fatalf("soak had %d errors; first=%v", errorsCount, firstErr)
+	}
+}
+
+func percentileDuration(values []time.Duration, percentile float64) time.Duration {
+	if len(values) == 0 {
+		return 0
+	}
+	return values[int(float64(len(values)-1)*percentile)]
 }
 
 func loginOnce(serverURL, email, password string) error {
