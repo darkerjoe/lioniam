@@ -1,0 +1,191 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 应用配置：从 LIONIAM_* 环境变量加载与校验
+// +----------------------------------------------------------------------
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config 是 LionIAM 运行时配置。
+type Config struct {
+	Env      string
+	HTTPAddr string
+
+	PublicURL      string
+	APIAudience    string
+	AuthUIBaseURL  string
+	AdminUIBaseURL string
+
+	DBDSN        string
+	DBMaxConns   int32
+	DBMinConns   int32
+	DBConnectTTL time.Duration
+
+	LogLevel  string
+	LogFormat string
+
+	CookieSecure       bool
+	SessionIdleTTL     time.Duration
+	SessionAbsoluteTTL time.Duration
+	AuthCodeTTL        time.Duration
+	AccessTokenTTL     time.Duration
+	RefreshTokenTTL    time.Duration
+
+	SigningKeyFile  string
+	SigningKeyKID   string
+	SigningKeyAlg   string
+	AppSecretPepper string
+
+	MailBackend  string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUser     string
+	SMTPPassword string
+	SMTPFrom     string
+}
+
+// Load 从环境变量加载配置并校验基础安全约束。
+func Load() (Config, error) {
+	cfg := Config{
+		Env:                getEnv("LIONIAM_ENV", "development"),
+		HTTPAddr:           getEnv("LIONIAM_HTTP_ADDR", ":8080"),
+		PublicURL:          strings.TrimRight(getEnv("LIONIAM_PUBLIC_URL", "http://localhost:8080"), "/"),
+		APIAudience:        getEnv("LIONIAM_API_AUDIENCE", "lioniam-api"),
+		LogLevel:           getEnv("LIONIAM_LOG_LEVEL", "info"),
+		LogFormat:          getEnv("LIONIAM_LOG_FORMAT", "json"),
+		CookieSecure:       getBool("LIONIAM_COOKIE_SECURE", true),
+		SessionIdleTTL:     getDuration("LIONIAM_SESSION_IDLE_TTL", 30*time.Minute),
+		SessionAbsoluteTTL: getDuration("LIONIAM_SESSION_ABSOLUTE_TTL", 12*time.Hour),
+		AuthCodeTTL:        getDuration("LIONIAM_AUTH_CODE_TTL", 60*time.Second),
+		AccessTokenTTL:     getDuration("LIONIAM_ACCESS_TOKEN_TTL", 10*time.Minute),
+		RefreshTokenTTL:    getDuration("LIONIAM_REFRESH_TOKEN_TTL", 14*24*time.Hour),
+		SigningKeyFile:     getSecret("LIONIAM_SIGNING_KEY_FILE"),
+		SigningKeyKID:      getEnv("LIONIAM_SIGNING_KEY_KID", "v1"),
+		SigningKeyAlg:      getEnv("LIONIAM_SIGNING_KEY_ALG", "RS256"),
+		AppSecretPepper:    getSecret("LIONIAM_APP_SECRET_PEPPER"),
+		MailBackend:        getEnv("LIONIAM_MAIL_BACKEND", "log"),
+		SMTPHost:           getEnv("LIONIAM_SMTP_HOST", ""),
+		SMTPPort:           getInt("LIONIAM_SMTP_PORT", 587),
+		SMTPUser:           getEnv("LIONIAM_SMTP_USER", ""),
+		SMTPPassword:       getSecret("LIONIAM_SMTP_PASSWORD"),
+		SMTPFrom:           getEnv("LIONIAM_SMTP_FROM", "no-reply@lioniam.local"),
+		DBMaxConns:         int32(getInt("LIONIAM_DB_MAX_OPEN_CONNS", 10)),
+		DBMinConns:         int32(getInt("LIONIAM_DB_MIN_IDLE_CONNS", 0)),
+		DBConnectTTL:       getDuration("LIONIAM_DB_CONNECT_TIMEOUT", 5*time.Second),
+	}
+	cfg.DBDSN = getSecret("LIONIAM_DB_DSN")
+
+	cfg.AuthUIBaseURL = getEnv("LIONIAM_AUTH_UI_BASE_URL", cfg.PublicURL+"/auth")
+	cfg.AdminUIBaseURL = getEnv("LIONIAM_ADMIN_UI_BASE_URL", cfg.PublicURL+"/admin")
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Validate 校验配置项与基础安全约束。
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.HTTPAddr) == "" {
+		return fmt.Errorf("config: LIONIAM_HTTP_ADDR is required")
+	}
+	if c.PublicURL == "" {
+		return fmt.Errorf("config: LIONIAM_PUBLIC_URL is required")
+	}
+	u, err := url.ParseRequestURI(c.PublicURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("config: LIONIAM_PUBLIC_URL is invalid: %q", c.PublicURL)
+	}
+	if c.Env == "production" {
+		if u.Scheme != "https" {
+			return fmt.Errorf("config: LIONIAM_PUBLIC_URL must use https in production")
+		}
+		if !c.CookieSecure {
+			return fmt.Errorf("config: LIONIAM_COOKIE_SECURE must be true in production")
+		}
+		if strings.TrimSpace(c.DBDSN) == "" {
+			return fmt.Errorf("config: LIONIAM_DB_DSN is required in production")
+		}
+	}
+	if c.SigningKeyFile != "" && c.SigningKeyAlg == "" {
+		return fmt.Errorf("config: LIONIAM_SIGNING_KEY_ALG is required when signing key is configured")
+	}
+	if c.AuthCodeTTL <= 0 || c.AccessTokenTTL <= 0 || c.RefreshTokenTTL <= 0 {
+		return fmt.Errorf("config: token TTLs must be positive")
+	}
+	if c.SessionIdleTTL <= 0 || c.SessionAbsoluteTTL <= 0 {
+		return fmt.Errorf("config: session TTLs must be positive")
+	}
+	return nil
+}
+
+func getEnv(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return value
+	}
+	return fallback
+}
+
+func getSecret(key string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return value
+	}
+	fileKey := key + "_FILE"
+	if path, ok := os.LookupEnv(fileKey); ok && strings.TrimSpace(path) != "" {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	return ""
+}
+
+func getBool(key string, fallback bool) bool {
+	value, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func getInt(key string, fallback int) int {
+	value, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func getDuration(key string, fallback time.Duration) time.Duration {
+	value, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}

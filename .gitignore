@@ -1,0 +1,30 @@
+# local Go workspace files (not committed)
+go.work
+go.work.sum
+
+# build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# frontend
+node_modules/
+web/**/node_modules/
+web/**/dist/
+web/**/.vite/
+web/**/playwright-report/
+web/**/test-results/
+
+# local environment/secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# local caches
+.cache/
+.tmp/
+test-results/
+coverage/

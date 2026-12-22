@@ -1,0 +1,120 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: LionIAM 依赖装配与顶层 HTTP 组合（M1 骨架）
+// +----------------------------------------------------------------------
+package bootstrap
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/darkerjoe/liongo"
+	"github.com/darkerjoe/liongo/ddd"
+	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
+	"github.com/darkerjoe/lioniam/platform/config"
+	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Application 是装配后的 LionIAM 应用。
+type Application struct {
+	Handler  http.Handler
+	App      *liongo.App
+	DB       *pgxpool.Pool
+	Logger   *slog.Logger
+	OAuth    *protocol.Handler
+	MVC      http.Handler
+	Metrics  *liongo.MetricsRegistry
+	Services *ddd.Registry
+	cfg      config.Config
+}
+
+// New 装配 App、数据库、MVC Fallback、OAuth 显式 handler 与顶层路由。
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Application, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	var pool *pgxpool.Pool
+	if cfg.DBDSN != "" {
+		opened, err := database.Open(ctx, cfg.DBDSN, database.Options{
+			MaxConns:       cfg.DBMaxConns,
+			MinConns:       cfg.DBMinConns,
+			ConnectTimeout: cfg.DBConnectTTL,
+		})
+		if err != nil {
+			return nil, err
+		}
+		pool = opened
+	}
+
+	mvcDispatcher, err := newMVCDispatcher()
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+
+	metrics := liongo.NewMetricsRegistry()
+	app, err := liongo.New(liongo.Options{
+		APIUseRoute:     true,
+		Fallback:        mvcDispatcher,
+		Addr:            cfg.HTTPAddr,
+		ReadTimeout:     15 * time.Second,
+		WriteTimeout:    30 * time.Second,
+		IdleTimeout:     60 * time.Second,
+		ShutdownTimeout: 10 * time.Second,
+		Metrics:         metrics,
+	})
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+
+	if err := registerRoutes(app, pool); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+
+	oauthHandler := protocol.NewHandler(cfg.PublicURL)
+	handler := newHTTPHandler(app, oauthHandler, metrics, logger)
+
+	return &Application{
+		Handler:  handler,
+		App:      app,
+		DB:       pool,
+		Logger:   logger,
+		OAuth:    oauthHandler,
+		MVC:      mvcDispatcher,
+		Metrics:  metrics,
+		Services: newServiceRegistry(),
+		cfg:      cfg,
+	}, nil
+}
+
+// Close 释放数据库连接与应用资源。
+func (a *Application) Close() {
+	if a == nil {
+		return
+	}
+	if a.DB != nil {
+		a.DB.Close()
+	}
+	if a.App != nil {
+		_ = a.App.Close()
+	}
+}

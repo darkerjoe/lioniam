@@ -1,0 +1,37 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: Outbox 事件与仓储端口
+// +----------------------------------------------------------------------
+package domain
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// OutboxEvent 是一条待投递的事务性 Outbox 事件。
+type OutboxEvent struct {
+	ID            string
+	EventType     string
+	AggregateType string
+	AggregateID   string
+	Payload       json.RawMessage
+	CreatedAt     time.Time
+	AvailableAt   time.Time
+	Attempts      int
+}
+
+// OutboxRepository 提供待投递事件的读取与状态更新。
+type OutboxRepository interface {
+	FetchPending(ctx context.Context, limit int) ([]OutboxEvent, error)
+	MarkPublished(ctx context.Context, id string) error
+	MarkFailed(ctx context.Context, id string, cause error) error
+}

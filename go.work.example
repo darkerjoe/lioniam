@@ -1,0 +1,8 @@
+go 1.26.0
+
+// Local development workspace. Copy to go.work and adjust the framework path
+// for your machine; go.work is ignored by git.
+use (
+	.
+	../../lg-workspace/liongo
+)

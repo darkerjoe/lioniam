@@ -1,0 +1,119 @@
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #f3f5f8;
+}
+
+.auth-shell {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+}
+
+.auth-panel {
+  width: min(100%, 420px);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.auth-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #0b5bd3;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.auth-brand__name {
+  color: #1f2937;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.auth-card {
+  border-radius: 8px;
+}
+
+.auth-notice {
+  margin-bottom: 16px;
+}
+
+.auth-hint {
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+
+.auth-card .ant-typography-secondary,
+.auth-card .ant-alert-description {
+  color: #4b5563 !important;
+}
+
+.auth-card .ant-input-affix-wrapper {
+  min-height: 40px;
+}
+
+.auth-card .ant-input-affix-wrapper .ant-input,
+.auth-card input.ant-input {
+  height: 32px;
+  color: #1f2937;
+}
+
+.auth-card .ant-input-affix-wrapper-disabled .ant-input,
+.auth-card .ant-input[disabled] {
+  color: #4b5563;
+  -webkit-text-fill-color: #4b5563;
+  opacity: 1;
+}
+
+.auth-card .ant-input-affix-wrapper-disabled,
+.auth-card .ant-input-prefix,
+.auth-card .ant-input-suffix,
+.auth-card .ant-input-affix-wrapper-disabled .anticon {
+  color: #4b5563 !important;
+}
+
+.auth-card .ant-btn[disabled] {
+  background: #e5e7eb !important;
+  border-color: #d1d5db !important;
+  color: #4b5563 !important;
+}
+
+.auth-card .ant-btn[disabled] span {
+  color: inherit !important;
+}
+
+.auth-card .ant-input-password-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: #4b5563 !important;
+}
+
+.auth-footer {
+  margin-top: 24px;
+  color: #4b5563;
+  font-size: 13px;
+  text-align: center;
+}

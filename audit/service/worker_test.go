@@ -1,0 +1,51 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/darkerjoe/lioniam/audit/domain"
+)
+
+type fakeOutbox struct {
+	events    []domain.OutboxEvent
+	published []string
+	failed    []string
+}
+
+func (f *fakeOutbox) FetchPending(context.Context, int) ([]domain.OutboxEvent, error) {
+	return f.events, nil
+}
+
+func (f *fakeOutbox) MarkPublished(_ context.Context, id string) error {
+	f.published = append(f.published, id)
+	return nil
+}
+
+func (f *fakeOutbox) MarkFailed(_ context.Context, id string, _ error) error {
+	f.failed = append(f.failed, id)
+	return nil
+}
+
+func TestWorkerProcessOnceSuccessAndFailure(t *testing.T) {
+	repo := &fakeOutbox{events: []domain.OutboxEvent{{ID: "ok"}, {ID: "bad"}}}
+	worker := &Worker{
+		Repository: repo,
+		Handler: func(_ context.Context, event domain.OutboxEvent) error {
+			if event.ID == "bad" {
+				return errors.New("boom")
+			}
+			return nil
+		},
+	}
+	if handled := worker.ProcessOnce(context.Background()); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
+	}
+	if len(repo.published) != 1 || repo.published[0] != "ok" {
+		t.Fatalf("published = %v", repo.published)
+	}
+	if len(repo.failed) != 1 || repo.failed[0] != "bad" {
+		t.Fatalf("failed = %v", repo.failed)
+	}
+}

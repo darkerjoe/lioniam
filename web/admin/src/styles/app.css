@@ -1,0 +1,47 @@
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #ecf0f5;
+}
+
+.starter-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 18%);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.starter-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 8px;
+  color: inherit;
+  font-size: 14px;
+}
+
+.lioniam-m1-card {
+  margin-top: 16px;
+}
+
+.lioniam-m1-card .ant-card-body {
+  max-width: 72ch;
+}
+
+@media (max-width: 575px) {
+  .starter-user__name {
+    display: none;
+  }
+}

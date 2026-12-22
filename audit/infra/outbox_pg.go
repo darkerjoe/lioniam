@@ -1,0 +1,120 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: Outbox 事件 PostgreSQL 仓储（M1 骨架）
+// +----------------------------------------------------------------------
+package infra
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/darkerjoe/lioniam/audit/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// OutboxStore 基于 pgxpool 的 Outbox 仓储。
+type OutboxStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewOutboxStore 创建 Outbox 仓储。
+func NewOutboxStore(pool *pgxpool.Pool) *OutboxStore {
+	return &OutboxStore{pool: pool}
+}
+
+// FetchPending 读取当前到期且未发布的事件（至少一次投递；M1 不做跨实例抢占锁）。
+func (s *OutboxStore) FetchPending(ctx context.Context, limit int) ([]domain.OutboxEvent, error) {
+	if s == nil || s.pool == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, created_at, available_at, attempts
+		FROM outbox_events
+		WHERE published_at IS NULL AND available_at <= now()
+		ORDER BY available_at
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("audit outbox: fetch pending: %w", err)
+	}
+	defer rows.Close()
+	var events []domain.OutboxEvent
+	for rows.Next() {
+		var event domain.OutboxEvent
+		var payload []byte
+		if err := rows.Scan(&event.ID, &event.EventType, &event.AggregateType, &event.AggregateID, &payload, &event.CreatedAt, &event.AvailableAt, &event.Attempts); err != nil {
+			return nil, fmt.Errorf("audit outbox: scan event: %w", err)
+		}
+		event.Payload = json.RawMessage(payload)
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("audit outbox: iterate events: %w", err)
+	}
+	return events, nil
+}
+
+// MarkPublished 标记事件已发布。
+func (s *OutboxStore) MarkPublished(ctx context.Context, id string) error {
+	if s == nil || s.pool == nil {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE outbox_events SET published_at = now() WHERE id = $1::uuid`, id)
+	if err != nil {
+		return fmt.Errorf("audit outbox: mark published: %w", err)
+	}
+	return nil
+}
+
+// MarkFailed 记录失败并设置下一次尝试时间（指数退避，上限 5 分钟）。
+func (s *OutboxStore) MarkFailed(ctx context.Context, id string, cause error) error {
+	if s == nil || s.pool == nil {
+		return nil
+	}
+	message := ""
+	if cause != nil {
+		message = cause.Error()
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE outbox_events
+		SET attempts = attempts + 1,
+		    last_error = $2,
+		    available_at = now() + make_interval(secs => LEAST(300, 5 * power(2, LEAST(attempts, 6))))
+		WHERE id = $1::uuid`, id, message)
+	if err != nil {
+		return fmt.Errorf("audit outbox: mark failed: %w", err)
+	}
+	return nil
+}
+
+// Enqueue 写入一条 Outbox 事件；业务事务可用此实现，M1 先保留最小接口。
+func (s *OutboxStore) Enqueue(ctx context.Context, event domain.OutboxEvent) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("audit outbox: store is not configured")
+	}
+	if event.ID == "" {
+		return fmt.Errorf("audit outbox: event id is required")
+	}
+	if event.AvailableAt.IsZero() {
+		event.AvailableAt = time.Now().UTC()
+	}
+	if len(event.Payload) == 0 {
+		event.Payload = json.RawMessage(`{}`)
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload, available_at)
+		VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6)`,
+		event.ID, event.EventType, event.AggregateType, event.AggregateID, string(event.Payload), event.AvailableAt)
+	if err != nil {
+		return fmt.Errorf("audit outbox: enqueue: %w", err)
+	}
+	return nil
+}
