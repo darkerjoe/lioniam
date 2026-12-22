@@ -14,11 +14,9 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
-    "@ant-design/pro-components": "3.0.0",
     "@dmt/lionui-react": "file:./vendor/dmt-lionui-react-0.1.0.tgz",
     "@fontsource/source-sans-pro": "^5.1.1",
     "antd": "^6.7.4",
-    "dayjs": "^1.11.13",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.0"
