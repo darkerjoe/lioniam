@@ -1,0 +1,651 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 身份认证用例服务（M2）
+// +----------------------------------------------------------------------
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/mail"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	"github.com/darkerjoe/lioniam/identity/domain"
+	"github.com/darkerjoe/lioniam/platform/clock"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/platform/ids"
+)
+
+// TxManager 是事务边界接口。
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(context.Context) error) error
+}
+
+// Outbox 是事务性 Outbox 写入接口。
+type Outbox interface {
+	Enqueue(ctx context.Context, event auditdomain.OutboxEvent) error
+}
+
+// Options 是认证服务依赖。
+type Options struct {
+	Users         domain.UserRepository
+	Credentials   domain.CredentialRepository
+	Sessions      domain.SessionRepository
+	Tokens        domain.TokenRepository
+	Registrations domain.RegistrationRepository
+	Tx            TxManager
+	Outbox        Outbox
+	Clock         clock.Clock
+
+	AuthUIBaseURL        string
+	EmailVerificationTTL time.Duration
+	ActivationTTL        time.Duration
+	PasswordResetTTL     time.Duration
+	SessionIdleTTL       time.Duration
+	SessionAbsoluteTTL   time.Duration
+}
+
+// AuthService 编排注册、登录、会话与密码重置用例。
+type AuthService struct {
+	opts Options
+}
+
+// New 创建认证服务。
+func New(opts Options) (*AuthService, error) {
+	if opts.Users == nil || opts.Credentials == nil || opts.Sessions == nil || opts.Tokens == nil || opts.Registrations == nil {
+		return nil, fmt.Errorf("identity service: repositories are required")
+	}
+	if opts.Tx == nil || opts.Outbox == nil {
+		return nil, fmt.Errorf("identity service: transaction manager and outbox are required")
+	}
+	if opts.Clock == nil {
+		opts.Clock = clock.System{}
+	}
+	if opts.EmailVerificationTTL <= 0 {
+		opts.EmailVerificationTTL = 24 * time.Hour
+	}
+	if opts.ActivationTTL <= 0 {
+		opts.ActivationTTL = 24 * time.Hour
+	}
+	if opts.PasswordResetTTL <= 0 {
+		opts.PasswordResetTTL = 30 * time.Minute
+	}
+	if opts.SessionIdleTTL <= 0 {
+		opts.SessionIdleTTL = 30 * time.Minute
+	}
+	if opts.SessionAbsoluteTTL <= 0 {
+		opts.SessionAbsoluteTTL = 12 * time.Hour
+	}
+	if strings.TrimSpace(opts.AuthUIBaseURL) == "" {
+		return nil, fmt.Errorf("identity service: AuthUIBaseURL is required")
+	}
+	return &AuthService{opts: opts}, nil
+}
+
+// RegisterInput 是注册申请输入。
+type RegisterInput struct {
+	Email             string
+	DisplayName       string
+	RequestedTenantID string
+	SourceAppID       string
+}
+
+// RegisterResult 是注册申请结果。
+type RegisterResult struct {
+	RequestID string
+	Status    domain.RegistrationStatus
+}
+
+// Register 创建待邮箱验证的注册申请。
+func (s *AuthService) Register(ctx context.Context, input RegisterInput) (RegisterResult, error) {
+	email, err := normalizeEmail(input.Email)
+	if err != nil {
+		return RegisterResult{}, err
+	}
+	displayName := strings.TrimSpace(input.DisplayName)
+	if count := utf8.RuneCountInString(displayName); count < 1 || count > 100 {
+		return RegisterResult{}, domain.ErrBadRequest("display name must be 1-100 characters")
+	}
+	now := s.now()
+
+	if _, err := s.opts.Users.FindByEmail(ctx, email); err == nil {
+		return RegisterResult{}, domain.ErrEmailConflict()
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+	if _, err := s.opts.Registrations.FindLatestOpenByEmail(ctx, email); err == nil {
+		return RegisterResult{}, domain.ErrEmailConflict()
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+
+	requestID, err := ids.New()
+	if err != nil {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+	token, tokenHash, err := newToken()
+	if err != nil {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+	request := domain.RegistrationRequest{
+		ID: requestID, Email: email, DisplayName: displayName,
+		RequestedTenantID: input.RequestedTenantID, SourceAppID: input.SourceAppID,
+		Status: domain.RegistrationPendingEmailVerification, CreatedAt: now, UpdatedAt: now,
+	}
+	verification := domain.OneTimeToken{
+		Purpose:     domain.TokenEmailVerification,
+		TokenHash:   tokenHash,
+		SubjectType: domain.SubjectRegistrationRequest,
+		SubjectID:   requestID,
+		CreatedAt:   now,
+		ExpiresAt:   now.Add(s.opts.EmailVerificationTTL),
+	}
+	verification.ID, err = ids.New()
+	if err != nil {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+	link := s.link("/verify-email", token)
+	err = s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Registrations.Create(txCtx, request); err != nil {
+			return err
+		}
+		if err := s.opts.Tokens.Create(txCtx, verification); err != nil {
+			return err
+		}
+		return s.enqueueEmail(txCtx, request.Email, "验证你的 LionIAM 邮箱",
+			fmt.Sprintf("请在 %s 内打开链接完成邮箱验证：%s", s.opts.EmailVerificationTTL, link),
+			requestID)
+	})
+	if err != nil {
+		return RegisterResult{}, domain.ErrInternal(err)
+	}
+	return RegisterResult{RequestID: requestID, Status: request.Status}, nil
+}
+
+// VerifyResult 是邮箱验证结果。
+type VerifyResult struct {
+	RequestID string
+	Status    domain.RegistrationStatus
+}
+
+// VerifyEmail 验证注册邮箱。
+func (s *AuthService) VerifyEmail(ctx context.Context, rawToken string) (VerifyResult, error) {
+	tokenHash := crypto.HashToken(rawToken)
+	now := s.now()
+	var result VerifyResult
+	err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		token, err := s.opts.Tokens.Consume(txCtx, tokenHash, domain.TokenEmailVerification, now)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		request, err := s.opts.Registrations.FindByID(txCtx, token.SubjectID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		if request.Status != domain.RegistrationPendingEmailVerification {
+			return domain.ErrTokenInvalid()
+		}
+		request.Status = domain.RegistrationPendingReview
+		request.EmailVerifiedAt = &now
+		request.UpdatedAt = now
+		if err := s.opts.Registrations.Update(txCtx, request); err != nil {
+			return err
+		}
+		result = VerifyResult{RequestID: request.ID, Status: request.Status}
+		return nil
+	})
+	if err != nil {
+		var appErr *domain.Error
+		if errors.As(err, &appErr) {
+			return VerifyResult{}, appErr
+		}
+		return VerifyResult{}, domain.ErrInternal(err)
+	}
+	return result, nil
+}
+
+// ApproveRegistrationInput 是审核通过输入。
+type ApproveRegistrationInput struct {
+	RequestID      string
+	ReviewerUserID string
+}
+
+// ApproveRegistration 审核通过注册申请并发送激活邮件。
+// 说明：租户成员/角色绑定由后续多租户接入流程补齐；本用例先完成平台账号激活闭环。
+func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegistrationInput) error {
+	now := s.now()
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		request, err := s.opts.Registrations.FindByID(txCtx, input.RequestID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrBadRequest("registration request not found")
+			}
+			return err
+		}
+		if request.Status != domain.RegistrationPendingReview {
+			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
+		}
+		user, err := s.opts.Users.FindByEmail(txCtx, request.Email)
+		if err != nil {
+			if !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+			userID, idErr := ids.New()
+			if idErr != nil {
+				return idErr
+			}
+			user = domain.User{
+				ID: userID, Email: request.Email, EmailVerifiedAt: request.EmailVerifiedAt,
+				DisplayName: request.DisplayName, Status: domain.UserPending, CreatedAt: now, UpdatedAt: now,
+			}
+			if err := s.opts.Users.Create(txCtx, user); err != nil {
+				return err
+			}
+		} else if user.Status != domain.UserPending {
+			return &domain.Error{Code: 41005, HTTPStatus: 409, Message: "email is already registered"}
+		}
+		activationID, idErr := ids.New()
+		if idErr != nil {
+			return idErr
+		}
+		token, tokenHash, tokenErr := newToken()
+		if tokenErr != nil {
+			return tokenErr
+		}
+		metadata, _ := json.Marshal(map[string]string{"registration_request_id": request.ID})
+		activation := domain.OneTimeToken{
+			ID: activationID, Purpose: domain.TokenRegistrationActivation, TokenHash: tokenHash,
+			SubjectType: domain.SubjectUser, SubjectID: user.ID, CreatedByUserID: input.ReviewerUserID,
+			CreatedAt: now, ExpiresAt: now.Add(s.opts.ActivationTTL), Metadata: metadata,
+		}
+		if err := s.opts.Tokens.Create(txCtx, activation); err != nil {
+			return err
+		}
+		request.Status = domain.RegistrationApprovedPendingActivation
+		request.ReviewedByUserID = input.ReviewerUserID
+		request.ReviewedAt = &now
+		request.CreatedUserID = user.ID
+		request.UpdatedAt = now
+		if err := s.opts.Registrations.Update(txCtx, request); err != nil {
+			return err
+		}
+		link := s.link("/activate", token)
+		return s.enqueueEmail(txCtx, request.Email, "激活你的 LionIAM 账号",
+			fmt.Sprintf("请在 %s 内打开链接设置密码并激活账号：%s", s.opts.ActivationTTL, link), request.ID)
+	})
+}
+
+// RejectRegistration 拒绝注册申请。
+func (s *AuthService) RejectRegistration(ctx context.Context, requestID, reviewerUserID, reason string) error {
+	now := s.now()
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		request, err := s.opts.Registrations.FindByID(txCtx, requestID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrBadRequest("registration request not found")
+			}
+			return err
+		}
+		if request.Status != domain.RegistrationPendingReview {
+			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
+		}
+		request.Status = domain.RegistrationRejected
+		request.ReviewedByUserID = reviewerUserID
+		request.ReviewedAt = &now
+		request.RejectReason = strings.TrimSpace(reason)
+		request.UpdatedAt = now
+		return s.opts.Registrations.Update(txCtx, request)
+	})
+}
+
+// Activate 使用激活令牌设置密码并激活账号。
+func (s *AuthService) Activate(ctx context.Context, rawToken, password string) error {
+	if err := crypto.ValidatePassword(password); err != nil {
+		return domain.ErrBadRequest(err.Error())
+	}
+	now := s.now()
+	tokenHash := crypto.HashToken(rawToken)
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		token, err := s.opts.Tokens.Consume(txCtx, tokenHash, domain.TokenRegistrationActivation, now)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		user, err := s.opts.Users.FindByID(txCtx, token.SubjectID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		if user.Status != domain.UserPending {
+			return domain.ErrTokenInvalid()
+		}
+		passwordHash, err := crypto.HashPassword(password)
+		if err != nil {
+			return err
+		}
+		credentialID, idErr := ids.New()
+		if idErr != nil {
+			return idErr
+		}
+		credential := domain.Credential{
+			ID: credentialID, UserID: user.ID, Type: "password", SecretHash: passwordHash,
+			Status: "active", CreatedAt: now, UpdatedAt: now,
+		}
+		if err := s.opts.Credentials.Upsert(txCtx, credential); err != nil {
+			return err
+		}
+		user.Status = domain.UserActive
+		if user.EmailVerifiedAt == nil {
+			user.EmailVerifiedAt = &now
+		}
+		user.UpdatedAt = now
+		if err := s.opts.Users.Update(txCtx, user); err != nil {
+			return err
+		}
+		if len(token.Metadata) > 0 {
+			var metadata struct {
+				RegistrationRequestID string `json:"registration_request_id"`
+			}
+			if json.Unmarshal(token.Metadata, &metadata) == nil && metadata.RegistrationRequestID != "" {
+				if request, findErr := s.opts.Registrations.FindByID(txCtx, metadata.RegistrationRequestID); findErr == nil {
+					request.Status = domain.RegistrationCompleted
+					request.UpdatedAt = now
+					if err := s.opts.Registrations.Update(txCtx, request); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// LoginInput 是登录输入。
+type LoginInput struct {
+	Identifier string
+	Password   string
+	IP         string
+	UserAgent  string
+}
+
+// LoginResult 是登录结果。
+type LoginResult struct {
+	User         domain.User
+	SessionToken string
+}
+
+// Login 校验密码并建立 IAM 会话。
+func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult, error) {
+	email, err := normalizeEmail(input.Identifier)
+	if err != nil {
+		return LoginResult{}, domain.ErrInvalidCredentials()
+	}
+	now := s.now()
+	user, userErr := s.opts.Users.FindByEmail(ctx, email)
+	if userErr != nil && !errors.Is(userErr, domain.ErrNotFound) {
+		return LoginResult{}, domain.ErrInternal(userErr)
+	}
+	var credential domain.Credential
+	credentialErr := domain.ErrNotFound
+	if userErr == nil {
+		credential, credentialErr = s.opts.Credentials.FindByUserID(ctx, user.ID, "password")
+	}
+	passwordHash := crypto.DummyPasswordHash
+	if credentialErr == nil && credential.Status == "active" {
+		passwordHash = credential.SecretHash
+	}
+	ok, verifyErr := crypto.VerifyPassword(passwordHash, input.Password)
+	if userErr != nil || credentialErr != nil || credential.Status != "active" || verifyErr != nil || !ok {
+		return LoginResult{}, domain.ErrInvalidCredentials()
+	}
+	if user.Status != domain.UserActive {
+		return LoginResult{}, domain.ErrInvalidCredentials()
+	}
+	sessionToken, tokenHash, err := newToken()
+	if err != nil {
+		return LoginResult{}, domain.ErrInternal(err)
+	}
+	sessionID, err := ids.New()
+	if err != nil {
+		return LoginResult{}, domain.ErrInternal(err)
+	}
+	session := domain.Session{
+		ID: sessionID, TokenHash: tokenHash, UserID: user.ID,
+		AuthenticatedAt: now, CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(s.opts.SessionIdleTTL), AbsoluteExpiresAt: now.Add(s.opts.SessionAbsoluteTTL),
+		IP: truncate(input.IP, 64), UserAgent: truncate(input.UserAgent, 512),
+	}
+	err = s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Sessions.Create(txCtx, session); err != nil {
+			return err
+		}
+		if err := s.opts.Users.UpdateLastLogin(txCtx, user.ID, now); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return LoginResult{}, domain.ErrInternal(err)
+	}
+	user.LastLoginAt = &now
+	return LoginResult{User: user, SessionToken: sessionToken}, nil
+}
+
+// SessionUser 返回当前会话与用户。
+type SessionUser struct {
+	Session domain.Session
+	User    domain.User
+}
+
+// CurrentSession 校验会话并刷新最近活动时间。
+func (s *AuthService) CurrentSession(ctx context.Context, sessionToken string) (SessionUser, error) {
+	if strings.TrimSpace(sessionToken) == "" {
+		return SessionUser{}, domain.ErrSessionInvalid()
+	}
+	now := s.now()
+	session, err := s.opts.Sessions.FindActiveByTokenHash(ctx, crypto.HashToken(sessionToken), now)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return SessionUser{}, domain.ErrSessionInvalid()
+		}
+		return SessionUser{}, domain.ErrInternal(err)
+	}
+	user, err := s.opts.Users.FindByID(ctx, session.UserID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return SessionUser{}, domain.ErrSessionInvalid()
+		}
+		return SessionUser{}, domain.ErrInternal(err)
+	}
+	if user.Status != domain.UserActive {
+		return SessionUser{}, domain.ErrSessionInvalid()
+	}
+	idle := now.Add(s.opts.SessionIdleTTL)
+	if idle.After(session.AbsoluteExpiresAt) {
+		idle = session.AbsoluteExpiresAt
+	}
+	if err := s.opts.Sessions.Touch(ctx, session.ID, now, idle); err != nil {
+		return SessionUser{}, domain.ErrInternal(err)
+	}
+	session.LastSeenAt = now
+	session.IdleExpiresAt = idle
+	return SessionUser{Session: session, User: user}, nil
+}
+
+// Logout 撤销当前会话。
+func (s *AuthService) Logout(ctx context.Context, sessionToken string) error {
+	if strings.TrimSpace(sessionToken) == "" {
+		return nil
+	}
+	now := s.now()
+	session, err := s.opts.Sessions.FindActiveByTokenHash(ctx, crypto.HashToken(sessionToken), now)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return domain.ErrInternal(err)
+	}
+	if err := s.opts.Sessions.Revoke(ctx, session.ID, "logout", now); err != nil {
+		return domain.ErrInternal(err)
+	}
+	return nil
+}
+
+// RequestPasswordReset 请求密码重置邮件；无论账号是否存在都返回成功。
+func (s *AuthService) RequestPasswordReset(ctx context.Context, email string) error {
+	normalized, err := normalizeEmail(email)
+	if err != nil {
+		return nil
+	}
+	now := s.now()
+	user, err := s.opts.Users.FindByEmail(ctx, normalized)
+	if err != nil || user.Status != domain.UserActive {
+		return nil
+	}
+	token, tokenHash, err := newToken()
+	if err != nil {
+		return domain.ErrInternal(err)
+	}
+	tokenID, err := ids.New()
+	if err != nil {
+		return domain.ErrInternal(err)
+	}
+	reset := domain.OneTimeToken{
+		ID: tokenID, Purpose: domain.TokenPasswordReset, TokenHash: tokenHash,
+		SubjectType: domain.SubjectUser, SubjectID: user.ID,
+		CreatedAt: now, ExpiresAt: now.Add(s.opts.PasswordResetTTL),
+	}
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Tokens.InvalidateBySubject(txCtx, domain.SubjectUser, user.ID, domain.TokenPasswordReset, now); err != nil {
+			return err
+		}
+		if err := s.opts.Tokens.Create(txCtx, reset); err != nil {
+			return err
+		}
+		link := s.link("/reset-password", token)
+		return s.enqueueEmail(txCtx, user.Email, "重置你的 LionIAM 密码",
+			fmt.Sprintf("请在 %s 内打开链接重置密码：%s", s.opts.PasswordResetTTL, link), user.ID)
+	}); err != nil {
+		return domain.ErrInternal(err)
+	}
+	return nil
+}
+
+// ResetPassword 使用重置令牌设置新密码并撤销全部会话。
+func (s *AuthService) ResetPassword(ctx context.Context, rawToken, password string) error {
+	if err := crypto.ValidatePassword(password); err != nil {
+		return domain.ErrBadRequest(err.Error())
+	}
+	now := s.now()
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		token, err := s.opts.Tokens.Consume(txCtx, crypto.HashToken(rawToken), domain.TokenPasswordReset, now)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		user, err := s.opts.Users.FindByID(txCtx, token.SubjectID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.ErrTokenInvalid()
+			}
+			return err
+		}
+		passwordHash, err := crypto.HashPassword(password)
+		if err != nil {
+			return err
+		}
+		credentialID, idErr := ids.New()
+		if idErr != nil {
+			return idErr
+		}
+		if err := s.opts.Credentials.Upsert(txCtx, domain.Credential{
+			ID: credentialID, UserID: user.ID, Type: "password", SecretHash: passwordHash,
+			Status: "active", CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		user.UpdatedAt = now
+		if err := s.opts.Users.Update(txCtx, user); err != nil {
+			return err
+		}
+		return s.opts.Sessions.RevokeByUserID(txCtx, user.ID, "password_reset", now)
+	})
+}
+
+func (s *AuthService) now() time.Time {
+	return s.opts.Clock.Now().UTC()
+}
+
+func (s *AuthService) link(path, token string) string {
+	return strings.TrimRight(s.opts.AuthUIBaseURL, "/") + path + "?token=" + url.QueryEscape(token)
+}
+
+func (s *AuthService) enqueueEmail(ctx context.Context, to, subject, text, aggregateID string) error {
+	eventID, err := ids.New()
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(auditdomain.EmailSendPayload{
+		To: []string{to}, Subject: subject, Text: text,
+	})
+	if err != nil {
+		return err
+	}
+	return s.opts.Outbox.Enqueue(ctx, auditdomain.OutboxEvent{
+		ID: eventID, EventType: auditdomain.EventEmailSend,
+		AggregateType: "identity", AggregateID: aggregateID,
+		Payload: payload, AvailableAt: s.now(),
+	})
+}
+
+func newToken() (string, string, error) {
+	raw, err := crypto.RandomToken()
+	if err != nil {
+		return "", "", err
+	}
+	return raw, crypto.HashToken(raw), nil
+}
+
+func normalizeEmail(raw string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" || strings.ContainsAny(value, "\r\n") {
+		return "", domain.ErrBadRequest("invalid email")
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Address != value || !strings.Contains(value, "@") {
+		return "", domain.ErrBadRequest("invalid email")
+	}
+	return value, nil
+}
+
+func truncate(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	return value[:max]
+}

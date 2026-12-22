@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M1 工程骨架** 阶段：后端 Liongo v0.20.0 运行时装配、配置/日志/密钥/数据库迁移/邮件/Outbox 骨架，以及 `web/auth`、`web/admin` 两个前端工程已就绪；业务用例与 OAuth2/OIDC 协议实现从 M2/M3 开始。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M2 实现进行中**：M1 工程骨架已完成；M2 已落地身份/注册/会话后端基础与首版 `/v1/auth/*` MVC API，OAuth2/OIDC 协议实现仍在 M3，`web/auth` 真实表单与邀请/审核管理接口仍在后续阶段。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -17,16 +17,16 @@ LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、
 ```text
 cmd/              后端进程入口：lioniam、lioniam-worker、lioniam-migrate、lioniam-admin
 bootstrap/        Liongo App、Route/Action、MVC/DDD 装配与顶层 HTTP 分区
-identity/         身份上下文（M1 仅有认证 MVC 占位控制器）
-oauth/            OAuth2/OIDC 上下文（M1 仅有显式协议 handler 骨架）
-audit/            审计/Outbox 领域与 M1 Worker 骨架
+identity/         身份上下文（domain/infra/service/interfaces；M2 认证与注册服务）
+oauth/            OAuth2/OIDC 上下文（显式协议 handler 骨架，M3 实现)
+audit/            审计/Outbox 领域、仓储与 Worker（M2 起发送邮件事件）
 platform/         配置、日志、时钟、ID、数据库/迁移、crypto、邮件、HTTP server、响应信封
 configs/          Liongo 运行配置（app.json）
 ops/migrations/   版本化 PostgreSQL 迁移
 web/auth/         认证前端 SPA
 web/admin/        管理后台 SPA（LionUI）
 deploy/           配置样例
-api/              OpenAPI 占位（M0 后续产物）
+api/              OpenAPI 3.0.3 初稿（65 paths / 81 operations）
 ```
 
 ---
@@ -80,11 +80,12 @@ go run ./cmd/lioniam-admin gen-key -out ./secrets/signing-key.pem -alg RS256
 - `GET /healthz` → `{"status":"ok"}`
 - `GET /readyz` → 检查 PostgreSQL 连接（开发环境无 DSN 时为 503）
 - `GET /metrics` → Prometheus 指标
-- `GET /v1/auth/session` → MVC Fallback 占位（`authenticated:false`, `m1_placeholder:true`）
+- `GET /v1/auth/session` → 当前会话 + 下发 `lioniam_csrf` Cookie/CSRF token（无 DB 时返回未登录）
+- `/v1/auth/*` → 注册/验证/审核后激活/登录/登出/密码重置首版实现（Cookie + CSRF；无 DB 时非 session 接口返回 503）
 - `GET /oauth2/token` → 显式 OAuth handler 占位（标准 `error` 结构，501；M3 替换）
 - `GET /.well-known/openid-configuration` → 同上
 
-无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker 和生产模式必须有数据库。
+无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
 ### 前端
 
@@ -99,7 +100,7 @@ pnpm dev:auth    # http://127.0.0.1:5182/auth/login
 pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 ```
 
-管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。前端当前为页面骨架：登录、管理页面仅占位，API/OAuth 登录在 M2/M3 接入。
+管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。前端当前仍为页面骨架：`web/auth` 尚未接入真实表单与 `/v1/auth/*`，管理后台的真实 OAuth 登录与 `/v1/admin/*` 在 M3/M4 接入。
 
 Playwright 骨架位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 
@@ -114,7 +115,13 @@ pnpm test:e2e
 
 - `LIONGO_READ_TOKEN`：细粒度 PAT，对 `darkerjoe/liongo` 具有 `Contents: Read` 权限（classic PAT 的 `repo` scope 也可以）。
 
-CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，然后以 `GOWORK=off` 执行临时 `go mod edit -replace github.com/darkerjoe/liongo=./framework`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
+后端 CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，然后以 `GOWORK=off` 执行临时 `go mod edit -replace github.com/darkerjoe/liongo=./framework`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
+
+CI 还包含：
+
+- **PostgreSQL 16 迁移门禁**：`postgres:16` service container 上执行 `migrate up → down → up`；
+- **前端 Lint**：`pnpm lint`（ESLint 9 flat config）；
+- **前端 E2E**：安装 Playwright Chromium 后运行 `pnpm test:e2e`。
 
 > 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
 
@@ -127,31 +134,41 @@ CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到�
 
 ---
 
-## 当前 M1 范围
+## 当前进度
 
-已完成/已提供：
+**M1 已完成：**
 
 - Liongo `App`、显式 Route/Action、MVC Fallback、DDD Registry 装配；
 - 顶层 HTTP 分区：OAuth 显式 handler、`/oauth2/*`/`/.well-known/*`、`/metrics`、Liongo App；
 - `/healthz`、`/readyz`；请求 ID、访问日志、基础安全头与 panic 恢复；
 - 环境配置（`LIONIAM_*`）、slog、Clock、UUIDv7；
-- PostgreSQL pgx 连接池、版本化 SQL 迁移器及 `0001_platform`（Outbox 表）迁移；
+- PostgreSQL pgx 连接池、版本化 SQL 迁移器；
 - 文件密钥提供者、JWT 签名器、随机/哈希/PKCE 工具；
-- 邮件 Sender（log/SMTP）、Outbox 仓储与 Worker 骨架；
-- `web/auth` 与 `web/admin` 前端骨架、pnpm workspace、Playwright 骨架；
-- 基础单元测试（配置、crypto、迁移解析、Worker、HTTP 路由/Fallback/OAuth 分区）。
+- 邮件 Sender（log/SMTP）、Outbox 仓储与 Worker；
+- `web/auth` 与 `web/admin` 前端骨架、pnpm workspace、ESLint、Playwright。
 
-明确未实现（后续里程碑）：
+**M2 已落地（进行中）：**
 
-- 完整认证 JSON API（Cookie/CSRF/会话）、用户/注册/邀请/审核、密码重置；
-- OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；
-- 应用/凭据/权限目录、RBAC/ACL、Admin/Runtime API、Go SDK；
-- 管理后台业务页面、`web/auth` 真实表单与 OAuth 登录；
-- 部署编排（Docker/K8s）、CI 之外的生产可观测性与运维流程。
+- 身份、租户、应用、OAuth、授权、审计表的完整迁移骨架（`0002`–`0009`）；
+- PBKDF2 密码哈希/校验/策略（与 identity 模块编码格式兼容）、事务上下文；
+- 注册申请→邮箱验证→审核→激活、登录/会话/登出、密码重置领域与用例服务；
+- `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；服务层测试覆盖注册激活与重置流程；
+- Worker 处理 `email.send` Outbox 事件（log/SMTP）。
+
+**M2 尚未完成（下一批）：**
+
+- 审核/邀请/租户成员的管理接口（Admin API 在 M4；当前审核仅服务/测试层）；
+- 邀请接受、租户角色绑定与多租户注册接入；
+- 登录限流、审计事件记录、`/v1/auth/flow`（依赖 M3 授权请求）；
+- `web/auth` 真实表单接入与 E2E、管理后台业务页面；
+- 真实数据库集成测试进入 CI。
+
+**尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
 
 ## 验证记录
 
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
-- 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（生产基线仍为 PostgreSQL 16）；
-- `pnpm -r build` 通过（admin/auth 均构建成功）；
+- 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
+- `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
+- Playwright smoke 2 passed；
 - 本地配置样例见 `deploy/config.example.env`。

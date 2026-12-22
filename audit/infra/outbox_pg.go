@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/darkerjoe/lioniam/audit/domain"
+	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -110,7 +111,7 @@ func (s *OutboxStore) Enqueue(ctx context.Context, event domain.OutboxEvent) err
 	if len(event.Payload) == 0 {
 		event.Payload = json.RawMessage(`{}`)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload, available_at)
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload, available_at)
 		VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6)`,
 		event.ID, event.EventType, event.AggregateType, event.AggregateID, string(event.Payload), event.AvailableAt)
 	if err != nil {

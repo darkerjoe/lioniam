@@ -19,6 +19,8 @@ import (
 
 	"github.com/darkerjoe/liongo"
 	"github.com/darkerjoe/liongo/ddd"
+	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
+	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
@@ -35,6 +37,7 @@ type Application struct {
 	MVC      http.Handler
 	Metrics  *liongo.MetricsRegistry
 	Services *ddd.Registry
+	Auth     *identityservice.AuthService
 	cfg      config.Config
 }
 
@@ -57,7 +60,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		pool = opened
 	}
 
-	mvcDispatcher, err := newMVCDispatcher()
+	authService, err := newAuthService(pool, cfg)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	controller := &identityinterfaces.AuthController{
+		Service:            authService,
+		CookieSecure:       cfg.CookieSecure,
+		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
+	}
+	mvcDispatcher, err := newMVCDispatcher(controller)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -102,6 +117,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		MVC:      mvcDispatcher,
 		Metrics:  metrics,
 		Services: newServiceRegistry(),
+		Auth:     authService,
 		cfg:      cfg,
 	}, nil
 }

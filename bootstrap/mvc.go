@@ -17,8 +17,11 @@ import (
 )
 
 // newMVCDispatcher 创建 MVC 派发器并注册 auth 控制器。
-func newMVCDispatcher() (*mvc.Dispatcher, error) {
+func newMVCDispatcher(controller *identityinterfaces.AuthController) (*mvc.Dispatcher, error) {
+	if controller == nil {
+		controller = &identityinterfaces.AuthController{}
+	}
 	dispatcher := mvc.New(mvc.Options{})
-	dispatcher.Controller("auth", &identityinterfaces.AuthController{})
+	dispatcher.Controller("auth", controller)
 	return dispatcher, nil
 }

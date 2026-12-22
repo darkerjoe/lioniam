@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -25,6 +26,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/logging"
+	"github.com/darkerjoe/lioniam/platform/mail"
 )
 
 func main() {
@@ -57,14 +59,31 @@ func run() error {
 	}
 	defer pool.Close()
 
+	sender, err := mail.New(mail.Options{
+		Backend: cfg.MailBackend, Host: cfg.SMTPHost, Port: cfg.SMTPPort,
+		User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+
 	worker := &auditservice.Worker{
 		Repository: auditinfra.NewOutboxStore(pool),
 		Logger:     logger,
 		Interval:   2 * time.Second,
 		BatchSize:  20,
-		Handler: func(_ context.Context, event auditdomain.OutboxEvent) error {
-			logger.Info("outbox event handled (M1 log handler)", "event_id", event.ID, "event_type", event.EventType)
-			return nil
+		Handler: func(ctx context.Context, event auditdomain.OutboxEvent) error {
+			switch event.EventType {
+			case auditdomain.EventEmailSend:
+				var payload auditdomain.EmailSendPayload
+				if err := json.Unmarshal(event.Payload, &payload); err != nil {
+					return fmt.Errorf("decode email event: %w", err)
+				}
+				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: payload.Text})
+			default:
+				logger.Warn("outbox: unknown event type ignored", "event_id", event.ID, "event_type", event.EventType)
+				return nil
+			}
 		},
 	}
 	logger.Info("lioniam-worker starting")

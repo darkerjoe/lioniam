@@ -61,15 +61,19 @@ func TestAuthSessionUsesMVCEnvelopeFallback(t *testing.T) {
 	var body struct {
 		Code int `json:"code"`
 		Data struct {
-			Authenticated bool `json:"authenticated"`
-			Placeholder   bool `json:"m1_placeholder"`
+			Authenticated bool   `json:"authenticated"`
+			CSRFToken     string `json:"csrf_token"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode envelope: %v; body=%s", err, resp.Body.String())
 	}
-	if body.Code != 0 || body.Data.Authenticated || !body.Data.Placeholder {
+	if body.Code != 0 || body.Data.Authenticated || body.Data.CSRFToken == "" {
 		t.Fatalf("unexpected session envelope: %s", resp.Body.String())
+	}
+	cookies := resp.Result().Cookies()
+	if len(cookies) == 0 || cookies[0].Name != "lioniam_csrf" || cookies[0].HttpOnly == false {
+		t.Fatalf("expected HttpOnly lioniam_csrf cookie, got %+v", cookies)
 	}
 }
 

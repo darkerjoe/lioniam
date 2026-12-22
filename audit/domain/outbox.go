@@ -29,6 +29,16 @@ type OutboxEvent struct {
 	Attempts      int
 }
 
+// EventEmailSend 是邮件发送 Outbox 事件类型。
+const EventEmailSend = "email.send"
+
+// EmailSendPayload 是 email.send 事件的载荷。
+type EmailSendPayload struct {
+	To      []string `json:"to"`
+	Subject string   `json:"subject"`
+	Text    string   `json:"text"`
+}
+
 // OutboxRepository 提供待投递事件的读取与状态更新。
 type OutboxRepository interface {
 	FetchPending(ctx context.Context, limit int) ([]OutboxEvent, error)

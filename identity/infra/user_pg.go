@@ -1,0 +1,108 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 用户 PostgreSQL 仓储
+// +----------------------------------------------------------------------
+package infra
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/darkerjoe/lioniam/identity/domain"
+	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// UserStore 实现 UserRepository。
+type UserStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewUserStore 创建用户仓储。
+func NewUserStore(pool *pgxpool.Pool) *UserStore {
+	return &UserStore{pool: pool}
+}
+
+const userColumns = `id::text, email, email_verified_at, display_name, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
+
+func scanUser(row pgx.Row) (domain.User, error) {
+	var user domain.User
+	err := row.Scan(
+		&user.ID, &user.Email, &user.EmailVerifiedAt, &user.DisplayName,
+		&user.Locale, &user.Timezone, &user.Status, &user.LastLoginAt,
+		&user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &user.DeletedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.User{}, domain.ErrNotFound
+		}
+		return domain.User{}, fmt.Errorf("identity user: scan: %w", err)
+	}
+	return user, nil
+}
+
+// FindByID 按 ID 查询用户。
+func (s *UserStore) FindByID(ctx context.Context, id string) (domain.User, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1::uuid`, id)
+	return scanUser(row)
+}
+
+// FindByEmail 按规范化邮箱查询用户。
+func (s *UserStore) FindByEmail(ctx context.Context, email string) (domain.User, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE email = $1`, email)
+	return scanUser(row)
+}
+
+// Create 创建用户。
+func (s *UserStore) Create(ctx context.Context, user domain.User) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO users (
+		id, email, email_verified_at, display_name, locale, timezone, status,
+		last_login_at, created_at, updated_at, disabled_at, deleted_at
+	) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
+		user.Status, user.LastLoginAt, user.CreatedAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt)
+	if err != nil {
+		return fmt.Errorf("identity user: create: %w", err)
+	}
+	return nil
+}
+
+// Update 更新用户可变字段。
+func (s *UserStore) Update(ctx context.Context, user domain.User) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE users SET
+		email = $2, email_verified_at = $3, display_name = $4, locale = $5, timezone = $6,
+		status = $7, last_login_at = $8, updated_at = $9, disabled_at = $10, deleted_at = $11
+		WHERE id = $1::uuid`,
+		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
+		user.Status, user.LastLoginAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt)
+	if err != nil {
+		return fmt.Errorf("identity user: update: %w", err)
+	}
+	return nil
+}
+
+// UpdateLastLogin 更新最近登录时间。
+func (s *UserStore) UpdateLastLogin(ctx context.Context, id string, at time.Time) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE users SET last_login_at = $2, updated_at = $2 WHERE id = $1::uuid`, id, at)
+	if err != nil {
+		return fmt.Errorf("identity user: update last login: %w", err)
+	}
+	return nil
+}
+
+func nullString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
