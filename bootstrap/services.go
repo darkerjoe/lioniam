@@ -25,6 +25,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/darkerjoe/lioniam/platform/security"
 	tenancyinfra "github.com/darkerjoe/lioniam/tenancy/infra"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,10 +48,14 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identitys
 		Registrations:      identityinfra.NewRegistrationStore(pool),
 		Tx:                 database.NewTxManager(pool),
 		Outbox:             auditinfra.NewOutboxStore(pool),
+		Audit:              auditinfra.NewAuditStore(pool),
 		Invitations:        invitations,
+		Throttle:           security.NewPGThrottle(pool),
 		AuthUIBaseURL:      cfg.AuthUIBaseURL,
 		SessionIdleTTL:     cfg.SessionIdleTTL,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
+		LoginMaxFailures:   cfg.LoginMaxFailures,
+		LoginWindow:        cfg.LoginWindow,
 	})
 }
 

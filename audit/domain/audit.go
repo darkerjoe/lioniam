@@ -1,0 +1,32 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 审计事件领域模型（M2）
+// +----------------------------------------------------------------------
+package domain
+
+import "time"
+
+// AuditEvent 是追加写审计事件；Metadata 必须为脱敏 JSON。
+type AuditEvent struct {
+	ID         string
+	OccurredAt time.Time
+	TenantID   string
+	AppID      string
+	ActorType  string
+	ActorID    string
+	ActorIP    string
+	Action     string
+	TargetType string
+	TargetID   string
+	Result     string
+	Reason     string
+	RequestID  string
+	Metadata   []byte
+}

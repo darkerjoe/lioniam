@@ -40,6 +40,8 @@ func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 		RefreshTokenTTL:    time.Minute,
 		SessionIdleTTL:     time.Minute,
 		SessionAbsoluteTTL: time.Minute,
+		LoginMaxFailures:   5,
+		LoginWindow:        time.Minute,
 	}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected production public URL https validation to fail")

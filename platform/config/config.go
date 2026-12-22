@@ -41,6 +41,8 @@ type Config struct {
 	CookieSecure       bool
 	SessionIdleTTL     time.Duration
 	SessionAbsoluteTTL time.Duration
+	LoginMaxFailures   int
+	LoginWindow        time.Duration
 	AuthCodeTTL        time.Duration
 	AccessTokenTTL     time.Duration
 	RefreshTokenTTL    time.Duration
@@ -71,6 +73,8 @@ func Load() (Config, error) {
 		CookieSecure:       getBool("LIONIAM_COOKIE_SECURE", true),
 		SessionIdleTTL:     getDuration("LIONIAM_SESSION_IDLE_TTL", 30*time.Minute),
 		SessionAbsoluteTTL: getDuration("LIONIAM_SESSION_ABSOLUTE_TTL", 12*time.Hour),
+		LoginMaxFailures:   getInt("LIONIAM_LOGIN_MAX_FAILURES", 5),
+		LoginWindow:        getDuration("LIONIAM_LOGIN_WINDOW", 15*time.Minute),
 		AuthCodeTTL:        getDuration("LIONIAM_AUTH_CODE_TTL", 60*time.Second),
 		AccessTokenTTL:     getDuration("LIONIAM_ACCESS_TOKEN_TTL", 10*time.Minute),
 		RefreshTokenTTL:    getDuration("LIONIAM_REFRESH_TOKEN_TTL", 14*24*time.Hour),
@@ -136,6 +140,9 @@ func (c Config) Validate() error {
 	}
 	if c.SessionIdleTTL <= 0 || c.SessionAbsoluteTTL <= 0 {
 		return fmt.Errorf("config: session TTLs must be positive")
+	}
+	if c.LoginMaxFailures <= 0 || c.LoginWindow <= 0 {
+		return fmt.Errorf("config: login throttling must be positive")
 	}
 	return nil
 }

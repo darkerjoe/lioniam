@@ -165,6 +165,7 @@ CI 还包含：
 - 租户/成员/邀请仓储与用例：租户创建、邀请创建、邀请令牌接受与成员关系；`/v1/auth/activate` 同时接受审核激活令牌和邀请令牌；
 - 租户创建预置 `tenant_admin` 系统角色与租户级权限，邀请可携带角色并在接受时转换为 `role_bindings`；注册审核禁止自审；
 - Worker 处理 `email.send` Outbox 事件（log/SMTP）；
+- 登录按邮箱/IP 限流（`LIONIAM_LOGIN_MAX_FAILURES`、`LIONIAM_LOGIN_WINDOW`）；认证/审核关键操作写 `audit_events`；
 - `lioniam-admin` 运维命令：`bootstrap-admin`、`create-tenant`、`approve-registration`、`reject-registration`、`invite`；
 - `web/auth` 真实表单 + API 客户端；Playwright 通过路由 mock 验证登录 CSRF/注册页面（4 passed）。
 
@@ -172,7 +173,7 @@ CI 还包含：
 
 - 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
 - 多租户注册审核（目标租户成员/角色联动）与角色管理接口；
-- 登录限流、审计事件记录、`/v1/auth/flow`（依赖 M3 授权请求）；
+- `/v1/auth/flow`（依赖 M3 授权请求）；注册/重置/邀请的进一步限流与审计覆盖；
 - 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
 - 真实数据库集成测试进入 CI。
 

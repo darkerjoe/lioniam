@@ -211,9 +211,34 @@ func (f *fakeRegistrations) Update(_ context.Context, request domain.Registratio
 	return nil
 }
 
-func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fakeRegistrations, *fakeSessions) {
+type fakeThrottle struct {
+	failures map[string]int
+	blocked  map[string]bool
+}
+
+func (f *fakeThrottle) Blocked(_ context.Context, key string, _ time.Time) (bool, error) {
+	return f.blocked[key], nil
+}
+
+func (f *fakeThrottle) RecordFailure(_ context.Context, key string, _ time.Time, _ time.Duration, maxFailures int) (bool, error) {
+	f.failures[key]++
+	if f.failures[key] >= maxFailures {
+		f.blocked[key] = true
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeThrottle) Reset(_ context.Context, key string) error {
+	delete(f.failures, key)
+	delete(f.blocked, key)
+	return nil
+}
+
+func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fakeRegistrations, *fakeSessions, *fakeThrottle) {
 	t.Helper()
 	outbox := &fakeOutbox{}
+	throttle := &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}}
 	tokens := &fakeTokens{byHash: map[string]domain.OneTimeToken{}}
 	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{}}
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
@@ -225,6 +250,7 @@ func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fake
 		Registrations:      registrations,
 		Tx:                 fakeTx{},
 		Outbox:             outbox,
+		Throttle:           throttle,
 		Clock:              clock.Fixed{At: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)},
 		AuthUIBaseURL:      "https://iam.example.com/auth",
 		SessionIdleTTL:     30 * time.Minute,
@@ -233,7 +259,7 @@ func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fake
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return svc, outbox, tokens, registrations, sessions
+	return svc, outbox, tokens, registrations, sessions, throttle
 }
 
 var tokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_-]+)`)
@@ -249,7 +275,7 @@ func tokenFromEmail(t *testing.T, payload auditdomain.EmailSendPayload) string {
 
 func TestRegistrationToLoginFlow(t *testing.T) {
 	ctx := context.Background()
-	svc, outbox, _, registrations, _ := newTestService(t)
+	svc, outbox, _, registrations, _, _ := newTestService(t)
 
 	registered, err := svc.Register(ctx, RegisterInput{Email: "Alice@Example.com", DisplayName: "Alice"})
 	if err != nil {
@@ -362,9 +388,30 @@ func TestActivateWithInvitationToken(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitedAfterFailures(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, _, _ := newTestService(t)
+	if _, err := svc.BootstrapActiveUser(ctx, "rate@example.com", "Rate", "valid password 123"); err != nil {
+		t.Fatalf("BootstrapActiveUser: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := svc.Login(ctx, LoginInput{Identifier: "rate@example.com", Password: "wrong password 123"}); err == nil {
+			t.Fatalf("attempt %d: expected invalid credentials", i+1)
+		}
+	}
+	_, err := svc.Login(ctx, LoginInput{Identifier: "rate@example.com", Password: "valid password 123"})
+	if err == nil {
+		t.Fatal("expected rate limited login")
+	}
+	appErr, ok := err.(*domain.Error)
+	if !ok || appErr.Code != 42900 {
+		t.Fatalf("expected rate limit error, got %T %v", err, err)
+	}
+}
+
 func TestPasswordResetFlow(t *testing.T) {
 	ctx := context.Background()
-	svc, outbox, _, _, _ := newTestService(t)
+	svc, outbox, _, _, _, _ := newTestService(t)
 	registered, err := svc.Register(ctx, RegisterInput{Email: "bob@example.com", DisplayName: "Bob"})
 	if err != nil {
 		t.Fatalf("Register: %v", err)
