@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 已落地 authz 引擎与 Runtime API，并完成 Admin API 的管理上下文、角色/绑定/ACL、应用/凭据/目录/接入申请、审计查询、平台管理员、用户/注册审核、租户/成员/邀请管理。其余工作为 authorize 决策审计、Go SDK、`web/admin` 业务管理页面与部署编排。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计与 Go SDK/`core.Authorizer` 远程适配器。剩余工作为 `web/admin` 业务管理页面、M4 越权/并发/审计系统测试与整体收尾。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -136,6 +136,7 @@ go run ./cmd/lioniam-admin list-signing-keys
 - 审计与平台管理员：`GET /v1/admin/audit-events`（平台管理员全局或租户管理员本租户 `iam.audit.read`）；`/v1/admin/platform-admins` 列表/授予/撤销（禁止移除最后一个平台管理员）
 - 用户与注册审核：`/v1/admin/users` 列表/详情/禁用/启用/注销；`/v1/admin/registration-requests` 列表/详情/审批/拒绝（支持目标租户与角色绑定，禁止自审批）
 - 租户/成员/邀请：`/v1/admin/tenants` 列表/创建，`/tenants/{tenant_id}` 详情/更新；`/tenants/{tenant_id}/members` 列表/添加/调整/移除；`/tenants/{tenant_id}/invitations` 列表/创建/撤销
+- Go SDK：`sdk/go` 独立模块，覆盖 Runtime API（resolve/authorize/batch/revision/grants）与 `core.Authorizer` 远程适配器
 
 无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
@@ -281,10 +282,12 @@ CI 还包含：
 - Admin API 审计/平台管理员：审计事件按租户与过滤条件分页查询，租户管理员仅本租户；平台管理员列表/授予/撤销，禁止移除最后一个平台管理员；平台管理员变更递增所有租户策略版本；
 - Admin API 用户/注册：用户查询/详情/禁用/启用/发起注销；禁用/注销撤销会话与 refresh token，access token 校验要求用户 active；注册申请按状态/租户筛选，审批可创建成员与角色绑定，禁止自审批；
 - Admin API 租户/成员/邀请：租户列表/创建/详情/更新（名称、设置、启停）；成员列表/添加（user_id 或 email + 角色）/状态与角色全量替换/移除；邀请列表/创建（email、角色、有效期）/撤销；租户管理员需 `iam.member.manage`，跨租户访问拒绝；
+- authorize 决策审计：`/v1/authz/authorize` 与批量请求逐条记录 `authz.authorize`，包含 allow/reason/policy_version/action/resource；审计写入失败时授权失败（fail-closed）；
+- Go SDK：`sdk/go` 独立 Go module，客户端覆盖 resolve/authorize/batch/revision/grants，并提供 `core.Authorizer` 远程适配器；契约测试使用 httptest 验证请求映射、错误信封与决策映射；
 - ACL 创建/删除与策略版本递增同事务并写审计；角色/绑定变更递增策略版本；
-- 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理。
+- 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理、authorize 决策审计。
 
-**M4 尚未完成：** authorize 决策审计；Go SDK 与 `core.Authorizer` 适配器；`web/admin` 业务页面；越权/并发/审计系统测试。
+**M4 尚未完成：** `web/admin` 业务页面；越权/并发/审计系统测试；M4 整体收尾验证。
 
 ## 验证记录
 
@@ -297,6 +300,7 @@ CI 还包含：
 - `pnpm test:e2e` 5 passed + 3 skipped（认证前端 mock 与 `iam-admin` PKCE 回调 mock）；管理后台真实 OAuth 登录/登出 E2E 1 passed；
 - 真实后端认证 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
-- Runtime/Admin 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL；管理员上下文、角色/绑定管理与权限限制；管理 ACL；应用创建/更新/启停、凭据生命周期、目录登记、接入申请审批/拒绝；审计查询与平台管理员授予/撤销；用户启停与注册审核/跨租户拒绝；租户创建/更新、成员添加/角色替换/移除、邀请创建/撤销）通过；
+- Runtime/Admin 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL；管理员上下文、角色/绑定管理与权限限制；管理 ACL；应用创建/更新/启停、凭据生命周期、目录登记、接入申请审批/拒绝；审计查询与平台管理员授予/撤销；用户启停与注册审核/跨租户拒绝；租户创建/更新、成员添加/角色替换/移除、邀请创建/撤销；authorize 决策审计）通过；
+- Go SDK 独立模块 `go vet ./...`、`go test -race ./...` 通过；
 - 远端 CI 对 M3 提交已确认全绿；M4 新提交待确认。
 - 本地配置样例见 `deploy/config.example.env`。

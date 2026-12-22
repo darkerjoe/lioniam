@@ -577,6 +577,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("expected tenant audit events: %+v", payload)
 	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&action=authz.authorize&size=100", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("authorize audit list status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
+		t.Fatalf("expected authorize decision audit events: %+v", payload)
+	}
 	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID), memberAdminToken, nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("non-admin audit list status = %d, want 403", status)

@@ -83,11 +83,20 @@ func (s *Service) ResolvePrincipal(ctx context.Context, userID, requestedTenantI
 	}, nil
 }
 
-func (s *Service) Authorize(ctx context.Context, userID string, request AuthorizeRequest) (domain.Decision, error) {
+func (s *Service) Authorize(ctx context.Context, userID string, request AuthorizeRequest) (decision domain.Decision, err error) {
 	if s.opts.Access == nil || s.opts.Users == nil || s.opts.Catalog == nil || s.opts.PlatformAdmins == nil {
 		return domain.Decision{}, fmt.Errorf("authz service: access dependencies are not configured")
 	}
-	decision := domain.Decision{
+	defer func() {
+		if err != nil {
+			return
+		}
+		if auditErr := s.recordAuthorizeAudit(ctx, userID, request, decision); auditErr != nil {
+			err = auditErr
+			decision = domain.Decision{}
+		}
+	}()
+	decision = domain.Decision{
 		Reason: "no_matching_policy",
 		Scope:  domain.DecisionScope{TenantID: request.TenantID, OwnerIDs: []string{}, ResourceIDs: []string{}},
 	}
@@ -326,6 +335,30 @@ func allowDecision(decision domain.Decision, reason string) domain.Decision {
 	decision.Reason = reason
 	decision.Fields = map[string][]string{"read": []string{"*"}, "write": []string{"*"}}
 	return decision
+}
+
+func (s *Service) recordAuthorizeAudit(ctx context.Context, userID string, request AuthorizeRequest, decision domain.Decision) error {
+	if s.opts.Audit == nil {
+		return nil
+	}
+	result := "denied"
+	if decision.Allow {
+		result = "success"
+	}
+	metadata, _ := json.Marshal(map[string]any{
+		"allow": decision.Allow, "reason": decision.Reason, "action": request.Action,
+		"resource_type": request.ResourceType, "resource_id": request.ResourceID,
+		"policy_version": decision.PolicyVersion,
+	})
+	tenantID := request.TenantID
+	if _, err := uuid.Parse(tenantID); err != nil {
+		tenantID = ""
+	}
+	return s.recordAudit(ctx, auditdomain.AuditEvent{
+		TenantID: tenantID, ActorType: "user", ActorID: userID, Action: "authz.authorize",
+		TargetType: request.ResourceType, TargetID: request.ResourceID, Result: result,
+		Reason: decision.Reason, Metadata: metadata,
+	})
 }
 
 func (s *Service) now() time.Time {

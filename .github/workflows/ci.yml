@@ -88,6 +88,15 @@ jobs:
         run: go test -race ./...
       - name: Build
         run: go build ./...
+      - name: Use local framework module for SDK
+        working-directory: sdk/go
+        run: go mod edit -replace github.com/darkerjoe/liongo=../../framework
+      - name: SDK Vet
+        working-directory: sdk/go
+        run: go vet ./...
+      - name: SDK Test
+        working-directory: sdk/go
+        run: go test -race ./...
 
   frontend:
     name: Frontend
