@@ -419,6 +419,156 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("admin delete grant status = %d payload=%v", status, payload)
 	}
+
+	adminAppsURL := server.URL + "/v1/admin/applications"
+	status, _ = apiJSON(t, http.MethodGet, adminAppsURL, tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin application admin status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodPost, adminAppsURL, platformAdminAdminToken, map[string]any{
+		"name": "Admin Created", "slug": "admin-app-" + suffix, "client_type": "confidential",
+		"token_endpoint_auth_method": "client_secret_post",
+		"allowed_grant_types":        []string{"client_credentials"},
+		"allowed_scopes":             []string{"iam.runtime"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("admin create application status = %d payload=%v", status, payload)
+	}
+	created := dataObject(t, payload)
+	createdApp, ok := created["application"].(map[string]any)
+	if !ok {
+		t.Fatalf("created application missing: %+v", created)
+	}
+	createdAppID, _ := createdApp["app_id"].(string)
+	createdAppSlug, _ := createdApp["slug"].(string)
+	createdAppSecret, _ := created["app_secret"].(string)
+	if createdAppID == "" || createdAppSlug == "" || createdAppSecret == "" {
+		t.Fatalf("created application credentials missing: %+v", created)
+	}
+	adminAppToken, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
+		GrantType: "client_credentials", ClientID: createdAppID, ClientSecret: createdAppSecret,
+		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
+	})
+	if err != nil {
+		t.Fatalf("issue admin-created app token: %v", err)
+	}
+	if _, err := app.OAuthSvc.VerifyAccessToken(ctx, adminAppToken.AccessToken); err != nil {
+		t.Fatalf("verify admin-created app token: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodPatch, adminAppsURL+"/"+createdAppID, platformAdminAdminToken, map[string]any{
+		"name": "Admin Created Updated",
+	})
+	if status != http.StatusOK || dataObject(t, payload)["name"] != "Admin Created Updated" {
+		t.Fatalf("admin patch application status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/disable", platformAdminAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
+		t.Fatalf("admin disable application status = %d payload=%v", status, payload)
+	}
+	if _, err := app.OAuthSvc.VerifyAccessToken(ctx, adminAppToken.AccessToken); err == nil {
+		t.Fatal("disabled application access token should be invalid")
+	}
+	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/enable", platformAdminAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
+		t.Fatalf("admin enable application status = %d payload=%v", status, payload)
+	}
+	if _, err := app.OAuthSvc.VerifyAccessToken(ctx, adminAppToken.AccessToken); err != nil {
+		t.Fatalf("re-enabled application access token should verify: %v", err)
+	}
+
+	secretsURL := adminAppsURL + "/" + createdAppID + "/secrets"
+	status, payload = apiJSON(t, http.MethodGet, secretsURL, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin list secrets status = %d payload=%v", status, payload)
+	}
+	initialSecrets, ok := payload["data"].([]any)
+	if !ok || len(initialSecrets) != 1 {
+		t.Fatalf("unexpected initial secrets: %+v", payload)
+	}
+	initialSecretID, _ := initialSecrets[0].(map[string]any)["id"].(string)
+	status, payload = apiJSON(t, http.MethodPost, secretsURL, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin create secret status = %d payload=%v", status, payload)
+	}
+	newSecretData := dataObject(t, payload)
+	newSecretMetadata, _ := newSecretData["secret"].(map[string]any)
+	newSecretID, _ := newSecretMetadata["id"].(string)
+	newRawSecret, _ := newSecretData["app_secret"].(string)
+	if newSecretID == "" || newRawSecret == "" {
+		t.Fatalf("created secret missing: %+v", newSecretData)
+	}
+	if _, err := app.Apps.AuthenticateClient(ctx, createdAppID, newRawSecret, "client_secret_post"); err != nil {
+		t.Fatalf("new secret should authenticate: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodPost, secretsURL+"/"+initialSecretID+"/retire", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("retire secret status = %d payload=%v", status, payload)
+	}
+	if _, err := app.Apps.AuthenticateClient(ctx, createdAppID, createdAppSecret, "client_secret_post"); err == nil {
+		t.Fatal("retired secret should not authenticate")
+	}
+	status, payload = apiJSON(t, http.MethodPost, secretsURL+"/"+newSecretID+"/revoke", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revoke secret status = %d payload=%v", status, payload)
+	}
+	if _, err := app.Apps.AuthenticateClient(ctx, createdAppID, newRawSecret, "client_secret_post"); err == nil {
+		t.Fatal("revoked secret should not authenticate")
+	}
+	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/resource-types", platformAdminAdminToken, map[string]any{
+		"key": "widget", "description": "Widgets",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("admin register resource type status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/permissions", platformAdminAdminToken, map[string]any{
+		"permission_key": createdAppSlug + ".widget.read",
+		"resource_type":  createdAppSlug + ".widget",
+		"action":         "read",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("admin register permission status = %d payload=%v", status, payload)
+	}
+
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/application-requests", memberToken, map[string]any{
+		"name": "User Requested", "slug": "user-request-" + suffix,
+		"redirect_uris":       []string{"https://requested.example.com/callback"},
+		"allowed_grant_types": []string{"authorization_code", "refresh_token"},
+		"allowed_scopes":      []string{"openid", "profile"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("user application request status = %d payload=%v", status, payload)
+	}
+	userRequest := dataObject(t, payload)
+	userRequestID, _ := userRequest["id"].(string)
+	if userRequestID == "" || userRequest["status"] != "pending_review" {
+		t.Fatalf("unexpected user application request: %+v", userRequest)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/application-requests/"+userRequestID+"/approve", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("approve application request status = %d payload=%v", status, payload)
+	}
+	approval := dataObject(t, payload)
+	approvedRequestApp, _ := approval["application"].(map[string]any)
+	if approvedRequestApp["slug"] != "user-request-"+suffix || approval["app_secret"] == nil {
+		t.Fatalf("unexpected application approval: %+v", approval)
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/application-requests", memberToken, map[string]any{
+		"name": "Rejected Request", "slug": "rejected-request-" + suffix,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("second user application request status = %d payload=%v", status, payload)
+	}
+	rejectedRequestID, _ := dataObject(t, payload)["id"].(string)
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/application-requests/"+rejectedRequestID+"/reject", platformAdminAdminToken, map[string]any{
+		"reason": "not eligible",
+	})
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "rejected" {
+		t.Fatalf("reject application request status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/application-requests?status=rejected", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list application requests status = %d payload=%v", status, payload)
+	}
 }
 
 func issueUserAccessToken(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier string) string {

@@ -51,11 +51,12 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 
 func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) error {
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE applications SET
-		name = $2, status = $3, allowed_grant_types = $4, redirect_uris = $5,
-		post_logout_redirect_uris = $6, allowed_scopes = $7, branding = $8::jsonb, updated_at = $9
+		name = $2, status = $3, token_endpoint_auth_method = NULLIF($4, ''),
+		allowed_grant_types = $5, redirect_uris = $6, post_logout_redirect_uris = $7,
+		allowed_scopes = $8, branding = $9::jsonb, updated_at = $10
 		WHERE app_id = $1::uuid`,
-		app.AppID, app.Name, app.Status, app.AllowedGrantTypes, app.RedirectURIs,
-		app.PostLogoutRedirectURIs, app.AllowedScopes, string(app.Branding), app.UpdatedAt)
+		app.AppID, app.Name, app.Status, string(app.TokenEndpointAuthMethod), app.AllowedGrantTypes,
+		app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes, string(app.Branding), app.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("application: update: %w", err)
 	}
@@ -81,6 +82,40 @@ func (s *ApplicationStore) FindBySlug(ctx context.Context, slug string) (domain.
 		branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE slug = $1`, slug)
 	return scanApplication(row)
+}
+
+func (s *ApplicationStore) List(ctx context.Context, status domain.Status, limit, offset int) ([]domain.Application, error) {
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT app_id::text, slug, name, status, is_system,
+		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		FROM applications WHERE ($1 = '' OR status = $1)
+		ORDER BY created_at DESC, app_id DESC LIMIT $2 OFFSET $3`, string(status), limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("application: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.Application
+	for rows.Next() {
+		app, err := scanApplication(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, app)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("application: rows: %w", err)
+	}
+	return result, nil
+}
+
+func (s *ApplicationStore) Count(ctx context.Context, status domain.Status) (int64, error) {
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM applications
+		WHERE ($1 = '' OR status = $1)`, string(status)).Scan(&total); err != nil {
+		return 0, fmt.Errorf("application: count: %w", err)
+	}
+	return total, nil
 }
 
 func scanApplication(row pgx.Row) (domain.Application, error) {

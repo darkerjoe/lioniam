@@ -204,14 +204,15 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 }
 
 type UpdateClientInput struct {
-	AppID                  string
-	Name                   string
-	AllowedGrantTypes      []string
-	RedirectURIs           []string
-	PostLogoutRedirectURIs []string
-	AllowedScopes          []string
-	Branding               []byte
-	ActorUserID            string
+	AppID                   string
+	Name                    string
+	TokenEndpointAuthMethod domain.AuthMethod
+	AllowedGrantTypes       []string
+	RedirectURIs            []string
+	PostLogoutRedirectURIs  []string
+	AllowedScopes           []string
+	Branding                []byte
+	ActorUserID             string
 }
 
 // UpdateClient 更新非凭据配置；客户端类型、认证方式与 secret 不在此处变更。
@@ -232,6 +233,16 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 	}
 	if err := validateGrantTypes(input.AllowedGrantTypes); err != nil {
 		return domain.Application{}, err
+	}
+	if input.TokenEndpointAuthMethod != "" {
+		if app.ClientType == domain.ClientPublic && input.TokenEndpointAuthMethod != domain.AuthMethodNone {
+			return domain.Application{}, fmt.Errorf("public client requires token_endpoint_auth_method=none")
+		}
+		if app.ClientType == domain.ClientConfidential &&
+			input.TokenEndpointAuthMethod != domain.AuthMethodBasic && input.TokenEndpointAuthMethod != domain.AuthMethodPost {
+			return domain.Application{}, fmt.Errorf("confidential client requires client_secret_basic or client_secret_post")
+		}
+		app.TokenEndpointAuthMethod = input.TokenEndpointAuthMethod
 	}
 	branding := input.Branding
 	if len(branding) == 0 {
@@ -275,6 +286,70 @@ func (s *Service) FindByID(ctx context.Context, appID string) (domain.Applicatio
 
 func (s *Service) FindBySlug(ctx context.Context, slug string) (domain.Application, error) {
 	return s.opts.Apps.FindBySlug(ctx, slug)
+}
+
+func (s *Service) ListApplications(ctx context.Context, status string, limit, offset int) ([]domain.Application, int64, error) {
+	queryStatus := domain.Status(strings.TrimSpace(status))
+	if queryStatus != "" && queryStatus != domain.StatusActive && queryStatus != domain.StatusDisabled {
+		return nil, 0, fmt.Errorf("invalid application status %q", status)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if s.opts.Apps == nil {
+		return nil, 0, fmt.Errorf("application service: application repository is required")
+	}
+	apps, err := s.opts.Apps.List(ctx, queryStatus, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := s.opts.Apps.Count(ctx, queryStatus)
+	if err != nil {
+		return nil, 0, err
+	}
+	return apps, total, nil
+}
+
+func (s *Service) SetApplicationStatus(ctx context.Context, appID string, status domain.Status, actorUserID string) (domain.Application, error) {
+	if status != domain.StatusActive && status != domain.StatusDisabled {
+		return domain.Application{}, fmt.Errorf("invalid application status")
+	}
+	app, err := s.FindByID(ctx, appID)
+	if err != nil {
+		return domain.Application{}, err
+	}
+	if app.IsSystem {
+		return domain.Application{}, domain.ErrForbidden
+	}
+	app.Status = status
+	app.UpdatedAt = s.now()
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Apps.Update(txCtx, app); err != nil {
+			return err
+		}
+		action := "application.enabled"
+		if status == domain.StatusDisabled {
+			action = "application.disabled"
+		}
+		metadata, err := json.Marshal(map[string]any{"slug": app.Slug, "status": status})
+		if err != nil {
+			return err
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			AppID: app.AppID, ActorType: actorType(actorUserID), ActorID: actorUserID,
+			Action: action, TargetType: "application", TargetID: app.AppID,
+			Result: "success", Metadata: metadata,
+		})
+	}); err != nil {
+		return domain.Application{}, err
+	}
+	return app, nil
 }
 
 func (s *Service) FindPermission(ctx context.Context, permissionKey string) (domain.Permission, error) {

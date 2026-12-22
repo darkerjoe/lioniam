@@ -22,6 +22,7 @@ import (
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
+	"github.com/google/uuid"
 )
 
 type CreateRequestInput struct {
@@ -241,6 +242,39 @@ func (s *Service) RejectRequest(ctx context.Context, input RejectRequestInput) e
 			Result: "success", Metadata: metadata,
 		})
 	})
+}
+
+func (s *Service) GetRequest(ctx context.Context, requestID string) (domain.ApplicationRequest, error) {
+	if _, err := uuid.Parse(requestID); err != nil {
+		return domain.ApplicationRequest{}, domain.ErrRequestNotFound
+	}
+	return s.opts.Requests.FindByID(ctx, requestID)
+}
+
+func (s *Service) ListRequestsPage(ctx context.Context, status domain.RequestStatus, limit, offset int) ([]domain.ApplicationRequest, int64, error) {
+	switch status {
+	case "", domain.RequestPendingReview, domain.RequestApproved, domain.RequestRejected, domain.RequestCancelled:
+	default:
+		return nil, 0, fmt.Errorf("invalid application request status %q", status)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	requests, err := s.opts.Requests.List(ctx, status, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := s.opts.Requests.Count(ctx, status)
+	if err != nil {
+		return nil, 0, err
+	}
+	return requests, total, nil
 }
 
 func (s *Service) ListRequests(ctx context.Context, status domain.RequestStatus, limit, offset int) ([]domain.ApplicationRequest, error) {

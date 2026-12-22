@@ -251,6 +251,14 @@ func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.Ma
 	if !ok {
 		return nil, fmt.Errorf("access token has invalid claims")
 	}
+	clientID := claimString(claims, "client_id")
+	if clientID == "" {
+		return nil, fmt.Errorf("access token has no client")
+	}
+	app, err := s.opts.Apps.FindByID(ctx, clientID)
+	if err != nil || app.Status != applicationdomain.StatusActive {
+		return nil, fmt.Errorf("access token client is not active")
+	}
 	return claims, nil
 }
 

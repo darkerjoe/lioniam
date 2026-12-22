@@ -97,6 +97,15 @@ func (s *RequestStore) List(ctx context.Context, status domain.RequestStatus, li
 	return result, nil
 }
 
+func (s *RequestStore) Count(ctx context.Context, status domain.RequestStatus) (int64, error) {
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM application_requests
+		WHERE ($1 = '' OR status = $1)`, string(status)).Scan(&total); err != nil {
+		return 0, fmt.Errorf("application request: count: %w", err)
+	}
+	return total, nil
+}
+
 const requestSelect = `SELECT id::text, applicant_user_id::text, name, slug, redirect_uris,
 	post_logout_redirect_uris, allowed_grant_types, allowed_scopes,
 	COALESCE(permission_catalog, '{}'::jsonb), status, COALESCE(reviewer_user_id::text, ''),

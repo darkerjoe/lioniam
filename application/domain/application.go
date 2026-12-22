@@ -130,6 +130,8 @@ type Repository interface {
 	Update(ctx context.Context, app Application) error
 	FindByID(ctx context.Context, appID string) (Application, error)
 	FindBySlug(ctx context.Context, slug string) (Application, error)
+	List(ctx context.Context, status Status, limit, offset int) ([]Application, error)
+	Count(ctx context.Context, status Status) (int64, error)
 }
 
 type SecretRepository interface {

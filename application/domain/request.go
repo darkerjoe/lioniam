@@ -53,4 +53,5 @@ type RequestRepository interface {
 	FindByIDForUpdate(ctx context.Context, requestID string) (ApplicationRequest, error)
 	Update(ctx context.Context, request ApplicationRequest) error
 	List(ctx context.Context, status RequestStatus, limit, offset int) ([]ApplicationRequest, error)
+	Count(ctx context.Context, status RequestStatus) (int64, error)
 }
