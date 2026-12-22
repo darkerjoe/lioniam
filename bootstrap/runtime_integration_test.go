@@ -223,6 +223,38 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("unexpected batch outcomes: %+v", decisions)
 	}
 
+	// 100 条混合 allow/deny 的 batch：内部并发执行后仍需保持请求顺序。
+	largeBatch := make([]any, 100)
+	for i := range largeBatch {
+		if i%2 == 0 {
+			largeBatch[i] = map[string]any{
+				"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage",
+			}
+		} else {
+			largeBatch[i] = map[string]any{
+				"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "unknown.action",
+			}
+		}
+	}
+	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize:batch", adminToken, map[string]any{"requests": largeBatch})
+	if status != http.StatusOK {
+		t.Fatalf("large batch status = %d payload=%v", status, payload)
+	}
+	largeDecisions, ok := dataObject(t, payload)["decisions"].([]any)
+	if !ok || len(largeDecisions) != 100 {
+		t.Fatalf("unexpected large batch decisions: %+v", payload)
+	}
+	for i, item := range largeDecisions {
+		decision := item.(map[string]any)
+		wantAllow := i%2 == 0
+		if decision["allow"] != wantAllow {
+			t.Fatalf("large batch decision %d allow = %v, want %v: %+v", i, decision["allow"], wantAllow, decision)
+		}
+		if !wantAllow && decision["reason"] != "unknown_permission" {
+			t.Fatalf("large batch decision %d reason = %v, want unknown_permission", i, decision["reason"])
+		}
+	}
+
 	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("tenant admin me status = %d payload=%v", status, payload)
