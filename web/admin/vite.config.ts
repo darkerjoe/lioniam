@@ -18,9 +18,9 @@ export default defineConfig({
     port: 5180,
     strictPort: true,
     proxy: {
-      '/oauth2': 'http://127.0.0.1:8080',
-      '/.well-known': 'http://127.0.0.1:8080',
-      '/v1': 'http://127.0.0.1:8080',
+      '/oauth2': { target: 'http://127.0.0.1:8080', changeOrigin: false },
+      '/.well-known': { target: 'http://127.0.0.1:8080', changeOrigin: false },
+      '/v1': { target: 'http://127.0.0.1:8080', changeOrigin: false },
     },
   },
   build: {

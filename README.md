@@ -111,12 +111,23 @@ pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 
 管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`；管理后台仍是页面骨架，真实 OAuth 登录与 `/v1/admin/*` 在 M3/M4 接入。
 
-Playwright 骨架位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
+Playwright 用例位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 
 ```powershell
 pnpm test:e2e:install
 pnpm test:e2e
 ```
+
+`pnpm test:e2e` 用 route mock 覆盖登录 CSRF、注册、flow 品牌与页面骨架。真实后端浏览器 E2E 需要先在 `127.0.0.1:8080` 启动带 PostgreSQL 的 LionIAM，并准备一个可登录用户：
+
+```powershell
+$env:LIONIAM_E2E_BACKEND='1'
+$env:LIONIAM_E2E_EMAIL='e2e@example.com'
+$env:LIONIAM_E2E_PASSWORD='...'
+pnpm test:e2e:real
+```
+
+Vite 开发代理设置 `changeOrigin: false`，使后端 Origin/CSRF 校验看到的是认证前端 host（`127.0.0.1:5182`）。
 
 ### CI 与私有框架仓库
 
@@ -168,15 +179,15 @@ CI 还包含：
 - 登录按邮箱/IP 限流（`LIONIAM_LOGIN_MAX_FAILURES`、`LIONIAM_LOGIN_WINDOW`）；认证/审核关键操作写 `audit_events`；
 - `lioniam-admin` 运维命令：`bootstrap-admin`、`create-tenant`、`approve-registration`、`reject-registration`、`invite`；
 - 注册申请携带 `requested_tenant_id` 时，在激活阶段创建目标租户成员关系；
-- `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）。
+- `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）；
+- 真实后端 + PostgreSQL 的浏览器登录/登出 E2E（`pnpm test:e2e:real`）通过。
 
 **M2 尚未完成（下一批）：**
 
 - 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
 - 多租户注册审核中的角色联动与角色管理接口；
 - 前端使用 flow 品牌字段；注册/重置/邀请的进一步限流与审计覆盖；
-- 真实后端 + 数据库的浏览器 E2E；管理后台业务页面；
-- 认证前端真实后端浏览器 E2E。
+- 真实后端浏览器 E2E 扩展到注册/激活/邀请/密码重置流程；管理后台业务页面。
 
 **尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
 
@@ -185,5 +196,5 @@ CI 还包含：
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- Playwright 5 passed（登录/注册/品牌与页面骨架，当前用 route mock）；
+- Playwright 5 passed（route mock）；真实后端登录/登出 E2E 1 passed；
 - 本地配置样例见 `deploy/config.example.env`。
