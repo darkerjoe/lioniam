@@ -76,6 +76,14 @@ func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) 
 	return nil
 }
 
+func (f *fakeUsers) List(_ context.Context, _, _ string, _, _ int) ([]domain.User, int64, error) {
+	result := make([]domain.User, 0, len(f.byID))
+	for _, user := range f.byID {
+		result = append(result, user)
+	}
+	return result, int64(len(result)), nil
+}
+
 type fakeCredentials struct {
 	byUser map[string]domain.Credential
 }
@@ -210,6 +218,14 @@ func (f *fakeRegistrations) FindPendingReviewByEmail(_ context.Context, email st
 func (f *fakeRegistrations) Update(_ context.Context, request domain.RegistrationRequest) error {
 	f.byID[request.ID] = request
 	return nil
+}
+
+func (f *fakeRegistrations) List(_ context.Context, _, _ string, _, _ int) ([]domain.RegistrationRequest, int64, error) {
+	result := make([]domain.RegistrationRequest, 0, len(f.byID))
+	for _, request := range f.byID {
+		result = append(result, request)
+	}
+	return result, int64(len(result)), nil
 }
 
 type fakeThrottle struct {

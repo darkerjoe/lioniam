@@ -252,6 +252,43 @@ func (s *Service) RevokePlatformAdmin(ctx context.Context, actorUserID, targetUs
 	})
 }
 
+// AssignRoles 由可信用例（如注册审批）批量绑定已校验的租户角色；重复绑定幂等忽略。
+func (s *Service) AssignRoles(ctx context.Context, tenantID, userID string, roleIDs []string, grantedBy string) error {
+	if len(roleIDs) == 0 {
+		return nil
+	}
+	if err := s.roles.ValidateTenantRoles(ctx, tenantID, roleIDs); err != nil {
+		return err
+	}
+	now := s.now()
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		for _, roleID := range roleIDs {
+			bindingID, err := ids.New()
+			if err != nil {
+				return err
+			}
+			binding := domain.RoleBinding{
+				ID: bindingID, TenantID: tenantID, SubjectType: "user", SubjectID: userID,
+				RoleID: roleID, GrantedByUserID: grantedBy, CreatedAt: now,
+			}
+			if err := s.roles.CreateBinding(txCtx, binding); err != nil {
+				if errors.Is(err, domain.ErrConflict) {
+					continue
+				}
+				return err
+			}
+			if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
+				TenantID: tenantID, ActorType: "user", ActorID: grantedBy,
+				Action: "role_binding.created", TargetType: "role_binding", TargetID: bindingID, Result: "success",
+				Metadata: auditJSON(map[string]any{"subject_id": userID, "role_id": roleID}),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Service) ListRoles(ctx context.Context, actorUserID, tenantID string, limit, offset int) ([]domain.Role, int64, error) {
 	if err := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.role.manage"); err != nil {
 		return nil, 0, err

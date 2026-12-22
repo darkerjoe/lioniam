@@ -62,6 +62,14 @@ type MembershipService interface {
 	JoinTenant(ctx context.Context, tenantID, userID string, now time.Time) error
 }
 
+type RefreshTokenRevoker interface {
+	RevokeByUserID(ctx context.Context, userID, reason string, now time.Time) error
+}
+
+type RoleAssignmentService interface {
+	AssignRoles(ctx context.Context, tenantID, userID string, roleIDs []string, grantedBy string) error
+}
+
 // Options 是认证服务依赖。
 type Options struct {
 	Users         domain.UserRepository
@@ -74,6 +82,8 @@ type Options struct {
 	Audit         AuditWriter
 	Invitations   InvitationService
 	Memberships   MembershipService
+	RefreshTokens RefreshTokenRevoker
+	Roles         RoleAssignmentService
 	Throttle      security.Throttle
 	EmailCipher   *crypto.EmailCipher
 	Clock         clock.Clock
@@ -363,6 +373,9 @@ func (s *AuthService) VerifyEmail(ctx context.Context, rawToken string) (VerifyR
 type ApproveRegistrationInput struct {
 	RequestID      string
 	ReviewerUserID string
+	TenantID       string
+	RoleIDs        []string
+	Note           string
 }
 
 // ApproveRegistrationResult 是审核通过结果；ActivationToken 仅供受信运维/测试使用，不通过 HTTP 返回。
@@ -419,6 +432,28 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			}
 		} else if user.Status != domain.UserPending {
 			return &domain.Error{Code: 41005, HTTPStatus: 409, Message: "email is already registered"}
+		}
+		tenantID := strings.TrimSpace(input.TenantID)
+		if tenantID == "" {
+			tenantID = request.RequestedTenantID
+		}
+		if tenantID != "" {
+			if s.opts.Memberships == nil {
+				return domain.ErrInternal(errors.New("membership service unavailable"))
+			}
+			if err := s.opts.Memberships.JoinTenant(txCtx, tenantID, user.ID, now); err != nil {
+				return err
+			}
+			if len(input.RoleIDs) > 0 {
+				if s.opts.Roles == nil {
+					return domain.ErrInternal(errors.New("role assignment service unavailable"))
+				}
+				if err := s.opts.Roles.AssignRoles(txCtx, tenantID, user.ID, input.RoleIDs, input.ReviewerUserID); err != nil {
+					return err
+				}
+			}
+		} else if len(input.RoleIDs) > 0 {
+			return domain.ErrBadRequest("role_ids require tenant_id")
 		}
 		activationID, idErr := ids.New()
 		if idErr != nil {

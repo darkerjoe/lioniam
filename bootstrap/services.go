@@ -42,7 +42,7 @@ func newServiceRegistry() *ddd.Registry {
 	return ddd.NewRegistry()
 }
 
-func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service) (*identityservice.AuthService, error) {
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service, authz *authzservice.Service) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -62,6 +62,8 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 		Audit:               auditinfra.NewAuditStore(pool),
 		Invitations:         tenancy,
 		Memberships:         tenancy,
+		RefreshTokens:       oauthinfra.NewRefreshStore(pool),
+		Roles:               authz,
 		Throttle:            security.NewPGThrottle(pool),
 		AuthUIBaseURL:       cfg.AuthUIBaseURL,
 		SessionIdleTTL:      cfg.SessionIdleTTL,

@@ -68,6 +68,38 @@ func (s *RegistrationStore) Create(ctx context.Context, request domain.Registrat
 	return nil
 }
 
+func (s *RegistrationStore) List(ctx context.Context, status string, tenantID string, limit, offset int) ([]domain.RegistrationRequest, int64, error) {
+	where := `WHERE ($1 = '' OR status = $1)`
+	args := []any{status}
+	if tenantID != "" {
+		args = append(args, tenantID)
+		where += fmt.Sprintf(` AND requested_tenant_id = $%d::uuid`, len(args))
+	}
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM user_registration_requests `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("identity registration: count: %w", err)
+	}
+	args = append(args, limit, offset)
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT `+registrationColumns+` FROM user_registration_requests `+
+		where+fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("identity registration: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.RegistrationRequest
+	for rows.Next() {
+		request, err := scanRegistration(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		result = append(result, request)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("identity registration: rows: %w", err)
+	}
+	return result, total, nil
+}
+
 // FindByID 按 ID 查询注册申请。
 func (s *RegistrationStore) FindByID(ctx context.Context, id string) (domain.RegistrationRequest, error) {
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT `+registrationColumns+` FROM user_registration_requests WHERE id = $1::uuid`, id)

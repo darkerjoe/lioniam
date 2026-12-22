@@ -91,7 +91,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
-	authService, err := newAuthService(pool, cfg, tenancyService)
+	authService, err := newAuthService(pool, cfg, tenancyService, authzService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -153,6 +153,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	if auditQueryService != nil && oauthService != nil && authzService != nil {
 		auditAPI = &auditinterfaces.API{Service: auditQueryService, Tokens: oauthService, Authz: authzService}
 	}
+	var identityAPI *identityinterfaces.API
+	if authService != nil && oauthService != nil && authzService != nil {
+		identityAPI = &identityinterfaces.API{Service: authService, Authz: authzService, Tokens: oauthService}
+	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
 		FlowService:        flowService,
@@ -210,6 +214,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 	if err := registerAuditRoutes(app, auditAPI); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	if err := registerIdentityAdminRoutes(app, identityAPI); err != nil {
 		if pool != nil {
 			pool.Close()
 		}

@@ -220,6 +220,7 @@ type UserRepository interface {
 	Create(ctx context.Context, user User) error
 	Update(ctx context.Context, user User) error
 	UpdateLastLogin(ctx context.Context, id string, at time.Time) error
+	List(ctx context.Context, query, status string, limit, offset int) ([]User, int64, error)
 }
 
 // CredentialRepository 是凭据仓储端口。
@@ -252,4 +253,5 @@ type RegistrationRepository interface {
 	FindLatestOpenByEmail(ctx context.Context, email string) (RegistrationRequest, error)
 	FindPendingReviewByEmail(ctx context.Context, email string) (RegistrationRequest, error)
 	Update(ctx context.Context, request RegistrationRequest) error
+	List(ctx context.Context, status, tenantID string, limit, offset int) ([]RegistrationRequest, int64, error)
 }

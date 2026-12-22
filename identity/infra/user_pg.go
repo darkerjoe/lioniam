@@ -63,6 +63,33 @@ func (s *UserStore) FindByEmail(ctx context.Context, email string) (domain.User,
 	return scanUser(row)
 }
 
+func (s *UserStore) List(ctx context.Context, query, status string, limit, offset int) ([]domain.User, int64, error) {
+	where := `WHERE ($1 = '' OR email ILIKE '%' || $1 || '%' OR display_name ILIKE '%' || $1 || '%')
+		AND ($2 = '' OR status = $2)`
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM users `+where, query, status).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("identity user: count: %w", err)
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT `+userColumns+` FROM users `+where+`
+		ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, query, status, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("identity user: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.User
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		result = append(result, user)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("identity user: rows: %w", err)
+	}
+	return result, total, nil
+}
+
 // Create 创建用户。
 func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO users (
