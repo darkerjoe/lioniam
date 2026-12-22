@@ -1,0 +1,104 @@
+package bootstrap
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
+	auditservice "github.com/darkerjoe/lioniam/audit/service"
+	"github.com/darkerjoe/lioniam/platform/config"
+	"github.com/darkerjoe/lioniam/platform/ids"
+)
+
+func TestOutboxWorkerRetryIntegration(t *testing.T) {
+	dsn := os.Getenv("LIONIAM_TEST_DB_DSN")
+	if dsn == "" {
+		t.Skip("LIONIAM_TEST_DB_DSN is not set")
+	}
+	keyPath := writeTestSigningKey(t)
+	cfg := config.Config{
+		Env: "development", HTTPAddr: "127.0.0.1:0", PublicURL: "http://issuer.test",
+		APIAudience: "lioniam-api", AuthUIBaseURL: "http://127.0.0.1:5182/auth",
+		DBDSN: dsn, DBMaxConns: 10, DBConnectTTL: 5 * time.Second,
+		CookieSecure: false, SessionIdleTTL: 30 * time.Minute, SessionAbsoluteTTL: 12 * time.Hour,
+		AuthCodeTTL: time.Minute, AccessTokenTTL: 10 * time.Minute, RefreshTokenTTL: 24 * time.Hour,
+		SigningKeyProvider: "file", SigningKeyFile: keyPath, SigningKeyKID: "outbox-retry", SigningKeyAlg: "RS256",
+		AppSecretPepper:  "test-pepper",
+		LoginMaxFailures: 5, LoginWindow: 15 * time.Minute,
+		RegisterMaxAttempts: 5, RegisterWindow: 15 * time.Minute,
+		ResetMaxAttempts: 5, ResetWindow: 15 * time.Minute,
+		InvitationMaxAttempts: 20, InvitationWindow: 15 * time.Minute,
+	}
+	ctx := context.Background()
+	app, err := New(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("bootstrap.New: %v", err)
+	}
+	defer app.Close()
+
+	id := ids.MustNew()
+	t.Cleanup(func() {
+		_, _ = app.DB.Exec(context.Background(), `DELETE FROM outbox_events WHERE id = $1::uuid`, id)
+	})
+	store := auditinfra.NewOutboxStore(app.DB)
+	payload, _ := json.Marshal(auditdomain.EmailSendPayload{To: []string{"retry@example.com"}, Subject: "SMTP retry"})
+	if err := store.Enqueue(ctx, auditdomain.OutboxEvent{
+		ID: id, EventType: auditdomain.EventEmailSend, AggregateType: "test", AggregateID: id, Payload: payload,
+	}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+
+	worker := &auditservice.Worker{
+		Repository: store,
+		Handler: func(context.Context, auditdomain.OutboxEvent) error {
+			return errors.New("smtp unavailable")
+		},
+	}
+	if handled := worker.ProcessOnce(ctx); handled != 0 {
+		t.Fatalf("failed delivery handled = %d, want 0", handled)
+	}
+
+	var attempts int
+	var lastError string
+	var publishedAt *time.Time
+	if err := app.DB.QueryRow(ctx, `SELECT attempts, COALESCE(last_error, ''), published_at FROM outbox_events WHERE id = $1::uuid`, id).
+		Scan(&attempts, &lastError, &publishedAt); err != nil {
+		t.Fatalf("query failed event: %v", err)
+	}
+	if attempts != 1 || !strings.Contains(lastError, "smtp unavailable") || publishedAt != nil {
+		t.Fatalf("failed event state attempts=%d last_error=%q published=%v", attempts, lastError, publishedAt)
+	}
+	pending, err := store.FetchPending(ctx, 100)
+	if err != nil {
+		t.Fatalf("FetchPending after failure: %v", err)
+	}
+	for _, event := range pending {
+		if event.ID == id {
+			t.Fatal("failed event should not be available before its retry time")
+		}
+	}
+
+	// 模拟退避时间已到；这是唯一手工改时间的步骤，用于让测试在秒级完成。
+	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET available_at = now() - interval '1 second' WHERE id = $1::uuid`, id); err != nil {
+		t.Fatalf("make event due: %v", err)
+	}
+	worker.Handler = func(context.Context, auditdomain.OutboxEvent) error { return nil }
+	if handled := worker.ProcessOnce(ctx); handled != 1 {
+		t.Fatalf("successful retry handled = %d, want 1", handled)
+	}
+	if err := app.DB.QueryRow(ctx, `SELECT attempts, published_at FROM outbox_events WHERE id = $1::uuid`, id).
+		Scan(&attempts, &publishedAt); err != nil {
+		t.Fatalf("query published event: %v", err)
+	}
+	if attempts != 1 || publishedAt == nil {
+		t.Fatalf("published event state attempts=%d published=%v", attempts, publishedAt)
+	}
+}
