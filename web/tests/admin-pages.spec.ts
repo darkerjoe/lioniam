@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockAdminOAuth } from './admin-test-helpers';
+import { assertAdminTokenNotPersisted, mockAdminOAuth } from './admin-test-helpers';
 
 const adminBase = 'http://127.0.0.1:5180';
 
@@ -114,6 +114,7 @@ test('管理后台用户停用与角色、应用、租户页面主流程', async
 
   await page.goto(`${adminBase}/admin/users`);
   await expect(page.getByText('user@example.com')).toBeVisible({ timeout: 15_000 });
+  await assertAdminTokenNotPersisted(page);
   await page.getByRole('button', { name: '禁用' }).click();
   await expect(page.getByText('禁用该用户？')).toBeVisible();
   await page.getByRole('button', { name: /确\s*定/ }).click();

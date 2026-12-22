@@ -1,5 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 
+export async function assertAdminTokenNotPersisted(page: Page) {
+  const storage = await page.evaluate(() => ({
+    local: Object.values(localStorage),
+    session: Object.values(sessionStorage),
+    cookies: document.cookie,
+  }));
+  expect(JSON.stringify(storage)).not.toContain('test-access-token');
+}
+
 export async function mockAdminOAuth(page: Page) {
   await page.route('**/oauth2/authorize**', async (route) => {
     const url = new URL(route.request().url());
