@@ -362,6 +362,117 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("unexpected jwks: %+v", jwksBody)
 	}
 
+	// M5 一致性补充：不支持的客户端认证方式必须返回 Basic 挑战；
+	// 不支持的授权类型、PKCE 方法与授权码重放必须按规范拒绝。
+	basicClient, basicSecret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "OAuth Basic", Slug: "oauth-basic-" + suffix, ClientType: applicationdomain.ClientConfidential,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodBasic, AllowedGrantTypes: []string{"client_credentials"},
+		AllowedScopes: []string{"iam.runtime"},
+	})
+	if err != nil {
+		t.Fatalf("create basic client: %v", err)
+	}
+	basicForm := url.Values{"grant_type": {"client_credentials"}, "scope": {"iam.runtime"}}
+	basicReq, err := http.NewRequest(http.MethodPost, server.URL+"/oauth2/token", strings.NewReader(basicForm.Encode()))
+	if err != nil {
+		t.Fatalf("build basic token request: %v", err)
+	}
+	basicReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	basicReq.SetBasicAuth(basicClient.AppID, basicSecret)
+	basicResp, err := clientHTTP.Do(basicReq)
+	if err != nil || basicResp.StatusCode != http.StatusOK {
+		t.Fatalf("basic client credentials: %v status=%v", err, basicResp.StatusCode)
+	}
+	if got := basicResp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("token response Cache-Control = %q, want no-store", got)
+	}
+	basicResp.Body.Close()
+
+	badBasicReq, err := http.NewRequest(http.MethodPost, server.URL+"/oauth2/token", strings.NewReader(basicForm.Encode()))
+	if err != nil {
+		t.Fatalf("build bad basic token request: %v", err)
+	}
+	badBasicReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badBasicReq.SetBasicAuth(basicClient.AppID, "wrong-secret")
+	badBasicResp, err := clientHTTP.Do(badBasicReq)
+	if err != nil {
+		t.Fatalf("bad basic token request: %v", err)
+	}
+	badBasicChallenge := badBasicResp.Header.Get("WWW-Authenticate")
+	badBasicStatus := badBasicResp.StatusCode
+	badBasicResp.Body.Close()
+	if badBasicStatus != http.StatusUnauthorized || !strings.HasPrefix(badBasicChallenge, "Basic ") {
+		t.Fatalf("bad basic auth status=%d challenge=%q", badBasicStatus, badBasicChallenge)
+	}
+
+	unsupportedGrant, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"password"}, "client_id": {client.AppID},
+		"username": {email}, "password": {"valid password 123"},
+	})
+	if err != nil {
+		t.Fatalf("unsupported grant request: %v", err)
+	}
+	if unsupportedGrant.StatusCode != http.StatusBadRequest || oauthJSONError(t, unsupportedGrant) != "unsupported_grant_type" {
+		t.Fatalf("password grant should return unsupported_grant_type, status=%d", unsupportedGrant.StatusCode)
+	}
+
+	plainPKCE := cloneValues(authParams)
+	plainPKCE.Set("code_challenge", verifier)
+	plainPKCE.Set("code_challenge_method", "plain")
+	plainPKCEResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + plainPKCE.Encode())
+	if err != nil {
+		t.Fatalf("plain PKCE request: %v", err)
+	}
+	if code, _ := redirectError(t, plainPKCEResponse); code != "invalid_request" {
+		t.Fatalf("plain PKCE error = %q, want invalid_request", code)
+	}
+
+	unsupportedResponseType := cloneValues(authParams)
+	unsupportedResponseType.Set("response_type", "code token")
+	unsupportedResponseTypeResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + unsupportedResponseType.Encode())
+	if err != nil {
+		t.Fatalf("hybrid response_type request: %v", err)
+	}
+	if code, _ := redirectError(t, unsupportedResponseTypeResponse); code != "unsupported_response_type" {
+		t.Fatalf("hybrid response_type error = %q, want unsupported_response_type", code)
+	}
+
+	badVerifierCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
+	badVerifierForm := url.Values{
+		"grant_type": {"authorization_code"}, "code": {badVerifierCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier + "-wrong"},
+	}
+	badVerifierResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", badVerifierForm)
+	if err != nil {
+		t.Fatalf("wrong verifier request: %v", err)
+	}
+	if badVerifierResponse.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, badVerifierResponse, "invalid_grant") {
+		t.Fatalf("wrong verifier should return invalid_grant, status=%d", badVerifierResponse.StatusCode)
+	}
+	replayedAfterFailure, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"authorization_code"}, "code": {badVerifierCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	if err != nil {
+		t.Fatalf("replay after PKCE failure: %v", err)
+	}
+	if replayedAfterFailure.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, replayedAfterFailure, "invalid_grant") {
+		t.Fatalf("code must be consumed after failed PKCE, status=%d", replayedAfterFailure.StatusCode)
+	}
+
+	badRedirectCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
+	badRedirectForm := url.Values{
+		"grant_type": {"authorization_code"}, "code": {badRedirectCode}, "redirect_uri": {"https://evil.example.com/callback"},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	}
+	badRedirectToken, err := clientHTTP.PostForm(server.URL+"/oauth2/token", badRedirectForm)
+	if err != nil {
+		t.Fatalf("token redirect mismatch request: %v", err)
+	}
+	if badRedirectToken.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, badRedirectToken, "invalid_grant") {
+		t.Fatalf("token redirect mismatch should return invalid_grant, status=%d", badRedirectToken.StatusCode)
+	}
+
 	logoutURL := server.URL + "/oauth2/logout?" + url.Values{
 		"client_id": {client.AppID}, "post_logout_redirect_uri": {"https://client.example.com/logout"}, "state": {"logout-it"},
 	}.Encode()
@@ -417,6 +528,45 @@ func postToken(t *testing.T, client *http.Client, baseURL string, form url.Value
 		t.Fatalf("decode token response: %v", err)
 	}
 	return result
+}
+
+func authorizeCode(t *testing.T, serverURL string, client *http.Client, authParams url.Values, sessionToken string) (string, string) {
+	t.Helper()
+	first, err := client.Get(serverURL + "/oauth2/authorize?" + authParams.Encode())
+	if err != nil {
+		t.Fatalf("initial authorize: %v", err)
+	}
+	first.Body.Close()
+	if first.StatusCode != http.StatusFound {
+		t.Fatalf("initial authorize status = %d, want 302", first.StatusCode)
+	}
+	loginLocation, err := url.Parse(first.Header.Get("Location"))
+	if err != nil || loginLocation.Path != "/auth/login" || loginLocation.Query().Get("request_id") == "" {
+		t.Fatalf("initial authorize location = %q", first.Header.Get("Location"))
+	}
+	requestID := loginLocation.Query().Get("request_id")
+	req, err := http.NewRequest(http.MethodGet, serverURL+"/oauth2/authorize?request_id="+url.QueryEscape(requestID), nil)
+	if err != nil {
+		t.Fatalf("build resume request: %v", err)
+	}
+	req.AddCookie(&http.Cookie{Name: "lioniam_session", Value: sessionToken})
+	resumed, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("resume authorize: %v", err)
+	}
+	resumed.Body.Close()
+	if resumed.StatusCode != http.StatusFound {
+		t.Fatalf("resume authorize status = %d, want 302", resumed.StatusCode)
+	}
+	callback, err := url.Parse(resumed.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse callback location: %v", err)
+	}
+	code := callback.Query().Get("code")
+	if code == "" {
+		t.Fatalf("callback has no code: %q", resumed.Header.Get("Location"))
+	}
+	return code, callback.Query().Get("state")
 }
 
 func cloneValues(values url.Values) url.Values {

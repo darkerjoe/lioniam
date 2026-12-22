@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 已完成实现与本地验证**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器、`web/admin` 全量管理页面，以及租户隔离/越权/并发/审计系统测试与管理后台 E2E。最新提交待远端 CI 确认。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M4 已完成实现与本地验证，M5 安全门禁与试点进行中**：M1、M2、M3、M4 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器、`web/admin` 全量管理页面，以及租户隔离/越权/并发/审计系统测试与管理后台 E2E。M5 已开始补充 OAuth2/OIDC 一致性、客户端认证响应和本地启动/验证工具；外部渗透测试、正式一致性套件执行和试点应用验收仍需完成。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -296,7 +296,7 @@ CI 还包含：
 - 过期 `oauth_authorize_requests`、`authorization_codes`、`refresh_tokens` 的清理任务尚未实现；
 - Admin API（含应用接入申请 HTTP 入口、Admin 管理与角色 ACL）在 M4 实现，Go SDK 与部署编排在后续里程碑。
 
-**M4 进行中（前几批）：**
+**M4 已完成：**
 
 - authz 领域/仓储：`Principal`、`Decision`、`resource_grants`、`authz_revisions`、平台管理员语义；
 - Principal resolve、角色权限/资源 ACL 决策、授权判定默认拒绝与平台管理员显式租户判定；
@@ -317,7 +317,13 @@ CI 还包含：
 - ACL 创建/删除与策略版本递增同事务并写审计；角色/绑定变更递增策略版本；
 - 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理、authorize 决策审计、并发与隔离。
 
-**M4 远端 CI 待确认。**
+**M5 进行中：**
+
+- OAuth2/OIDC 一致性补充：HTTP Basic 客户端认证失败返回 `WWW-Authenticate`；覆盖 `unsupported_grant_type`、混合 `response_type`、S256 强制、错误 `code_verifier` 与授权码不可重放、redirect URI 不匹配、Basic client credentials 及 `Cache-Control: no-store`；
+- 本地从零启动与验证工具：`first-login.bat`、`dev-up.bat`、`setup-admin-client.bat`、`verify-local.bat`；
+- 待完成：公开一致性套件执行、独立渗透测试、前端静态站点安全头部署验证、性能/故障/灾备演练、真实认证前端 E2E、首个试点应用验收。
+
+**M4 远端 CI 待确认；M5 尚未进入发布门禁。**
 
 ## 验证记录
 

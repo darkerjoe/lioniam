@@ -180,6 +180,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID, clientSecret, method, authErr := parseClientAuth(r)
 	if authErr != nil {
+		setClientAuthChallenge(w, r, authErr.Code)
 		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
 		return
 	}
@@ -211,6 +212,7 @@ func (h *Handler) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID, clientSecret, method, authErr := parseClientAuth(r)
 	if authErr != nil {
+		setClientAuthChallenge(w, r, authErr.Code)
 		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
 		return
 	}
@@ -240,6 +242,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID, clientSecret, method, authErr := parseClientAuth(r)
 	if authErr != nil {
+		setClientAuthChallenge(w, r, authErr.Code)
 		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
 		return
 	}
@@ -374,10 +377,22 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		if status == 0 {
 			status = http.StatusBadRequest
 		}
+		setClientAuthChallenge(w, r, oauthErr.Code)
 		writeOAuthError(w, status, oauthErr.Code, oauthErr.Description)
 		return
 	}
 	writeOAuthError(w, http.StatusInternalServerError, "server_error", "oauth request failed")
+}
+
+// setClientAuthChallenge 按 RFC 6749 §5.2，对使用 HTTP Basic 的客户端认证失败响应
+// 返回匹配认证方案的 WWW-Authenticate，避免客户端只能看到泛化错误。
+func setClientAuthChallenge(w http.ResponseWriter, r *http.Request, code string) {
+	if code != "invalid_client" {
+		return
+	}
+	if authHeader := strings.ToLower(r.Header.Get("Authorization")); strings.HasPrefix(authHeader, "basic ") {
+		w.Header().Set("WWW-Authenticate", `Basic realm="lioniam"`)
+	}
 }
 
 func (h *Handler) notImplemented(w http.ResponseWriter, r *http.Request) {
