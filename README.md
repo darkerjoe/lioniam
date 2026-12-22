@@ -108,6 +108,16 @@ pnpm test:e2e:install
 pnpm test:e2e
 ```
 
+### CI 与私有框架仓库
+
+后端 CI 需要读取 `github.com/darkerjoe/liongo` 的 `v0.20.0` tag。该仓库为私有仓库时，请在 GitHub 仓库的 Actions secrets 中新增：
+
+- `LIONGO_READ_TOKEN`：细粒度 PAT，对 `darkerjoe/liongo` 具有 `Contents: Read` 权限（classic PAT 的 `repo` scope 也可以）。
+
+CI 会把它配置为仅针对 `https://github.com/darkerjoe/` 的 git 凭据，并在 `go vet` 之前执行 preflight，检查框架仓库与 `v0.20.0` tag 是否可访问。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常拉取。
+
+> 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
+
 ---
 
 ## 当前 M1 范围

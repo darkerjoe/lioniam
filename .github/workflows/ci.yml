@@ -19,6 +19,26 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Configure private framework access
+        env:
+          LIONGO_READ_TOKEN: ${{ secrets.LIONGO_READ_TOKEN }}
+        run: |
+          if [ -n "$LIONGO_READ_TOKEN" ]; then
+            git config --global url."https://x-access-token:${LIONGO_READ_TOKEN}@github.com/darkerjoe/".insteadOf "https://github.com/darkerjoe/"
+            echo "Configured GitHub token for private Go modules."
+          else
+            echo "LIONGO_READ_TOKEN is not set; trying public access to github.com/darkerjoe/liongo."
+          fi
+      - name: Verify framework module access
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          if ! git ls-remote https://github.com/darkerjoe/liongo.git refs/tags/v0.20.0 >/dev/null 2>&1; then
+            echo "::error::Cannot access github.com/darkerjoe/liongo at tag v0.20.0."
+            echo "::error::Add repository secret LIONGO_READ_TOKEN (fine-grained PAT with Contents: Read for darkerjoe/liongo), or make that repository public."
+            exit 1
+          fi
+          echo "Framework repository access OK (tag v0.20.0)."
       - name: Check formatting
         run: |
           files="$(gofmt -l .)"
