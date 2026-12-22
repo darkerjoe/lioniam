@@ -20,6 +20,9 @@ import (
 // ErrNotFound 表示租户/成员/邀请不存在。
 var ErrNotFound = errors.New("tenancy: not found")
 
+// ErrConflict 表示租户/成员/邀请状态冲突。
+var ErrConflict = errors.New("tenancy: conflict")
+
 // TenantStatus 是租户状态。
 type TenantStatus string
 
@@ -88,25 +91,50 @@ type Invitation struct {
 	RevokedAt        *time.Time
 }
 
+type UserSummary struct {
+	ID          string
+	Email       string
+	DisplayName string
+	Status      string
+}
+
+type MemberView struct {
+	Membership
+	User UserSummary
+}
+
+type InvitationView struct {
+	Invitation
+	RoleIDs []string
+}
+
 // TenantRepository 是租户仓储端口。
 type TenantRepository interface {
 	Create(ctx context.Context, tenant Tenant) error
+	Update(ctx context.Context, tenant Tenant) error
 	FindByID(ctx context.Context, id string) (Tenant, error)
 	FindBySlug(ctx context.Context, slug string) (Tenant, error)
+	List(ctx context.Context, status string, limit, offset int) ([]Tenant, int64, error)
 }
 
 // MembershipRepository 是成员仓储端口。
 type MembershipRepository interface {
 	Create(ctx context.Context, membership Membership) error
+	Update(ctx context.Context, membership Membership) error
 	HasActiveMembership(ctx context.Context, userID string) (bool, error)
 	FindByTenantUser(ctx context.Context, tenantID, userID string) (Membership, error)
+	List(ctx context.Context, tenantID string, limit, offset int) ([]Membership, int64, error)
 }
 
 // InvitationRepository 是邀请仓储端口。
 type InvitationRepository interface {
 	Create(ctx context.Context, invitation Invitation) error
+	FindByID(ctx context.Context, id string) (Invitation, error)
 	FindPendingByTokenHash(ctx context.Context, tokenHash string, now time.Time) (Invitation, error)
 	FindPendingByTenantEmail(ctx context.Context, tenantID, email string) (Invitation, error)
 	CreateRoleLinks(ctx context.Context, invitationID string, roleIDs []string) error
+	RoleIDs(ctx context.Context, invitationID string) ([]string, error)
 	Accept(ctx context.Context, invitationID, userID string, now time.Time) error
+	Revoke(ctx context.Context, tenantID, invitationID string, now time.Time) error
+	List(ctx context.Context, tenantID, status string, limit, offset int) ([]Invitation, int64, error)
 }

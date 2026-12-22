@@ -32,6 +32,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/security"
+	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 	tenancyinfra "github.com/darkerjoe/lioniam/tenancy/infra"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -162,6 +163,7 @@ func newTenancyService(pool *pgxpool.Pool, cfg config.Config, roles tenancyservi
 		Invitations:           tenancyinfra.NewInvitationStore(pool),
 		Users:                 &userDirectory{users: identityinfra.NewUserStore(pool)},
 		Roles:                 roles,
+		Audit:                 auditinfra.NewAuditStore(pool),
 		Tx:                    database.NewTxManager(pool),
 		Outbox:                auditinfra.NewOutboxStore(pool),
 		Throttle:              security.NewPGThrottle(pool),
@@ -185,4 +187,32 @@ func (d *userDirectory) ExistsByEmail(ctx context.Context, email string) (bool, 
 		return false, nil
 	}
 	return false, err
+}
+
+func (d *userDirectory) FindByID(ctx context.Context, id string) (tenancydomain.UserSummary, error) {
+	user, err := d.users.FindByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, identitydomain.ErrNotFound) {
+			return tenancydomain.UserSummary{}, tenancydomain.ErrNotFound
+		}
+		return tenancydomain.UserSummary{}, err
+	}
+	return userSummary(user), nil
+}
+
+func (d *userDirectory) FindByEmail(ctx context.Context, email string) (tenancydomain.UserSummary, error) {
+	user, err := d.users.FindByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, identitydomain.ErrNotFound) {
+			return tenancydomain.UserSummary{}, tenancydomain.ErrNotFound
+		}
+		return tenancydomain.UserSummary{}, err
+	}
+	return userSummary(user), nil
+}
+
+func userSummary(user identitydomain.User) tenancydomain.UserSummary {
+	return tenancydomain.UserSummary{
+		ID: user.ID, Email: user.Email, DisplayName: user.DisplayName, Status: string(user.Status),
+	}
 }

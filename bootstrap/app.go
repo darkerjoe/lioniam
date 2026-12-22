@@ -32,6 +32,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
+	tenancyinterfaces "github.com/darkerjoe/lioniam/tenancy/interfaces"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -157,6 +158,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	if authService != nil && oauthService != nil && authzService != nil {
 		identityAPI = &identityinterfaces.API{Service: authService, Authz: authzService, Tokens: oauthService}
 	}
+	var tenancyAPI *tenancyinterfaces.API
+	if tenancyService != nil && oauthService != nil && authzService != nil {
+		tenancyAPI = &tenancyinterfaces.API{Service: tenancyService, Authz: authzService, Tokens: oauthService}
+	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
 		FlowService:        flowService,
@@ -220,6 +225,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 	if err := registerIdentityAdminRoutes(app, identityAPI); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	if err := registerTenancyAdminRoutes(app, tenancyAPI); err != nil {
 		if pool != nil {
 			pool.Close()
 		}

@@ -42,9 +42,11 @@ type Outbox interface {
 	Enqueue(ctx context.Context, event auditdomain.OutboxEvent) error
 }
 
-// UserDirectory 用于在发出邀请前检查邮箱是否已是用户。
+// UserDirectory 用于在发出邀请前检查邮箱是否已是用户，以及成员列表/添加时查询用户摘要。
 type UserDirectory interface {
 	ExistsByEmail(ctx context.Context, email string) (bool, error)
+	FindByID(ctx context.Context, id string) (domain.UserSummary, error)
+	FindByEmail(ctx context.Context, email string) (domain.UserSummary, error)
 }
 
 // RoleService 是租户系统角色与邀请角色绑定端口。
@@ -53,6 +55,12 @@ type RoleService interface {
 	ValidateTenantRoles(ctx context.Context, tenantID string, roleIDs []string) error
 	BindInvitationRoles(ctx context.Context, invitationID, tenantID, userID, grantedBy string, now time.Time) error
 	AssignMemberRole(ctx context.Context, tenantID, userID, grantedBy string, now time.Time) error
+	AssignRoles(ctx context.Context, tenantID, userID string, roleIDs []string, grantedBy string) error
+	SetMemberRoles(ctx context.Context, tenantID, userID string, roleIDs []string, grantedBy string, now time.Time) error
+}
+
+type AuditWriter interface {
+	Record(ctx context.Context, event auditdomain.AuditEvent) error
 }
 
 // Options 是租户服务依赖。
@@ -62,6 +70,7 @@ type Options struct {
 	Invitations domain.InvitationRepository
 	Users       UserDirectory
 	Roles       RoleService
+	Audit       AuditWriter
 	Tx          TxManager
 	Outbox      Outbox
 	Throttle    security.Throttle
@@ -107,8 +116,10 @@ func New(opts Options) (*Service, error) {
 
 // CreateTenantInput 是创建租户输入。
 type CreateTenantInput struct {
-	Name string
-	Slug string
+	Name        string
+	Slug        string
+	Settings    []byte
+	ActorUserID string
 }
 
 // CreateTenant 创建租户。
@@ -125,10 +136,18 @@ func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (do
 	if err != nil {
 		return domain.Tenant{}, err
 	}
+	settings := input.Settings
+	if len(settings) == 0 {
+		settings = []byte(`{}`)
+	}
+	var parsedSettings map[string]any
+	if err := json.Unmarshal(settings, &parsedSettings); err != nil {
+		return domain.Tenant{}, fmt.Errorf("tenant settings must be a JSON object")
+	}
 	now := s.now()
 	tenant := domain.Tenant{
 		ID: id, Name: name, Slug: slug, Status: domain.TenantActive,
-		Settings: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+		Settings: settings, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Tenants.Create(txCtx, tenant); err != nil {
@@ -139,7 +158,10 @@ func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (do
 				return err
 			}
 		}
-		return nil
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			TenantID: tenant.ID, ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
+			Action: "tenant.created", TargetType: "tenant", TargetID: tenant.ID, Result: "success",
+		})
 	}); err != nil {
 		return domain.Tenant{}, err
 	}
@@ -152,6 +174,7 @@ type InviteInput struct {
 	Email           string
 	InvitedByUserID string
 	RoleIDs         []string
+	ExpiresIn       time.Duration
 }
 
 // InviteResult 是邀请结果；Token 仅用于生成邮件/开发期人工转发。
@@ -212,10 +235,17 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 	if err != nil {
 		return InviteResult{}, err
 	}
+	ttl := s.opts.InvitationTTL
+	if input.ExpiresIn > 0 {
+		if input.ExpiresIn < time.Minute {
+			return InviteResult{}, fmt.Errorf("invitation expiry must be at least 60 seconds")
+		}
+		ttl = input.ExpiresIn
+	}
 	invitation := domain.Invitation{
 		ID: id, TenantID: tenant.ID, Email: email, TokenHash: crypto.HashToken(rawToken),
 		Status: domain.InvitationPending, InvitedByUserID: input.InvitedByUserID,
-		ExpiresAt: now.Add(s.opts.InvitationTTL), CreatedAt: now,
+		ExpiresAt: now.Add(ttl), CreatedAt: now,
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Invitations.Create(txCtx, invitation); err != nil {
@@ -231,7 +261,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		if err != nil {
 			return err
 		}
-		emailText := fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, s.opts.InvitationTTL, link)
+		emailText := fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, ttl, link)
 		payloadValue := auditdomain.EmailSendPayload{To: []string{email}, Subject: "邀请你加入 LionIAM"}
 		if s.opts.EmailCipher != nil {
 			sealed, err := s.opts.EmailCipher.SealString(emailText)
@@ -250,6 +280,13 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 			ID: eventID, EventType: auditdomain.EventEmailSend,
 			AggregateType: "invitation", AggregateID: invitation.ID,
 			Payload: payload, AvailableAt: s.now(),
+		}); err != nil {
+			return err
+		}
+		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
+			TenantID: tenant.ID, ActorType: actorTypeFor(input.InvitedByUserID), ActorID: input.InvitedByUserID,
+			Action: "invitation.created", TargetType: "invitation", TargetID: invitation.ID, Result: "success",
+			Metadata: auditMetadata(map[string]any{"email": email, "role_ids": input.RoleIDs}),
 		}); err != nil {
 			return err
 		}

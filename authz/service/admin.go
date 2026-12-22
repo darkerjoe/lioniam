@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
@@ -249,6 +250,42 @@ func (s *Service) RevokePlatformAdmin(ctx context.Context, actorUserID, targetUs
 			ActorType: "user", ActorID: actorUserID, Action: "platform_admin.revoked",
 			TargetType: "user", TargetID: targetUserID, Result: "success",
 		})
+	})
+}
+
+// SetMemberRoles 用于成员角色集合全量替换（租户成员管理内部端口）。
+func (s *Service) SetMemberRoles(ctx context.Context, tenantID, userID string, roleIDs []string, grantedBy string, now time.Time) error {
+	if len(roleIDs) > 0 {
+		if err := s.roles.ValidateTenantRoles(ctx, tenantID, roleIDs); err != nil {
+			return err
+		}
+	}
+	if now.IsZero() {
+		now = s.now()
+	}
+	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		existing, _, err := s.roles.ListBindings(txCtx, tenantID, userID, "", 1000, 0)
+		if err != nil {
+			return err
+		}
+		for _, binding := range existing {
+			if err := s.roles.DeleteBinding(txCtx, tenantID, binding.ID, now); err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+		}
+		for _, roleID := range roleIDs {
+			bindingID, err := ids.New()
+			if err != nil {
+				return err
+			}
+			if err := s.roles.CreateBinding(txCtx, domain.RoleBinding{
+				ID: bindingID, TenantID: tenantID, SubjectType: "user", SubjectID: userID,
+				RoleID: roleID, GrantedByUserID: grantedBy, CreatedAt: now,
+			}); err != nil && !errors.Is(err, domain.ErrConflict) {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

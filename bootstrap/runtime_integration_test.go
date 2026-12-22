@@ -737,6 +737,141 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "pending_deletion" {
 		t.Fatalf("delete user status = %d payload=%v", status, payload)
 	}
+
+	// Tenant administration.
+	tenantsURL := server.URL + "/v1/admin/tenants"
+	status, payload = apiJSON(t, http.MethodGet, tenantsURL, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("tenant list status = %d payload=%v", status, payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, tenantsURL, tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin tenant list status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodPost, tenantsURL, platformAdminAdminToken, map[string]any{
+		"name": "Runtime C", "slug": "runtime-c-" + suffix, "settings": map[string]any{"region": "test"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create tenant status = %d payload=%v", status, payload)
+	}
+	tenantC := dataObject(t, payload)
+	tenantCID, _ := tenantC["id"].(string)
+	if tenantCID == "" || tenantC["status"] != "active" {
+		t.Fatalf("unexpected created tenant: %+v", tenantC)
+	}
+	status, payload = apiJSON(t, http.MethodGet, tenantsURL+"/"+tenantA.ID, tenantAdminAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["id"] != tenantA.ID {
+		t.Fatalf("tenant detail status = %d payload=%v", status, payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, tenantsURL+"/"+tenantCID, tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("cross-tenant detail status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodPatch, tenantsURL+"/"+tenantCID, platformAdminAdminToken, map[string]any{
+		"name": "Runtime C Updated", "status": "disabled", "settings": map[string]any{"region": "test-2"},
+	})
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
+		t.Fatalf("patch tenant status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPatch, tenantsURL+"/"+tenantCID, platformAdminAdminToken, map[string]any{"status": "active"})
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
+		t.Fatalf("re-enable tenant status = %d payload=%v", status, payload)
+	}
+
+	// Members: add, list, update roles/status, remove.
+	memberCandidate, err := app.Auth.BootstrapActiveUser(ctx, "member-candidate-"+suffix+"@example.com", "Member Candidate", "Password123!")
+	if err != nil {
+		t.Fatalf("create member candidate: %v", err)
+	}
+	var tenantBRoleID, tenantBMemberRoleID string
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'tenant_admin'`, tenantB.ID).Scan(&tenantBRoleID); err != nil {
+		t.Fatalf("load tenantB tenant_admin role: %v", err)
+	}
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantB.ID).Scan(&tenantBMemberRoleID); err != nil {
+		t.Fatalf("load tenantB member role: %v", err)
+	}
+	membersURL := tenantsURL + "/" + tenantB.ID + "/members"
+	status, payload = apiJSON(t, http.MethodPost, membersURL, platformAdminAdminToken, map[string]any{
+		"user_id": memberCandidate.ID, "role_ids": []string{tenantBRoleID},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("add member status = %d payload=%v", status, payload)
+	}
+	if dataObject(t, payload)["user_id"] != memberCandidate.ID {
+		t.Fatalf("unexpected added member: %+v", payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, membersURL+"?size=100", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("member list status = %d payload=%v", status, payload)
+	}
+	if items, ok := payload["data"].([]any); !ok || len(items) == 0 {
+		t.Fatalf("member list empty: %+v", payload)
+	}
+	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, map[string]any{
+		"status": "disabled", "role_ids": []string{tenantBMemberRoleID},
+	})
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
+		t.Fatalf("update member status = %d payload=%v", status, payload)
+	}
+	var tenantAdminBindings, memberBindings int
+	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
+		tenantB.ID, memberCandidate.ID, tenantBRoleID).Scan(&tenantAdminBindings); err != nil {
+		t.Fatalf("count old bindings: %v", err)
+	}
+	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
+		tenantB.ID, memberCandidate.ID, tenantBMemberRoleID).Scan(&memberBindings); err != nil {
+		t.Fatalf("count member bindings: %v", err)
+	}
+	if tenantAdminBindings != 0 || memberBindings != 1 {
+		t.Fatalf("role replacement mismatch: old=%d member=%d", tenantAdminBindings, memberBindings)
+	}
+	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, map[string]any{"status": "active"})
+	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
+		t.Fatalf("re-enable member status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodDelete, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("remove member status = %d payload=%v", status, payload)
+	}
+	var remainingBindings int
+	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid`,
+		tenantB.ID, memberCandidate.ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
+		t.Fatalf("remaining member bindings = %d err=%v", remainingBindings, err)
+	}
+
+	// Invitation list/create/revoke.
+	var tenantAMemberRoleID string
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantA.ID).Scan(&tenantAMemberRoleID); err != nil {
+		t.Fatalf("load tenantA member role: %v", err)
+	}
+	invitationsURL := tenantsURL + "/" + tenantA.ID + "/invitations"
+	inviteEmail := "invite-" + suffix + "@example.com"
+	status, payload = apiJSON(t, http.MethodPost, invitationsURL, tenantAdminAdminToken, map[string]any{
+		"email": inviteEmail, "role_ids": []string{tenantAMemberRoleID}, "expires_in": 3600,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create invitation status = %d payload=%v", status, payload)
+	}
+	invitationCreate := dataObject(t, payload)
+	invitationID, _ := invitationCreate["invitation_id"].(string)
+	if invitationID == "" {
+		t.Fatalf("invitation id missing: %+v", invitationCreate)
+	}
+	if _, leaked := payload["invitation_url"]; leaked {
+		t.Fatalf("invitation response leaked invitation url")
+	}
+	status, payload = apiJSON(t, http.MethodGet, invitationsURL+"?status=pending&size=100", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("invitation list status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, invitationsURL+"/"+invitationID+"/revoke", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revoke invitation status = %d payload=%v", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodGet, invitationsURL+"?status=revoked&size=100", tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("revoked invitation list status = %d payload=%v", status, payload)
+	}
 }
 
 func issueUserAccessToken(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier string) string {

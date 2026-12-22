@@ -48,6 +48,86 @@ func (s *InvitationStore) Create(ctx context.Context, invitation domain.Invitati
 	return nil
 }
 
+func (s *InvitationStore) FindByID(ctx context.Context, id string) (domain.Invitation, error) {
+	var invitation domain.Invitation
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, tenant_id::text, email, token_hash, status,
+		COALESCE(invited_by_user_id::text, ''), COALESCE(accepted_by_user_id::text, ''), expires_at, created_at, accepted_at, revoked_at
+		FROM invitations WHERE id = $1::uuid`, id).Scan(
+		&invitation.ID, &invitation.TenantID, &invitation.Email, &invitation.TokenHash, &invitation.Status,
+		&invitation.InvitedByUserID, &invitation.AcceptedByUserID, &invitation.ExpiresAt, &invitation.CreatedAt,
+		&invitation.AcceptedAt, &invitation.RevokedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Invitation{}, domain.ErrNotFound
+		}
+		return domain.Invitation{}, fmt.Errorf("tenancy invitation: find by id: %w", err)
+	}
+	return invitation, nil
+}
+
+func (s *InvitationStore) RoleIDs(ctx context.Context, invitationID string) ([]string, error) {
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT role_id::text FROM invitation_roles
+		WHERE invitation_id = $1::uuid ORDER BY role_id`, invitationID)
+	if err != nil {
+		return nil, fmt.Errorf("tenancy invitation: role ids: %w", err)
+	}
+	defer rows.Close()
+	var result []string
+	for rows.Next() {
+		var roleID string
+		if err := rows.Scan(&roleID); err != nil {
+			return nil, fmt.Errorf("tenancy invitation: scan role id: %w", err)
+		}
+		result = append(result, roleID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tenancy invitation: role rows: %w", err)
+	}
+	return result, nil
+}
+
+func (s *InvitationStore) Revoke(ctx context.Context, tenantID, invitationID string, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $3
+		WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'pending'`, invitationID, tenantID, now)
+	if err != nil {
+		return fmt.Errorf("tenancy invitation: revoke: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func (s *InvitationStore) List(ctx context.Context, tenantID, status string, limit, offset int) ([]domain.Invitation, int64, error) {
+	where := `WHERE tenant_id = $1::uuid AND ($2 = '' OR status = $2)`
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM invitations `+where, tenantID, status).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("tenancy invitation: count: %w", err)
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, tenant_id::text, email, token_hash, status,
+		COALESCE(invited_by_user_id::text, ''), COALESCE(accepted_by_user_id::text, ''), expires_at, created_at, accepted_at, revoked_at
+		FROM invitations `+where+` ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, tenantID, status, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("tenancy invitation: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.Invitation
+	for rows.Next() {
+		var invitation domain.Invitation
+		if err := rows.Scan(&invitation.ID, &invitation.TenantID, &invitation.Email, &invitation.TokenHash, &invitation.Status,
+			&invitation.InvitedByUserID, &invitation.AcceptedByUserID, &invitation.ExpiresAt, &invitation.CreatedAt,
+			&invitation.AcceptedAt, &invitation.RevokedAt); err != nil {
+			return nil, 0, fmt.Errorf("tenancy invitation: scan: %w", err)
+		}
+		result = append(result, invitation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("tenancy invitation: rows: %w", err)
+	}
+	return result, total, nil
+}
+
 // FindPendingByTokenHash 查询有效待接受邀请。
 func (s *InvitationStore) FindPendingByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.Invitation, error) {
 	var invitation domain.Invitation

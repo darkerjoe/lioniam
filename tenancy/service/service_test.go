@@ -52,6 +52,21 @@ func (f *fakeTenants) FindBySlug(_ context.Context, slug string) (domain.Tenant,
 	return domain.Tenant{}, domain.ErrNotFound
 }
 
+func (f *fakeTenants) Update(_ context.Context, tenant domain.Tenant) error {
+	f.byID[tenant.ID] = tenant
+	return nil
+}
+
+func (f *fakeTenants) List(_ context.Context, status string, _, _ int) ([]domain.Tenant, int64, error) {
+	result := make([]domain.Tenant, 0, len(f.byID))
+	for _, tenant := range f.byID {
+		if status == "" || string(tenant.Status) == status {
+			result = append(result, tenant)
+		}
+	}
+	return result, int64(len(result)), nil
+}
+
 type fakeMemberships struct {
 	items []domain.Membership
 }
@@ -79,6 +94,26 @@ func (f *fakeMemberships) FindByTenantUser(_ context.Context, tenantID, userID s
 	return domain.Membership{}, domain.ErrNotFound
 }
 
+func (f *fakeMemberships) Update(_ context.Context, membership domain.Membership) error {
+	for index, item := range f.items {
+		if item.ID == membership.ID {
+			f.items[index] = membership
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (f *fakeMemberships) List(_ context.Context, tenantID string, _, _ int) ([]domain.Membership, int64, error) {
+	result := make([]domain.Membership, 0, len(f.items))
+	for _, item := range f.items {
+		if item.TenantID == tenantID {
+			result = append(result, item)
+		}
+	}
+	return result, int64(len(result)), nil
+}
+
 type fakeInvitations struct {
 	byID        map[string]domain.Invitation
 	invitedRole []string
@@ -87,6 +122,39 @@ type fakeInvitations struct {
 func (f *fakeInvitations) Create(_ context.Context, invitation domain.Invitation) error {
 	f.byID[invitation.ID] = invitation
 	return nil
+}
+
+func (f *fakeInvitations) FindByID(_ context.Context, id string) (domain.Invitation, error) {
+	invitation, ok := f.byID[id]
+	if !ok {
+		return domain.Invitation{}, domain.ErrNotFound
+	}
+	return invitation, nil
+}
+
+func (f *fakeInvitations) RoleIDs(_ context.Context, _ string) ([]string, error) {
+	return append([]string{}, f.invitedRole...), nil
+}
+
+func (f *fakeInvitations) Revoke(_ context.Context, tenantID, invitationID string, now time.Time) error {
+	invitation, ok := f.byID[invitationID]
+	if !ok || invitation.TenantID != tenantID || invitation.Status != domain.InvitationPending {
+		return domain.ErrConflict
+	}
+	invitation.Status = domain.InvitationRevoked
+	invitation.RevokedAt = &now
+	f.byID[invitationID] = invitation
+	return nil
+}
+
+func (f *fakeInvitations) List(_ context.Context, tenantID, status string, _, _ int) ([]domain.Invitation, int64, error) {
+	result := make([]domain.Invitation, 0, len(f.byID))
+	for _, invitation := range f.byID {
+		if invitation.TenantID == tenantID && (status == "" || string(invitation.Status) == status) {
+			result = append(result, invitation)
+		}
+	}
+	return result, int64(len(result)), nil
 }
 
 func (f *fakeInvitations) FindPendingByTokenHash(_ context.Context, tokenHash string, now time.Time) (domain.Invitation, error) {
@@ -130,6 +198,14 @@ type fakeUsers struct {
 
 func (f *fakeUsers) ExistsByEmail(_ context.Context, email string) (bool, error) {
 	return f.emails[email], nil
+}
+
+func (f *fakeUsers) FindByID(_ context.Context, _ string) (domain.UserSummary, error) {
+	return domain.UserSummary{}, domain.ErrNotFound
+}
+
+func (f *fakeUsers) FindByEmail(_ context.Context, _ string) (domain.UserSummary, error) {
+	return domain.UserSummary{}, domain.ErrNotFound
 }
 
 type fakeThrottle struct {
@@ -198,6 +274,12 @@ func (f *fakeRoles) BindInvitationRoles(_ context.Context, _, _, _, _ string, _ 
 func (f *fakeRoles) AssignMemberRole(_ context.Context, tenantID, userID, _ string, _ time.Time) error {
 	f.assignedTenant = tenantID
 	f.assignedUser = userID
+	return nil
+}
+func (f *fakeRoles) AssignRoles(_ context.Context, _, _ string, _ []string, _ string) error {
+	return nil
+}
+func (f *fakeRoles) SetMemberRoles(_ context.Context, _, _ string, _ []string, _ string, _ time.Time) error {
 	return nil
 }
 
