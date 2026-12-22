@@ -23,7 +23,7 @@ import (
 	"os"
 )
 
-const version = "0.2.0-m2"
+const version = "0.3.0-m3"
 
 func main() {
 	if err := run(); err != nil {
@@ -34,7 +34,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client|create-app-secret|list-app-secrets|retire-app-secret|revoke-app-secret|create-app-request|list-app-requests|approve-app-request|reject-app-request|register-resource-type|register-permission|register-signing-key|activate-signing-key|retire-signing-key|list-signing-keys> [flags]")
 		return nil
 	}
 	switch os.Args[1] {
@@ -57,6 +57,34 @@ func run() error {
 		return createApplication(os.Args[2:])
 	case "ensure-admin-client":
 		return ensureAdminClient(os.Args[2:])
+	case "create-app-secret":
+		return createAppSecret(os.Args[2:])
+	case "list-app-secrets":
+		return listAppSecrets(os.Args[2:])
+	case "retire-app-secret":
+		return retireAppSecret(os.Args[2:])
+	case "revoke-app-secret":
+		return revokeAppSecret(os.Args[2:])
+	case "create-app-request":
+		return createApplicationRequest(os.Args[2:])
+	case "list-app-requests":
+		return listApplicationRequests(os.Args[2:])
+	case "approve-app-request":
+		return approveApplicationRequest(os.Args[2:])
+	case "reject-app-request":
+		return rejectApplicationRequest(os.Args[2:])
+	case "register-resource-type":
+		return registerResourceType(os.Args[2:])
+	case "register-permission":
+		return registerPermission(os.Args[2:])
+	case "register-signing-key":
+		return registerSigningKey(os.Args[2:])
+	case "activate-signing-key":
+		return activateSigningKey(os.Args[2:])
+	case "retire-signing-key":
+		return retireSigningKey(os.Args[2:])
+	case "list-signing-keys":
+		return listSigningKeys(os.Args[2:])
 	default:
 		return fmt.Errorf("unknown command %q", os.Args[1])
 	}

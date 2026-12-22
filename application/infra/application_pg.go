@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
@@ -40,6 +41,9 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 		app.AllowedGrantTypes, app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes,
 		string(app.Branding), app.CreatedByUserID, app.CreatedAt, app.UpdatedAt)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("application: create: %w", err)
 	}
 	return nil
@@ -116,6 +120,74 @@ func (s *SecretStore) Create(ctx context.Context, secret domain.AppSecret) error
 		return fmt.Errorf("application secret: create: %w", err)
 	}
 	return nil
+}
+
+func (s *SecretStore) ListByAppID(ctx context.Context, appID string) ([]domain.AppSecret, error) {
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, secretSelect+` WHERE app_id = $1::uuid ORDER BY created_at DESC, id DESC`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("application secret: list: %w", err)
+	}
+	return scanSecrets(rows)
+}
+
+func (s *SecretStore) FindByID(ctx context.Context, appID, secretID string) (domain.AppSecret, error) {
+	var secret domain.AppSecret
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, secretSelect+` WHERE app_id = $1::uuid AND id = $2::uuid`, appID, secretID).Scan(
+		&secret.ID, &secret.AppID, &secret.SecretPrefix, &secret.SecretHash, &secret.Status,
+		&secret.CreatedAt, &secret.ExpiresAt, &secret.RetiredAt, &secret.CreatedByUserID,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.AppSecret{}, domain.ErrSecretNotFound
+		}
+		return domain.AppSecret{}, fmt.Errorf("application secret: find: %w", err)
+	}
+	return secret, nil
+}
+
+func (s *SecretStore) Retire(ctx context.Context, appID, secretID string, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE app_secrets SET status = 'retired', retired_at = $3
+		WHERE app_id = $1::uuid AND id = $2::uuid AND status = 'active'`, appID, secretID, now)
+	if err != nil {
+		return fmt.Errorf("application secret: retire: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrSecretNotFound
+	}
+	return nil
+}
+
+func (s *SecretStore) Revoke(ctx context.Context, appID, secretID string, now time.Time) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE app_secrets SET status = 'revoked', retired_at = $3
+		WHERE app_id = $1::uuid AND id = $2::uuid AND status IN ('active', 'retired')`, appID, secretID, now)
+	if err != nil {
+		return fmt.Errorf("application secret: revoke: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrSecretNotFound
+	}
+	return nil
+}
+
+const secretSelect = `SELECT id::text, app_id::text, secret_prefix, secret_hash, status,
+	created_at, expires_at, retired_at, COALESCE(created_by_user_id::text, '')
+	FROM app_secrets`
+
+func scanSecrets(rows pgx.Rows) ([]domain.AppSecret, error) {
+	defer rows.Close()
+	var result []domain.AppSecret
+	for rows.Next() {
+		var secret domain.AppSecret
+		if err := rows.Scan(&secret.ID, &secret.AppID, &secret.SecretPrefix, &secret.SecretHash, &secret.Status,
+			&secret.CreatedAt, &secret.ExpiresAt, &secret.RetiredAt, &secret.CreatedByUserID); err != nil {
+			return nil, fmt.Errorf("application secret: scan: %w", err)
+		}
+		result = append(result, secret)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("application secret: rows: %w", err)
+	}
+	return result, nil
 }
 
 func (s *SecretStore) FindActiveByAppID(ctx context.Context, appID string) ([]domain.AppSecret, error) {

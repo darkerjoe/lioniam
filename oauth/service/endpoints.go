@@ -206,16 +206,20 @@ func (s *OAuthService) authenticateClient(ctx context.Context, clientID, clientS
 }
 
 func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.MapClaims, error) {
-	key, err := s.opts.Keys.Current(ctx)
-	if err != nil {
-		return nil, err
-	}
 	token, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
+		kid, _ := t.Header["kid"].(string)
+		if kid == "" {
+			return nil, fmt.Errorf("access token has no key id")
+		}
+		key, err := s.opts.Keys.Find(ctx, kid)
+		if err != nil {
+			return nil, err
+		}
 		if t.Method.Alg() != key.Algorithm {
 			return nil, fmt.Errorf("unexpected signing algorithm")
 		}
 		return key.Public, nil
-	}, jwt.WithValidMethods([]string{key.Algorithm}), jwt.WithIssuer(s.opts.Issuer),
+	}, jwt.WithValidMethods([]string{"RS256", "ES256"}), jwt.WithIssuer(s.opts.Issuer),
 		jwt.WithAudience(s.opts.Audience), jwt.WithExpirationRequired())
 	if err != nil || !token.Valid {
 		return nil, fmt.Errorf("access token is invalid")

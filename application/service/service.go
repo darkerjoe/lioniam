@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/darkerjoe/lioniam/application/domain"
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/ids"
@@ -31,12 +32,24 @@ type TxManager interface {
 	WithTx(ctx context.Context, fn func(context.Context) error) error
 }
 
+type AuditWriter interface {
+	Record(ctx context.Context, event auditdomain.AuditEvent) error
+}
+
+type ReviewerAuthorizer interface {
+	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
+}
+
 type Options struct {
 	Apps         domain.Repository
 	Secrets      domain.SecretRepository
+	Requests     domain.RequestRepository
+	Catalog      domain.CatalogRepository
 	Tx           TxManager
 	Clock        clock.Clock
 	SecretPepper string
+	Audit        AuditWriter
+	Reviewers    ReviewerAuthorizer
 }
 
 type Service struct {
@@ -46,6 +59,9 @@ type Service struct {
 func New(opts Options) (*Service, error) {
 	if opts.Apps == nil {
 		return nil, fmt.Errorf("application service: application repository is required")
+	}
+	if opts.Requests == nil || opts.Catalog == nil {
+		return nil, fmt.Errorf("application service: request and catalog repositories are required")
 	}
 	if opts.Clock == nil {
 		opts.Clock = clock.System{}
@@ -102,6 +118,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	if err := validateRedirectURIs(input.PostLogoutRedirectURIs); err != nil {
 		return domain.Application{}, "", err
 	}
+	if err := validateGrantTypes(input.AllowedGrantTypes); err != nil {
+		return domain.Application{}, "", err
+	}
 	branding := input.Branding
 	if len(branding) == 0 {
 		branding = []byte(`{}`)
@@ -148,14 +167,36 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 			if s.opts.Secrets == nil {
 				return fmt.Errorf("application service: secret repository is required")
 			}
-			return s.opts.Secrets.Create(txCtx, secretRecord)
+			if err := s.opts.Secrets.Create(txCtx, secretRecord); err != nil {
+				return err
+			}
+			metadata, err := json.Marshal(map[string]any{"slug": app.Slug, "client_type": string(app.ClientType)})
+			if err != nil {
+				return err
+			}
+			return s.recordAudit(txCtx, auditdomain.AuditEvent{
+				AppID: app.AppID, ActorType: actorType(input.CreatedByUserID), ActorID: input.CreatedByUserID,
+				Action: "application.created", TargetType: "application", TargetID: app.AppID,
+				Result: "success", Metadata: metadata,
+			})
 		}); err != nil {
 			return domain.Application{}, "", err
 		}
 		return app, rawSecret, nil
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		return s.opts.Apps.Create(txCtx, app)
+		if err := s.opts.Apps.Create(txCtx, app); err != nil {
+			return err
+		}
+		metadata, err := json.Marshal(map[string]any{"slug": app.Slug, "client_type": string(app.ClientType)})
+		if err != nil {
+			return err
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			AppID: app.AppID, ActorType: actorType(input.CreatedByUserID), ActorID: input.CreatedByUserID,
+			Action: "application.created", TargetType: "application", TargetID: app.AppID,
+			Result: "success", Metadata: metadata,
+		})
 	}); err != nil {
 		return domain.Application{}, "", err
 	}
@@ -170,6 +211,7 @@ type UpdateClientInput struct {
 	PostLogoutRedirectURIs []string
 	AllowedScopes          []string
 	Branding               []byte
+	ActorUserID            string
 }
 
 // UpdateClient 更新非凭据配置；客户端类型、认证方式与 secret 不在此处变更。
@@ -188,6 +230,9 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 	if err := validateRedirectURIs(input.PostLogoutRedirectURIs); err != nil {
 		return domain.Application{}, err
 	}
+	if err := validateGrantTypes(input.AllowedGrantTypes); err != nil {
+		return domain.Application{}, err
+	}
 	branding := input.Branding
 	if len(branding) == 0 {
 		branding = []byte(`{}`)
@@ -203,7 +248,18 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 	app.Branding = branding
 	app.UpdatedAt = s.opts.Clock.Now().UTC()
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		return s.opts.Apps.Update(txCtx, app)
+		if err := s.opts.Apps.Update(txCtx, app); err != nil {
+			return err
+		}
+		metadata, err := json.Marshal(map[string]any{"slug": app.Slug})
+		if err != nil {
+			return err
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			AppID: app.AppID, ActorType: actorType(input.ActorUserID), ActorID: input.ActorUserID,
+			Action: "application.updated", TargetType: "application", TargetID: app.AppID,
+			Result: "success", Metadata: metadata,
+		})
 	}); err != nil {
 		return domain.Application{}, err
 	}
@@ -262,6 +318,17 @@ func nonNilStrings(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+func validateGrantTypes(values []string) error {
+	for _, value := range values {
+		switch value {
+		case "authorization_code", "refresh_token", "client_credentials":
+		default:
+			return fmt.Errorf("unsupported grant type %q", value)
+		}
+	}
+	return nil
 }
 
 func validateRedirectURIs(values []string) error {

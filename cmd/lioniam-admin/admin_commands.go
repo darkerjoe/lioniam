@@ -28,6 +28,7 @@ import (
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/logging"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
@@ -345,6 +346,395 @@ func ensureAdminClient(args []string) error {
 		}
 		fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", created.AppID, created.AppID)
 		fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", created.AppID)
+		return nil
+	})
+}
+
+func createApplicationRequest(args []string) error {
+	fs := flag.NewFlagSet("create-app-request", flag.ContinueOnError)
+	applicantEmail := fs.String("applicant-email", "", "applicant email (required)")
+	name := fs.String("name", "", "application name (required)")
+	slug := fs.String("slug", "", "application slug (required)")
+	redirectURIs := fs.String("redirect-uris", "", "comma-separated redirect URIs")
+	postLogoutURIs := fs.String("post-logout-uris", "", "comma-separated post logout redirect URIs")
+	grantTypes := fs.String("grant-types", "", "comma-separated grant types")
+	scopes := fs.String("scopes", "", "comma-separated scopes")
+	catalogFile := fs.String("catalog-file", "", "path to permission catalog JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *applicantEmail == "" || *name == "" || *slug == "" {
+		return fmt.Errorf("-applicant-email, -name and -slug are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		applicant, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*applicantEmail))
+		if err != nil {
+			return fmt.Errorf("applicant not found: %w", err)
+		}
+		var catalog []byte
+		if strings.TrimSpace(*catalogFile) != "" {
+			catalog, err = os.ReadFile(*catalogFile)
+			if err != nil {
+				return fmt.Errorf("read catalog file: %w", err)
+			}
+		}
+		request, err := app.Apps.CreateRequest(ctx, applicationservice.CreateRequestInput{
+			ApplicantUserID: applicant.ID, Name: *name, Slug: *slug,
+			RedirectURIs: splitCSV(*redirectURIs), PostLogoutRedirectURIs: splitCSV(*postLogoutURIs),
+			AllowedGrantTypes: splitCSV(*grantTypes), AllowedScopes: splitCSV(*scopes), PermissionCatalog: catalog,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("application request ready: id=%s status=%s slug=%s\n", request.ID, request.Status, request.Slug)
+		return nil
+	})
+}
+
+func listApplicationRequests(args []string) error {
+	fs := flag.NewFlagSet("list-app-requests", flag.ContinueOnError)
+	status := fs.String("status", "", "pending_review, approved, rejected or cancelled")
+	limit := fs.Int("limit", 50, "page size")
+	offset := fs.Int("offset", 0, "offset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		requests, err := app.Apps.ListRequests(ctx, applicationdomain.RequestStatus(strings.TrimSpace(*status)), *limit, *offset)
+		if err != nil {
+			return err
+		}
+		for _, request := range requests {
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", request.ID, request.Status, request.Slug, request.Name, request.ApplicantUserID)
+		}
+		return nil
+	})
+}
+
+func approveApplicationRequest(args []string) error {
+	fs := flag.NewFlagSet("approve-app-request", flag.ContinueOnError)
+	requestID := fs.String("request-id", "", "application request ID (required)")
+	reviewerEmail := fs.String("reviewer-email", "", "platform admin email (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *requestID == "" || *reviewerEmail == "" {
+		return fmt.Errorf("-request-id and -reviewer-email are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		reviewer, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*reviewerEmail))
+		if err != nil {
+			return fmt.Errorf("reviewer not found: %w", err)
+		}
+		result, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{
+			RequestID: *requestID, ReviewerUserID: reviewer.ID,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("application request approved: request_id=%s app_id=%s client_id=%s slug=%s\n",
+			result.Request.ID, result.App.AppID, result.App.AppID, result.App.Slug)
+		if result.Secret != "" {
+			fmt.Printf("client_secret=%s\n", result.Secret)
+			fmt.Println("client_secret is shown once; store it securely and do not commit it")
+		}
+		return nil
+	})
+}
+
+func rejectApplicationRequest(args []string) error {
+	fs := flag.NewFlagSet("reject-app-request", flag.ContinueOnError)
+	requestID := fs.String("request-id", "", "application request ID (required)")
+	reviewerEmail := fs.String("reviewer-email", "", "platform admin email (required)")
+	reason := fs.String("reason", "", "reject reason (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *requestID == "" || *reviewerEmail == "" || *reason == "" {
+		return fmt.Errorf("-request-id, -reviewer-email and -reason are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		reviewer, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*reviewerEmail))
+		if err != nil {
+			return fmt.Errorf("reviewer not found: %w", err)
+		}
+		if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{
+			RequestID: *requestID, ReviewerUserID: reviewer.ID, Reason: *reason,
+		}); err != nil {
+			return err
+		}
+		fmt.Printf("application request rejected: request_id=%s\n", *requestID)
+		return nil
+	})
+}
+
+func registerResourceType(args []string) error {
+	fs := flag.NewFlagSet("register-resource-type", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	key := fs.String("key", "", "resource type key (required)")
+	description := fs.String("description", "", "description")
+	actorEmail := fs.String("actor-email", "", "operator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" || *key == "" {
+		return fmt.Errorf("-app-id and -key are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		actorID := ""
+		if strings.TrimSpace(*actorEmail) != "" {
+			actor, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*actorEmail))
+			if err != nil {
+				return fmt.Errorf("actor not found: %w", err)
+			}
+			actorID = actor.ID
+		}
+		resourceType, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{
+			AppID: *appID, Key: *key, Description: *description, ActorUserID: actorID,
+		})
+		if err != nil {
+			return err
+		}
+		application, err := app.Apps.FindByID(ctx, *appID)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("resource type registered: id=%s key=%s.%s\n", resourceType.ID, application.Slug, resourceType.Key)
+		return nil
+	})
+}
+
+func registerPermission(args []string) error {
+	fs := flag.NewFlagSet("register-permission", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	resourceKey := fs.String("resource", "", "registered resource type key (required)")
+	action := fs.String("action", "", "permission action (required)")
+	description := fs.String("description", "", "description")
+	actorEmail := fs.String("actor-email", "", "operator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" || *resourceKey == "" || *action == "" {
+		return fmt.Errorf("-app-id, -resource and -action are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		actorID := ""
+		if strings.TrimSpace(*actorEmail) != "" {
+			actor, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*actorEmail))
+			if err != nil {
+				return fmt.Errorf("actor not found: %w", err)
+			}
+			actorID = actor.ID
+		}
+		permission, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{
+			AppID: *appID, ResourceKey: *resourceKey, Action: *action, Description: *description, ActorUserID: actorID,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("permission registered: id=%s key=%s\n", permission.ID, permission.PermissionKey)
+		return nil
+	})
+}
+
+func registerSigningKey(args []string) error {
+	fs := flag.NewFlagSet("register-signing-key", flag.ContinueOnError)
+	kid := fs.String("kid", "", "key id (required)")
+	alg := fs.String("alg", "", "RS256 or ES256")
+	file := fs.String("file", "", "private key PEM file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *kid == "" || *file == "" {
+		return fmt.Errorf("-kid and -file are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.SigningKeyManager == nil {
+			return fmt.Errorf("signing key manager is unavailable (database required)")
+		}
+		key, err := app.SigningKeyManager.Register(ctx, oauthservice.RegisterSigningKeyInput{KID: *kid, Alg: *alg, KeyRef: *file})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("signing key registered: kid=%s alg=%s status=%s\n", key.KID, key.Alg, key.Status)
+		return nil
+	})
+}
+
+func activateSigningKey(args []string) error {
+	fs := flag.NewFlagSet("activate-signing-key", flag.ContinueOnError)
+	kid := fs.String("kid", "", "key id (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *kid == "" {
+		return fmt.Errorf("-kid is required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.SigningKeyManager == nil {
+			return fmt.Errorf("signing key manager is unavailable (database required)")
+		}
+		if err := app.SigningKeyManager.Activate(ctx, *kid); err != nil {
+			return err
+		}
+		fmt.Printf("signing key activated: kid=%s\n", *kid)
+		return nil
+	})
+}
+
+func retireSigningKey(args []string) error {
+	fs := flag.NewFlagSet("retire-signing-key", flag.ContinueOnError)
+	kid := fs.String("kid", "", "key id (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *kid == "" {
+		return fmt.Errorf("-kid is required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.SigningKeyManager == nil {
+			return fmt.Errorf("signing key manager is unavailable (database required)")
+		}
+		if err := app.SigningKeyManager.Retire(ctx, *kid); err != nil {
+			return err
+		}
+		fmt.Printf("signing key retired: kid=%s\n", *kid)
+		return nil
+	})
+}
+
+func listSigningKeys(args []string) error {
+	fs := flag.NewFlagSet("list-signing-keys", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.SigningKeyManager == nil {
+			return fmt.Errorf("signing key manager is unavailable (database required)")
+		}
+		keys, err := app.SigningKeyManager.List(ctx)
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", key.KID, key.Alg, key.Status, key.KeyRef,
+				formatOptionalTime(key.ActivatedAt), formatOptionalTime(key.RetiredAt))
+		}
+		return nil
+	})
+}
+
+func formatOptionalTime(value *time.Time) string {
+	if value == nil {
+		return "-"
+	}
+	return value.UTC().Format(time.RFC3339)
+}
+
+func createAppSecret(args []string) error {
+	fs := flag.NewFlagSet("create-app-secret", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	actorEmail := fs.String("actor-email", "", "operator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" {
+		return fmt.Errorf("-app-id is required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		actorID := ""
+		if strings.TrimSpace(*actorEmail) != "" {
+			actor, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*actorEmail))
+			if err != nil {
+				return fmt.Errorf("actor not found: %w", err)
+			}
+			actorID = actor.ID
+		}
+		created, err := app.Apps.CreateSecret(ctx, *appID, actorID)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("app secret created: app_id=%s secret_id=%s prefix=%s\n", *appID, created.Secret.ID, created.Secret.SecretPrefix)
+		fmt.Printf("client_secret=%s\n", created.RawSecret)
+		fmt.Println("client_secret is shown once; store it securely and do not commit it")
+		return nil
+	})
+}
+
+func listAppSecrets(args []string) error {
+	fs := flag.NewFlagSet("list-app-secrets", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" {
+		return fmt.Errorf("-app-id is required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		secrets, err := app.Apps.ListSecrets(ctx, *appID)
+		if err != nil {
+			return err
+		}
+		for _, secret := range secrets {
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", secret.ID, secret.SecretPrefix, secret.Status,
+				secret.CreatedAt.UTC().Format(time.RFC3339), formatOptionalTime(secret.RetiredAt))
+		}
+		return nil
+	})
+}
+
+func retireAppSecret(args []string) error {
+	fs := flag.NewFlagSet("retire-app-secret", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	secretID := fs.String("secret-id", "", "secret ID (required)")
+	actorEmail := fs.String("actor-email", "", "operator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" || *secretID == "" {
+		return fmt.Errorf("-app-id and -secret-id are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		actorID := ""
+		if strings.TrimSpace(*actorEmail) != "" {
+			actor, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*actorEmail))
+			if err != nil {
+				return fmt.Errorf("actor not found: %w", err)
+			}
+			actorID = actor.ID
+		}
+		if err := app.Apps.RetireSecret(ctx, *appID, *secretID, actorID); err != nil {
+			return err
+		}
+		fmt.Printf("app secret retired: app_id=%s secret_id=%s\n", *appID, *secretID)
+		return nil
+	})
+}
+
+func revokeAppSecret(args []string) error {
+	fs := flag.NewFlagSet("revoke-app-secret", flag.ContinueOnError)
+	appID := fs.String("app-id", "", "application ID (required)")
+	secretID := fs.String("secret-id", "", "secret ID (required)")
+	actorEmail := fs.String("actor-email", "", "operator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" || *secretID == "" {
+		return fmt.Errorf("-app-id and -secret-id are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		actorID := ""
+		if strings.TrimSpace(*actorEmail) != "" {
+			actor, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*actorEmail))
+			if err != nil {
+				return fmt.Errorf("actor not found: %w", err)
+			}
+			actorID = actor.ID
+		}
+		if err := app.Apps.RevokeSecret(ctx, *appID, *secretID, actorID); err != nil {
+			return err
+		}
+		fmt.Printf("app secret revoked: app_id=%s secret_id=%s\n", *appID, *secretID)
 		return nil
 	})
 }

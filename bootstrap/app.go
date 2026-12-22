@@ -23,6 +23,7 @@ import (
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
+	oauthinfra "github.com/darkerjoe/lioniam/oauth/infra"
 	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/config"
@@ -34,23 +35,24 @@ import (
 
 // Application 是装配后的 LionIAM 应用。
 type Application struct {
-	Handler    http.Handler
-	App        *liongo.App
-	DB         *pgxpool.Pool
-	Logger     *slog.Logger
-	OAuth      *protocol.Handler
-	MVC        http.Handler
-	Metrics    *liongo.MetricsRegistry
-	Services   *ddd.Registry
-	Auth       *identityservice.AuthService
-	Tenancy    *tenancyservice.Service
-	Authz      *authzservice.Service
-	Apps       *applicationservice.Service
-	Flow       *oauthservice.FlowService
-	OAuthSvc   *oauthservice.OAuthService
-	Signer     *crypto.JWTSigner
-	SigningKey crypto.KeyProvider
-	cfg        config.Config
+	Handler           http.Handler
+	App               *liongo.App
+	DB                *pgxpool.Pool
+	Logger            *slog.Logger
+	OAuth             *protocol.Handler
+	MVC               http.Handler
+	Metrics           *liongo.MetricsRegistry
+	Services          *ddd.Registry
+	Auth              *identityservice.AuthService
+	Tenancy           *tenancyservice.Service
+	Authz             *authzservice.Service
+	Apps              *applicationservice.Service
+	Flow              *oauthservice.FlowService
+	OAuthSvc          *oauthservice.OAuthService
+	Signer            *crypto.JWTSigner
+	SigningKey        crypto.KeyProvider
+	SigningKeyManager *oauthservice.SigningKeyService
+	cfg               config.Config
 }
 
 // New 装配 App、数据库、MVC Fallback、OAuth 显式 handler 与顶层路由。
@@ -107,7 +109,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
-	signingKeys := crypto.NewFileKeyProvider(cfg.SigningKeyFile, cfg.SigningKeyKID, cfg.SigningKeyAlg)
+	fileKeys := crypto.NewFileKeyProvider(cfg.SigningKeyFile, cfg.SigningKeyKID, cfg.SigningKeyAlg)
+	var signingKeys crypto.KeyProvider = fileKeys
+	var signingKeyManager *oauthservice.SigningKeyService
+	if pool != nil {
+		keyStore := oauthinfra.NewSigningKeyStore(pool)
+		signingKeys = oauthinfra.NewSigningKeyProvider(keyStore, fileKeys)
+		signingKeyManager, err = oauthservice.NewSigningKeyService(keyStore)
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
 	signer := crypto.NewJWTSigner(signingKeys)
 	oauthService, err := newOAuthService(pool, cfg, applicationService, authService, signingKeys, signer)
 	if err != nil {
@@ -160,23 +173,24 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	handler := newHTTPHandler(app, oauthHandler, metrics, logger)
 
 	return &Application{
-		Handler:    handler,
-		App:        app,
-		DB:         pool,
-		Logger:     logger,
-		OAuth:      oauthHandler,
-		MVC:        mvcDispatcher,
-		Metrics:    metrics,
-		Services:   newServiceRegistry(),
-		Auth:       authService,
-		Tenancy:    tenancyService,
-		Authz:      authzService,
-		Apps:       applicationService,
-		Flow:       flowService,
-		OAuthSvc:   oauthService,
-		Signer:     signer,
-		SigningKey: signingKeys,
-		cfg:        cfg,
+		Handler:           handler,
+		App:               app,
+		DB:                pool,
+		Logger:            logger,
+		OAuth:             oauthHandler,
+		MVC:               mvcDispatcher,
+		Metrics:           metrics,
+		Services:          newServiceRegistry(),
+		Auth:              authService,
+		Tenancy:           tenancyService,
+		Authz:             authzService,
+		Apps:              applicationService,
+		Flow:              flowService,
+		OAuthSvc:          oauthService,
+		Signer:            signer,
+		SigningKey:        signingKeys,
+		SigningKeyManager: signingKeyManager,
+		cfg:               cfg,
 	}, nil
 }
 

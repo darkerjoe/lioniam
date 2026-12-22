@@ -78,58 +78,47 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "code, redirect_uri and code_verifier are required", Status: http.StatusBadRequest}
 	}
 	now := s.opts.Clock.Now().UTC()
-	var response TokenResponse
-	var reuse bool
-	err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		code, err := s.opts.Codes.Consume(txCtx, crypto.HashToken(input.Code), now)
-		if err != nil {
-			return invalidGrant()
-		}
-		if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI ||
-			code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
-			return invalidGrant()
-		}
-		user, err := s.opts.Users.FindByID(txCtx, code.UserID)
-		if err != nil || user.Status != identitydomain.UserActive {
-			return invalidGrant()
-		}
-		access, err := s.signAccessToken(txCtx, app, user.ID, "user", code.Scope, code.CreatedAt, now)
-		if err != nil {
-			return err
-		}
-		response = TokenResponse{
-			AccessToken: access, TokenType: "Bearer", ExpiresIn: int(s.opts.AccessTokenTTL.Seconds()), Scope: code.Scope,
-		}
-		if hasScope(code.Scope, "offline_access") && app.HasGrantType("refresh_token") {
-			if s.opts.RefreshTokens == nil {
-				return &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
-			}
-			raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, "", now)
-			if err != nil {
-				return err
-			}
-			if err := s.opts.RefreshTokens.Create(txCtx, record); err != nil {
-				return err
-			}
-			response.RefreshToken = raw
-		}
-		if hasScope(code.Scope, "openid") {
-			idToken, err := s.signIDToken(txCtx, app, user, code.Scope, code.Nonce, code.CreatedAt, now)
-			if err != nil {
-				return err
-			}
-			response.IDToken = idToken
-		}
-		return nil
-	})
+	// 授权码一旦被出示就立即提交消费，即使后续 PKCE/客户端校验失败也不允许重放。
+	code, err := s.opts.Codes.Consume(ctx, crypto.HashToken(input.Code), now)
 	if err != nil {
-		if oauthErr, ok := err.(*OAuthError); ok {
-			return TokenResponse{}, oauthErr
-		}
+		return TokenResponse{}, invalidGrant()
+	}
+	if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI ||
+		code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
+		return TokenResponse{}, invalidGrant()
+	}
+	user, err := s.opts.Users.FindByID(ctx, code.UserID)
+	if err != nil || user.Status != identitydomain.UserActive {
+		return TokenResponse{}, invalidGrant()
+	}
+	access, err := s.signAccessToken(ctx, app, user.ID, "user", code.Scope, code.CreatedAt, now)
+	if err != nil {
 		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 	}
-	if reuse {
-		return TokenResponse{}, invalidGrant()
+	response := TokenResponse{
+		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(s.opts.AccessTokenTTL.Seconds()), Scope: code.Scope,
+	}
+	if hasScope(code.Scope, "offline_access") && app.HasGrantType("refresh_token") {
+		if s.opts.RefreshTokens == nil {
+			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
+		}
+		raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, "", now)
+		if err != nil {
+			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
+		}
+		if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+			return s.opts.RefreshTokens.Create(txCtx, record)
+		}); err != nil {
+			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
+		}
+		response.RefreshToken = raw
+	}
+	if hasScope(code.Scope, "openid") {
+		idToken, err := s.signIDToken(ctx, app, user, code.Scope, code.Nonce, code.CreatedAt, now)
+		if err != nil {
+			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
+		}
+		response.IDToken = idToken
 	}
 	return response, nil
 }

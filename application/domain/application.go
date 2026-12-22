@@ -18,9 +18,15 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("application: not found")
-	ErrInvalidClient = errors.New("application: invalid client")
-	ErrDisabled      = errors.New("application: disabled")
+	ErrNotFound       = errors.New("application: not found")
+	ErrSecretNotFound = errors.New("application secret: not found")
+	ErrInvalidClient  = errors.New("application: invalid client")
+	ErrDisabled       = errors.New("application: disabled")
+	ErrAlreadyExists  = errors.New("application: already exists")
+	ErrInvalidState   = errors.New("application: invalid state")
+	ErrForbidden      = errors.New("application: forbidden")
+	ErrSelfReview     = errors.New("application: self review denied")
+	ErrInvalidCatalog = errors.New("application: invalid catalog")
 )
 
 type Status string
@@ -129,4 +135,8 @@ type Repository interface {
 type SecretRepository interface {
 	Create(ctx context.Context, secret AppSecret) error
 	FindActiveByAppID(ctx context.Context, appID string) ([]AppSecret, error)
+	ListByAppID(ctx context.Context, appID string) ([]AppSecret, error)
+	FindByID(ctx context.Context, appID, secretID string) (AppSecret, error)
+	Retire(ctx context.Context, appID, secretID string, now time.Time) error
+	Revoke(ctx context.Context, appID, secretID string, now time.Time) error
 }

@@ -71,6 +71,19 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issuer := strings.TrimRight(h.Issuer, "/")
+	algorithms := []string{h.SigningAlg}
+	if h.Keys != nil {
+		if keys, err := h.Keys.Keys(r.Context()); err == nil && len(keys) > 0 {
+			algorithms = []string{}
+			seen := map[string]bool{}
+			for _, key := range keys {
+				if !seen[key.Algorithm] {
+					seen[key.Algorithm] = true
+					algorithms = append(algorithms, key.Algorithm)
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                issuer,
 		"authorization_endpoint":                issuer + "/oauth2/authorize",
@@ -86,7 +99,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 		"scopes_supported":                      []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
 		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": []string{h.SigningAlg},
+		"id_token_signing_alg_values_supported": algorithms,
 		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name"},
 	})
 }
@@ -101,17 +114,21 @@ func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "signing key provider unavailable")
 		return
 	}
-	key, err := h.Keys.Current(r.Context())
+	keys, err := h.Keys.Keys(r.Context())
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "signing key unavailable")
 		return
 	}
-	jwk, err := crypto.PublicJWK(key)
-	if err != nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "signing key invalid")
-		return
+	jwks := make([]any, 0, len(keys))
+	for _, key := range keys {
+		jwk, err := crypto.PublicJWK(key)
+		if err != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "signing key invalid")
+			return
+		}
+		jwks = append(jwks, jwk)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": []any{jwk}})
+	writeJSON(w, http.StatusOK, map[string]any{"keys": jwks})
 }
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {

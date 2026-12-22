@@ -81,9 +81,13 @@ func newApplicationService(pool *pgxpool.Pool, cfg config.Config) (*applications
 	return applicationservice.New(applicationservice.Options{
 		Apps:         applicationinfra.NewApplicationStore(pool),
 		Secrets:      applicationinfra.NewSecretStore(pool),
+		Requests:     applicationinfra.NewRequestStore(pool),
+		Catalog:      applicationinfra.NewCatalogStore(pool),
 		Tx:           database.NewTxManager(pool),
 		Clock:        clock.System{},
 		SecretPepper: cfg.AppSecretPepper,
+		Audit:        auditinfra.NewAuditStore(pool),
+		Reviewers:    authzinfra.NewPlatformAdminStore(pool),
 	})
 }
 

@@ -32,9 +32,11 @@ type SigningKey struct {
 	Public    crypto.PublicKey
 }
 
-// KeyProvider 提供当前签名密钥。
+// KeyProvider 提供当前签名密钥、JWKS 公钥集合与按 kid 校验密钥。
 type KeyProvider interface {
 	Current(ctx context.Context) (SigningKey, error)
+	Keys(ctx context.Context) ([]SigningKey, error)
+	Find(ctx context.Context, kid string) (SigningKey, error)
 }
 
 // FileKeyProvider 从 PEM 私钥文件加载单个签名密钥。
@@ -95,6 +97,27 @@ func (p *FileKeyProvider) Current(ctx context.Context) (SigningKey, error) {
 	}
 	key := SigningKey{KID: kid, Algorithm: alg, Signer: signer, Public: signer.Public()}
 	p.key = &key
+	return key, nil
+}
+
+// Keys 返回当前唯一的签名公钥。
+func (p *FileKeyProvider) Keys(ctx context.Context) ([]SigningKey, error) {
+	key, err := p.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []SigningKey{key}, nil
+}
+
+// Find 按 kid 查找签名密钥；kid 必须与当前密钥一致。
+func (p *FileKeyProvider) Find(ctx context.Context, kid string) (SigningKey, error) {
+	key, err := p.Current(ctx)
+	if err != nil {
+		return SigningKey{}, err
+	}
+	if strings.TrimSpace(kid) == "" || kid != key.KID {
+		return SigningKey{}, fmt.Errorf("crypto: signing key %q was not found", kid)
+	}
 	return key, nil
 }
 

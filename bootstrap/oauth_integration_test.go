@@ -86,6 +86,47 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
 
+	badRedirect := cloneValues(authParams)
+	badRedirect.Set("redirect_uri", "https://evil.example.com/callback")
+	badRedirectResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + badRedirect.Encode())
+	if err != nil {
+		t.Fatalf("invalid redirect request: %v", err)
+	}
+	if badRedirectResponse.StatusCode != http.StatusBadRequest || badRedirectResponse.Header.Get("Location") != "" {
+		t.Fatalf("invalid redirect should return 400 without redirect, got %d location=%q", badRedirectResponse.StatusCode, badRedirectResponse.Header.Get("Location"))
+	}
+	if code := oauthJSONError(t, badRedirectResponse); code != "invalid_request" {
+		t.Fatalf("invalid redirect error = %q, want invalid_request", code)
+	}
+	missingPKCE := cloneValues(authParams)
+	missingPKCE.Del("code_challenge")
+	missingPKCE.Del("code_challenge_method")
+	missingPKCEResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + missingPKCE.Encode())
+	if err != nil {
+		t.Fatalf("missing PKCE request: %v", err)
+	}
+	if code, state := redirectError(t, missingPKCEResponse); code != "invalid_request" || state != "state-it" {
+		t.Fatalf("missing PKCE redirect error = %q state=%q", code, state)
+	}
+	badResponseType := cloneValues(authParams)
+	badResponseType.Set("response_type", "token")
+	badResponseTypeResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + badResponseType.Encode())
+	if err != nil {
+		t.Fatalf("bad response_type request: %v", err)
+	}
+	if code, _ := redirectError(t, badResponseTypeResponse); code != "unsupported_response_type" {
+		t.Fatalf("bad response_type error = %q", code)
+	}
+	badScope := cloneValues(authParams)
+	badScope.Set("scope", "openid forbidden")
+	badScopeResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + badScope.Encode())
+	if err != nil {
+		t.Fatalf("bad scope request: %v", err)
+	}
+	if code, _ := redirectError(t, badScopeResponse); code != "invalid_scope" {
+		t.Fatalf("bad scope error = %q", code)
+	}
+
 	first, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + authParams.Encode())
 	if err != nil {
 		t.Fatalf("initial authorize: %v", err)
@@ -135,6 +176,14 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["email"] != email {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
+	reusedCode, err := clientHTTP.PostForm(server.URL+"/oauth2/token", form)
+	if err != nil {
+		t.Fatalf("authorization code reuse request: %v", err)
+	}
+	defer reusedCode.Body.Close()
+	if reusedCode.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, reusedCode, "invalid_grant") {
+		t.Fatalf("authorization code reuse should return invalid_grant, status=%d", reusedCode.StatusCode)
+	}
 
 	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
 		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
@@ -155,6 +204,22 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if !accessInfo.Active || accessInfo.Sub != user.ID || accessInfo.ClientID != client.AppID || !strings.Contains(accessInfo.Scope, "openid") {
 		t.Fatalf("unexpected introspection: %+v", accessInfo)
 	}
+	inactiveIntrospection, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
+		"token": {"not-a-token"}, "client_id": {client.AppID},
+	})
+	if err != nil || inactiveIntrospection.StatusCode != http.StatusOK {
+		t.Fatalf("introspect invalid token: %v status=%v", err, inactiveIntrospection.StatusCode)
+	}
+	var inactiveInfo struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(inactiveIntrospection.Body).Decode(&inactiveInfo); err != nil {
+		t.Fatalf("decode invalid introspection: %v", err)
+	}
+	inactiveIntrospection.Body.Close()
+	if inactiveInfo.Active {
+		t.Fatal("invalid token should be inactive")
+	}
 	userInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
 	if err != nil {
 		t.Fatalf("build userinfo request: %v", err)
@@ -172,6 +237,11 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if userInfo["sub"] != user.ID || userInfo["email"] != email || userInfo["name"] != "OAuth Test" {
 		t.Fatalf("unexpected userinfo: %+v", userInfo)
 	}
+	missingUserInfo, err := clientHTTP.Get(server.URL + "/oauth2/userinfo")
+	if err != nil || missingUserInfo.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("userinfo without token: %v status=%v", err, missingUserInfo.StatusCode)
+	}
+	missingUserInfo.Body.Close()
 
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}
 	refreshed := postToken(t, clientHTTP, server.URL, refreshForm)
@@ -263,6 +333,14 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if ccClaims["sub"] != confidential.AppID || ccClaims["subject_type"] != "service" || cc.RefreshToken != "" || cc.IDToken != "" {
 		t.Fatalf("unexpected client credentials claims/tokens: %+v %+v", ccClaims, cc)
 	}
+	badSecretResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"client_credentials"}, "client_id": {confidential.AppID},
+		"client_secret": {"wrong-secret"}, "scope": {"iam.runtime"},
+	})
+	if err != nil || badSecretResponse.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad client secret: %v status=%v", err, badSecretResponse.StatusCode)
+	}
+	badSecretResponse.Body.Close()
 
 	discovery, err := clientHTTP.Get(server.URL + "/.well-known/openid-configuration")
 	if err != nil || discovery.StatusCode != http.StatusOK {
@@ -339,6 +417,39 @@ func postToken(t *testing.T, client *http.Client, baseURL string, form url.Value
 		t.Fatalf("decode token response: %v", err)
 	}
 	return result
+}
+
+func cloneValues(values url.Values) url.Values {
+	clone := make(url.Values, len(values))
+	for key, items := range values {
+		clone[key] = append([]string(nil), items...)
+	}
+	return clone
+}
+
+func oauthJSONError(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode OAuth error: %v", err)
+	}
+	return body.Error
+}
+
+func redirectError(t *testing.T, resp *http.Response) (string, string) {
+	t.Helper()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("redirect status = %d, want 302", resp.StatusCode)
+	}
+	location, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse redirect location: %v", err)
+	}
+	return location.Query().Get("error"), location.Query().Get("state")
 }
 
 func tokenErrorIs(t *testing.T, resp *http.Response, want string) bool {
