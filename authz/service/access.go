@@ -24,6 +24,7 @@ import (
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 type AuthorizeRequest struct {
@@ -170,13 +171,34 @@ func (s *Service) AuthorizeBatch(ctx context.Context, userID string, requests []
 	if len(requests) > 100 {
 		return nil, fmt.Errorf("authorize batch supports at most 100 requests")
 	}
-	decisions := make([]domain.Decision, 0, len(requests))
-	for _, request := range requests {
-		decision, err := s.Authorize(ctx, userID, request)
-		if err != nil {
-			return nil, err
-		}
-		decisions = append(decisions, decision)
+	decisions := make([]domain.Decision, len(requests))
+	if len(requests) == 0 {
+		return decisions, nil
+	}
+	// 批量判定保持返回顺序不变，但限制并发度，避免 100 条请求串行执行审计写入
+	// 放慢 batch p95，同时避免单次 batch 占满数据库连接池。
+	const batchConcurrency = 2
+	group, groupCtx := errgroup.WithContext(ctx)
+	limit := make(chan struct{}, batchConcurrency)
+	for index, request := range requests {
+		index, request := index, request
+		group.Go(func() error {
+			select {
+			case limit <- struct{}{}:
+				defer func() { <-limit }()
+			case <-groupCtx.Done():
+				return groupCtx.Err()
+			}
+			decision, err := s.Authorize(groupCtx, userID, request)
+			if err != nil {
+				return err
+			}
+			decisions[index] = decision
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 	return decisions, nil
 }
