@@ -2,7 +2,7 @@
     [string]$PgBin = '',
     [int]$Workers = 4,
     [int]$Iterations = 5,
-    [ValidateSet('all', 'login', 'token')]
+    [ValidateSet('all', 'login', 'token', 'runtime')]
     [string]$Suite = 'all'
 )
 
@@ -80,7 +80,8 @@ try {
         $pattern = switch ($Suite) {
             'login' { '^TestLoginPerformanceBaseline$' }
             'token' { '^TestTokenIntrospectionPerformanceBaseline$' }
-            default { '^(TestLoginPerformanceBaseline|TestTokenIntrospectionPerformanceBaseline)$' }
+            'runtime' { '^TestRuntimeAuthorizationPerformanceBaseline$' }
+            default { '^(TestLoginPerformanceBaseline|TestTokenIntrospectionPerformanceBaseline|TestRuntimeAuthorizationPerformanceBaseline)$' }
         }
         Write-Step "performance baselines (suite=$Suite workers=$Workers iterations=$Iterations)"
         & go test ./bootstrap -run $pattern -count=1 -v

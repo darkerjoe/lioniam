@@ -19,8 +19,10 @@ import (
 
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/ids"
+	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 )
 
 // TestLoginPerformanceBaseline 是 M5 的登录端到端冒烟基线：真实 PostgreSQL、
@@ -256,6 +258,162 @@ func introspectToken(serverURL, token, clientID, clientSecret string) error {
 		return fmt.Errorf("introspection reported inactive")
 	}
 	return nil
+}
+
+// TestRuntimeAuthorizationPerformanceBaseline 覆盖 07 中的 Runtime 热路径目标：
+// 单条 authorize、100 条 batch、principals/resolve。这里测的是服务层（包含
+// 真实 PostgreSQL 和 authorize 审计写入），不含 HTTP 传输开销。
+func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
+	dsn := os.Getenv("LIONIAM_PERF_DB_DSN")
+	if dsn == "" {
+		t.Skip("LIONIAM_PERF_DB_DSN is not set")
+	}
+	workers := envInt("LIONIAM_PERF_WORKERS", 4)
+	iterations := envInt("LIONIAM_PERF_ITERATIONS", 5)
+	if workers < 1 || iterations < 1 {
+		t.Fatal("LIONIAM_PERF_WORKERS and LIONIAM_PERF_ITERATIONS must be positive")
+	}
+	keyPath := writeTestSigningKey(t)
+	cfg := config.Config{
+		Env: "development", HTTPAddr: "127.0.0.1:0", PublicURL: "http://issuer.test",
+		APIAudience: "lioniam-api", AuthUIBaseURL: "http://127.0.0.1:5182/auth",
+		DBDSN: dsn, DBMaxConns: 10, DBConnectTTL: 5 * time.Second,
+		CookieSecure: false, SessionIdleTTL: 30 * time.Minute, SessionAbsoluteTTL: 12 * time.Hour,
+		AuthCodeTTL: time.Minute, AccessTokenTTL: 10 * time.Minute, RefreshTokenTTL: 24 * time.Hour,
+		SigningKeyProvider: "file", SigningKeyFile: keyPath, SigningKeyKID: "perf-authz", SigningKeyAlg: "RS256",
+		AppSecretPepper:  "perf-pepper",
+		LoginMaxFailures: 5, LoginWindow: 15 * time.Minute,
+		RegisterMaxAttempts: 5, RegisterWindow: 15 * time.Minute,
+		ResetMaxAttempts: 5, ResetWindow: 15 * time.Minute,
+		InvitationMaxAttempts: 20, InvitationWindow: 15 * time.Minute,
+	}
+	ctx := context.Background()
+	app, err := New(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("bootstrap.New: %v", err)
+	}
+	defer app.Close()
+
+	suffix := ids.MustNew()
+	member, err := app.Auth.BootstrapActiveUser(ctx, "perf-authz-member-"+suffix+"@example.com", "Perf Member", "valid password 123")
+	if err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	tenantAdmin, err := app.Auth.BootstrapActiveUser(ctx, "perf-authz-admin-"+suffix+"@example.com", "Perf Tenant Admin", "valid password 123")
+	if err != nil {
+		t.Fatalf("create tenant admin: %v", err)
+	}
+	tenant, err := app.Tenancy.CreateTenant(ctx, tenancyservice.CreateTenantInput{Name: "Perf Authz", Slug: "perf-authz-" + suffix})
+	if err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := app.Tenancy.JoinTenant(ctx, tenant.ID, member.ID, now); err != nil {
+		t.Fatalf("join member: %v", err)
+	}
+	if err := app.Tenancy.JoinTenant(ctx, tenant.ID, tenantAdmin.ID, now); err != nil {
+		t.Fatalf("join tenant admin: %v", err)
+	}
+	if err := app.Authz.AssignRoleByCode(ctx, tenant.ID, tenantAdmin.ID, "tenant_admin", ""); err != nil {
+		t.Fatalf("assign tenant admin role: %v", err)
+	}
+
+	request := authzservice.AuthorizeRequest{
+		TenantID: tenant.ID, ResourceType: "iam.member", ResourceID: "member-1", Action: "iam.member.manage",
+	}
+	single := measureConcurrent(workers, iterations, func() error {
+		decision, err := app.Authz.Authorize(ctx, tenantAdmin.ID, request)
+		if err != nil {
+			return err
+		}
+		if !decision.Allow {
+			return fmt.Errorf("authorize unexpectedly denied: %s", decision.Reason)
+		}
+		return nil
+	})
+	logLatency(t, "authorize", single, workers, iterations)
+	batchRequests := make([]authzservice.AuthorizeRequest, 100)
+	for i := range batchRequests {
+		batchRequests[i] = request
+	}
+	batchWorkers := max(1, workers/2)
+	batch := measureConcurrent(batchWorkers, iterations, func() error {
+		decisions, err := app.Authz.AuthorizeBatch(ctx, tenantAdmin.ID, batchRequests)
+		if err != nil {
+			return err
+		}
+		if len(decisions) != 100 {
+			return fmt.Errorf("batch returned %d decisions", len(decisions))
+		}
+		for _, decision := range decisions {
+			if !decision.Allow {
+				return fmt.Errorf("batch unexpectedly denied: %s", decision.Reason)
+			}
+		}
+		return nil
+	})
+	logLatency(t, "authorize:batch-100", batch, batchWorkers, iterations)
+	resolve := measureConcurrent(workers, iterations, func() error {
+		_, err := app.Authz.ResolvePrincipal(ctx, member.ID, tenant.ID)
+		return err
+	})
+	logLatency(t, "principals/resolve", resolve, workers, iterations)
+}
+
+type latencySample struct {
+	duration time.Duration
+	err      error
+}
+
+type latencyResult struct {
+	durations []time.Duration
+	errors    int
+	firstErr  error
+}
+
+func measureConcurrent(workers, iterations int, fn func() error) latencyResult {
+	total := workers * iterations
+	samples := make(chan latencySample, total)
+	for worker := 0; worker < workers; worker++ {
+		go func() {
+			for iteration := 0; iteration < iterations; iteration++ {
+				start := time.Now()
+				err := fn()
+				samples <- latencySample{duration: time.Since(start), err: err}
+			}
+		}()
+	}
+	result := latencyResult{durations: make([]time.Duration, 0, total)}
+	for i := 0; i < total; i++ {
+		sample := <-samples
+		result.durations = append(result.durations, sample.duration)
+		if sample.err != nil {
+			result.errors++
+			if result.firstErr == nil {
+				result.firstErr = sample.err
+			}
+		}
+	}
+	sort.Slice(result.durations, func(i, j int) bool { return result.durations[i] < result.durations[j] })
+	return result
+}
+
+func logLatency(t *testing.T, label string, result latencyResult, workers, iterations int) {
+	t.Helper()
+	t.Logf("%s baseline: workers=%d iterations=%d samples=%d errors=%d", label, workers, iterations, len(result.durations), result.errors)
+	if len(result.durations) == 0 {
+		if result.firstErr != nil {
+			t.Fatalf("%s had no samples: %v", label, result.firstErr)
+		}
+		t.Fatalf("%s had no samples", label)
+	}
+	t.Logf("%s latency: p50=%s p95=%s max=%s", label,
+		result.durations[int(float64(len(result.durations)-1)*0.50)],
+		result.durations[int(float64(len(result.durations)-1)*0.95)],
+		result.durations[len(result.durations)-1])
+	if result.errors > 0 {
+		t.Fatalf("%s baseline had %d errors; first=%v", label, result.errors, result.firstErr)
+	}
 }
 
 func loginOnce(serverURL, email, password string) error {
