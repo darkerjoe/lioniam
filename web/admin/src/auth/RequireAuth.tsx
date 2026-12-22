@@ -14,7 +14,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       return;
     }
     if (!getAdminClientID()) {
-      setError('未配置 VITE_IAM_ADMIN_CLIENT_ID，无法发起 OAuth 登录。');
+      setError('未配置 VITE_IAM_ADMIN_CLIENT_ID。请在仓库根目录运行 .\\setup-admin-client.bat（或 .\\dev-up.bat），然后重启管理后台开发服务器。');
       return;
     }
     const returnTo = `${location.pathname}${location.search}`;

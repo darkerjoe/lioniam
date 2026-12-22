@@ -68,7 +68,7 @@ function safeReturnTo(value: string) {
 
 export async function beginAdminLogin(returnTo = '/dashboard') {
   if (!CLIENT_ID) {
-    throw new Error('VITE_IAM_ADMIN_CLIENT_ID is not configured');
+    throw new Error('未配置 VITE_IAM_ADMIN_CLIENT_ID。请在仓库根目录运行 .\\setup-admin-client.bat（或 .\\dev-up.bat），然后重启管理后台开发服务器。');
   }
   const verifier = await randomString(48);
   const state = await randomString(16);
@@ -103,7 +103,7 @@ export async function completeAdminLogin(code: string, state: string) {
   inFlightCode = code;
   inFlightPromise = (async () => {
     if (!CLIENT_ID) {
-      throw new Error('VITE_IAM_ADMIN_CLIENT_ID is not configured');
+      throw new Error('未配置 VITE_IAM_ADMIN_CLIENT_ID。请在仓库根目录运行 .\\setup-admin-client.bat（或 .\\dev-up.bat），然后重启管理后台开发服务器。');
     }
     const rawPending = sessionStorage.getItem(PKCE_STORAGE_KEY);
     sessionStorage.removeItem(PKCE_STORAGE_KEY);

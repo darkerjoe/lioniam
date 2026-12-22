@@ -157,17 +157,17 @@ pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 
 管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`。
 
-`web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录壳，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。本地使用前：
+`web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。`VITE_IAM_ADMIN_CLIENT_ID` 来自数据库里的 `iam-admin` 应用，**必须**写入 `web/admin/.env.local` 后再启动管理后台开发服务器。推荐直接用脚本：
 
 ```powershell
-# 1) 创建或复用 iam-admin 客户端，记录输出的 client_id
-go run ./cmd/lioniam-admin ensure-admin-client
+# 仓库根目录；已有服务窗口时只修管理后台配置
+.\setup-admin-client.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable"
 
-# 2) 写入 web/admin/.env.local（该文件不提交）
-# VITE_IAM_ADMIN_CLIENT_ID=<上一步输出的 client_id>
+# 或一键启动后端、认证前端、管理后台（自动迁移、确保签名密钥、写 .env.local）
+.\dev-up.bat -Dsn "postgres://postgres@127.0.0.1:5432/lioniam?sslmode=disable"
 ```
 
-启动后端与 `pnpm dev:admin` 后打开 `http://127.0.0.1:5180/admin/dashboard`，会跳转到认证前端登录。管理业务页面与 `/v1/admin/*` 仍在 M4。
+若 `LIONIAM_DB_DSN` 已在环境中，可省略 `-Dsn`。脚本会重建/复用 `iam-admin` 客户端并覆盖 `web/admin/.env.local` 中的 `VITE_IAM_ADMIN_CLIENT_ID`；修配置后需重启管理后台开发服务器。启动后打开 `http://127.0.0.1:5180/admin/dashboard`，会跳转到认证前端登录。完整说明见 [15-本地验证一页通](<C:/doc-workspace/lioniam/15-本地验证一页通.md>)。
 
 Playwright 用例位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 
