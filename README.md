@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M3 实现进行中**：M1、M2 已完成；M3 已落地 OAuth 客户端管理、授权码 + PKCE、刷新轮换、Client Credentials、发现文档/JWKS、introspection/revocation/userinfo/logout，以及 `web/admin` 的 `iam-admin` OAuth PKCE 登录壳。应用接入申请、权限目录与签名密钥轮换仍在 M3 后续。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 功能实现与本地验证完成**（远端 CI 待确认）：M1、M2 已完成；M3 已落地 OAuth 客户端与凭据管理、应用接入申请与权限目录、授权码 + PKCE、刷新轮换、Client Credentials、发现文档/JWKS、签名密钥轮换、introspection/revocation/userinfo/logout，以及 `web/admin` 的 `iam-admin` OAuth PKCE 登录壳。Admin/Runtime API、角色 ACL、Go SDK 与部署编排在 M4 及以后。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -89,6 +89,34 @@ go run ./cmd/lioniam-admin ensure-admin-client
 ```
 
 `ensure-admin-client` 会创建或复用 `iam-admin` 公开客户端，打印 `client_id` 与 `VITE_IAM_ADMIN_CLIENT_ID` 配置行；默认回调为 `http://127.0.0.1:5180/admin/oauth/callback`。
+
+M3 运维命令补充：
+
+```powershell
+# 应用凭据：创建/列表/退役/撤销
+go run ./cmd/lioniam-admin create-app-secret -app-id <app_id> -actor-email admin@example.com
+go run ./cmd/lioniam-admin list-app-secrets -app-id <app_id>
+go run ./cmd/lioniam-admin retire-app-secret -app-id <app_id> -secret-id <secret_id> -actor-email admin@example.com
+go run ./cmd/lioniam-admin revoke-app-secret -app-id <app_id> -secret-id <secret_id> -actor-email admin@example.com
+
+# 应用接入申请与目录
+go run ./cmd/lioniam-admin create-app-request -applicant-email user@example.com -name "Demo App" -slug demo-app \
+  -redirect-uris "https://demo.example.com/callback" -grant-types "authorization_code,refresh_token" \
+  -scopes "openid,profile,offline_access" -catalog-file .\catalog.json
+go run ./cmd/lioniam-admin list-app-requests -status pending_review
+go run ./cmd/lioniam-admin approve-app-request -request-id <request_id> -reviewer-email admin@example.com
+go run ./cmd/lioniam-admin reject-app-request -request-id <request_id> -reviewer-email admin@example.com -reason "not eligible"
+go run ./cmd/lioniam-admin register-resource-type -app-id <app_id> -key workflow -actor-email admin@example.com
+go run ./cmd/lioniam-admin register-permission -app-id <app_id> -resource workflow -action read -actor-email admin@example.com
+
+# 签名密钥轮换（重叠窗口：先登记 next → 激活新密钥 → 旧密钥退役）
+go run ./cmd/lioniam-admin register-signing-key -kid v2 -alg RS256 -file .\secrets\signing-key-v2.pem
+go run ./cmd/lioniam-admin activate-signing-key -kid v2
+go run ./cmd/lioniam-admin retire-signing-key -kid v1
+go run ./cmd/lioniam-admin list-signing-keys
+```
+
+`approve-app-request` 会一次性输出 `client_secret`，仅显示一次；审批会同时创建应用、首个 secret、申请的接入目录条目和审计事件。
 
 `create-tenant` 会预置 `tenant_admin` 系统角色并绑定租户级权限；`invite` 通过 `-role-codes` 指定目标角色（角色必须属于该租户）。`approve-registration`/`reject-registration` 要求 reviewer 是 `platform_admins` 成员；`-print-link` 是本地开发便利开关，生产环境请配置 SMTP 并依赖 Worker 发信。
 
@@ -216,32 +244,35 @@ CI 还包含：
 - `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）；
 - 真实后端 + PostgreSQL 的浏览器 E2E（`pnpm test:e2e:real`）覆盖登录/登出、注册/忘记密码、邀请链接激活（3 passed）。
 
-**M3 已完成（第一批）：**
+**M3 已完成：**
 
-- `application` 应用/客户端域、PostgreSQL 仓储、`Create` 与 `AuthenticateClient` 用例；`lioniam-admin create-app` 与 `ensure-admin-client`；
-- OAuth 授权请求、授权码（只存哈希、单次消费）、refresh token 与 family 撤销仓储；
-- `/oauth2/authorize`：PKCE S256、redirect URI/scope 校验、登录会话衔接、无会话跳转认证前端；
+- `application` 应用/客户端域、PostgreSQL 仓储、`Create`/`UpdateClient`/`AuthenticateClient` 用例；`lioniam-admin create-app` 与 `ensure-admin-client`；
+- 应用凭据生命周期：confidential client 的 `app_secret` 创建、退役、撤销与元数据查询，secret 哈希存储；
+- 应用接入申请：提交、列表、审批通过后创建应用 + 首个 secret、拒绝、禁止自审与非平台管理员审核；申请可携带权限目录草案并在审批时落地；
+- 资源类型与权限目录：登记、唯一性/资源类型引用校验，系统应用目录保护；
+- OAuth 授权请求、授权码（只存哈希、单次消费；出示后校验失败也不可重放）、refresh token 与 family 撤销仓储；
+- `/oauth2/authorize`：PKCE S256、redirect URI/scope 校验、登录会话衔接、无会话跳转认证前端；负向 redirect/PKCE/response_type/scope 测试；
 - `/oauth2/token`：authorization_code、refresh rotation + 复用检测、client_credentials；access/ID token 签发；
-- `/.well-known/openid-configuration` 与 `/oauth2/jwks`（文件密钥导出 RSA/EC JWK）；
+- `/.well-known/openid-configuration` 与 `/oauth2/jwks`；`signing_keys` 元数据、多活动密钥 JWKS、RS256/ES256、`register/activate/retire-signing-key` 轮换与重叠窗口；
 - `/oauth2/introspect`、`/oauth2/revoke`、`/oauth2/userinfo`、`/oauth2/logout`；
 - `web/admin`：`iam-admin` 公开客户端授权码 + PKCE 登录壳，access token 仅内存态，支持 SSO 静默续期、登出与路由守卫；
-- 真实 PostgreSQL OAuth 集成测试覆盖授权码、PKCE、令牌、刷新复用、Client Credentials、自省、撤销、UserInfo、Logout 与 JWKS；管理后台真实 OAuth 登录/登出 E2E 通过。
+- 真实 PostgreSQL 集成测试覆盖 OAuth 正负向用例、应用接入申请/目录/凭据生命周期与签名密钥轮换；管理后台真实 OAuth 登录/登出 E2E 通过。
 
-**M3 尚未完成（下一批）：**
+**M3 后续/未实现：**
 
-- `application_requests` 应用接入申请/审核、资源类型与权限目录管理；
-- `signing_keys` 元数据与密钥轮换、多密钥 JWKS、KMS provider；
-- 更完整的协议负向测试与过期授权码/授权请求/刷新令牌清理任务；
-- 新提交的远端 CI 结果确认。
-
-**尚未实现：** 应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
+- 当前签名密钥私钥仍通过 `signing_keys.key_ref` 指向 PEM 文件，KMS/密钥材料加密存储尚未接入；
+- 过期 `oauth_authorize_requests`、`authorization_codes`、`refresh_tokens` 的清理任务尚未实现；
+- 新提交的远端 CI 结果待确认；
+- Admin/Runtime API（含应用接入申请 HTTP 入口、Admin 管理与角色 ACL）在 M4 实现，Go SDK 与部署编排在后续里程碑。
 
 ## 验证记录
 
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- 真实 PostgreSQL OAuth 集成测试（授权码 + PKCE、令牌、刷新轮换/复用、Client Credentials、自省、撤销、UserInfo、Logout、JWKS）通过；
+- 真实 PostgreSQL OAuth 集成测试（授权码 + PKCE、令牌、刷新轮换/复用、Client Credentials、自省、撤销、UserInfo、Logout、JWKS、redirect/PKCE/response_type/scope 负向用例）通过；
+- 真实 PostgreSQL 应用接入集成测试（申请→审批/拒绝、禁止自审、资源类型/权限目录、secret 创建/退役/撤销、审计事件）通过；
+- 签名密钥轮换集成测试（register→activate→JWKS 多密钥→签名新 kid→retire 后旧 kid 不可校验）通过；
 - `pnpm test:e2e` 5 passed + 3 skipped（认证前端 mock 与 `iam-admin` PKCE 回调 mock）；管理后台真实 OAuth 登录/登出 E2E 1 passed；
 - 真实后端认证 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
