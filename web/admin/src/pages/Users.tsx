@@ -265,6 +265,9 @@ export function Users() {
       >
         {selected ? (
           <Descriptions column={1} size="small" bordered>
+            <Descriptions.Item label="用户 ID">
+              <Text copyable>{selected.id}</Text>
+            </Descriptions.Item>
             <Descriptions.Item label="显示名">{selected.display_name}</Descriptions.Item>
             <Descriptions.Item label="邮箱">{selected.email}</Descriptions.Item>
             <Descriptions.Item label="状态">
