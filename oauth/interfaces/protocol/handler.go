@@ -16,6 +16,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/crypto"
@@ -25,10 +26,11 @@ const sessionCookieName = "lioniam_session"
 
 // Handler 是 OAuth2/OIDC 标准端点的显式 HTTP handler。
 type Handler struct {
-	Issuer     string
-	Service    *oauthservice.OAuthService
-	Keys       crypto.KeyProvider
-	SigningAlg string
+	Issuer       string
+	Service      *oauthservice.OAuthService
+	Keys         crypto.KeyProvider
+	SigningAlg   string
+	CookieSecure bool
 }
 
 // NewHandler 创建协议 handler。
@@ -49,8 +51,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.authorize(w, r)
 	case "/oauth2/token":
 		h.token(w, r)
-	case "/oauth2/introspect", "/oauth2/revoke", "/oauth2/userinfo", "/oauth2/logout":
-		h.notImplemented(w, r)
+	case "/oauth2/introspect":
+		h.introspect(w, r)
+	case "/oauth2/revoke":
+		h.revoke(w, r)
+	case "/oauth2/userinfo":
+		h.userinfo(w, r)
+	case "/oauth2/logout":
+		h.logout(w, r)
 	default:
 		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown endpoint")
 	}
@@ -153,23 +161,10 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
 		return
 	}
-	clientID, clientSecret, method := "", "", string(applicationAuthNone)
-	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(authHeader), "basic ") {
-		id, secret, ok := r.BasicAuth()
-		if !ok || id == "" {
-			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
-			return
-		}
-		if r.PostForm.Get("client_secret") != "" || (r.PostForm.Get("client_id") != "" && r.PostForm.Get("client_id") != id) {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "multiple client authentication methods")
-			return
-		}
-		clientID, clientSecret, method = id, secret, "client_secret_basic"
-	} else {
-		clientID = r.PostForm.Get("client_id")
-		if secret := r.PostForm.Get("client_secret"); secret != "" {
-			clientSecret, method = secret, "client_secret_post"
-		}
+	clientID, clientSecret, method, authErr := parseClientAuth(r)
+	if authErr != nil {
+		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
+		return
 	}
 	result, err := h.Service.Token(r.Context(), oauthservice.TokenInput{
 		GrantType: r.PostForm.Get("grant_type"), Code: r.PostForm.Get("code"),
@@ -182,6 +177,173 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) introspect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
+		return
+	}
+	if h.Service == nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "oauth service unavailable")
+		return
+	}
+	if !h.parseForm(w, r) {
+		return
+	}
+	clientID, clientSecret, method, authErr := parseClientAuth(r)
+	if authErr != nil {
+		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
+		return
+	}
+	result, err := h.Service.Introspect(r.Context(), oauthservice.IntrospectInput{
+		Token: r.PostForm.Get("token"), TokenTypeHint: r.PostForm.Get("token_type_hint"),
+		ClientID: clientID, ClientSecret: clientSecret, ClientAuthMethod: method,
+	})
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
+		return
+	}
+	if h.Service == nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "oauth service unavailable")
+		return
+	}
+	if !h.parseForm(w, r) {
+		return
+	}
+	clientID, clientSecret, method, authErr := parseClientAuth(r)
+	if authErr != nil {
+		writeOAuthError(w, authErr.Status, authErr.Code, authErr.Description)
+		return
+	}
+	if err := h.Service.Revoke(r.Context(), oauthservice.RevokeInput{
+		Token: r.PostForm.Get("token"), TokenTypeHint: r.PostForm.Get("token_type_hint"),
+		ClientID: clientID, ClientSecret: clientSecret, ClientAuthMethod: method,
+	}); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
+		return
+	}
+	if h.Service == nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "oauth service unavailable")
+		return
+	}
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "access token is required")
+		return
+	}
+	result, err := h.Service.UserInfo(r.Context(), strings.TrimSpace(authHeader[len("Bearer "):]))
+	if err != nil {
+		var oauthErr *oauthservice.OAuthError
+		if errors.As(err, &oauthErr) && (oauthErr.Code == "invalid_token" || oauthErr.Code == "insufficient_scope") {
+			w.Header().Set("WWW-Authenticate", `Bearer error="`+oauthErr.Code+`"`)
+		}
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
+		return
+	}
+	if h.Service == nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "oauth service unavailable")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
+		return
+	}
+	sessionToken := ""
+	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+		sessionToken = cookie.Value
+	}
+	redirect, err := h.Service.Logout(r.Context(), oauthservice.LogoutInput{
+		ClientID: formValue(r, "client_id"), PostLogoutRedirectURI: formValue(r, "post_logout_redirect_uri"),
+		State: formValue(r, "state"), SessionToken: sessionToken,
+	})
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.clearCookie(w, sessionCookieName)
+	h.clearCookie(w, "lioniam_csrf")
+	if redirect != "" {
+		http.Redirect(w, r, redirect, http.StatusFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) parseForm(w http.ResponseWriter, r *http.Request) bool {
+	contentType := strings.ToLower(r.Header.Get("Content-Type"))
+	if !strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Content-Type must be application/x-www-form-urlencoded")
+		return false
+	}
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
+		return false
+	}
+	return true
+}
+
+func parseClientAuth(r *http.Request) (string, string, string, *oauthservice.OAuthError) {
+	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(authHeader), "basic ") {
+		id, secret, ok := r.BasicAuth()
+		if !ok || id == "" {
+			return "", "", "", &oauthservice.OAuthError{Code: "invalid_client", Description: "client authentication failed", Status: http.StatusUnauthorized}
+		}
+		if r.PostForm.Get("client_secret") != "" || (r.PostForm.Get("client_id") != "" && r.PostForm.Get("client_id") != id) {
+			return "", "", "", &oauthservice.OAuthError{Code: "invalid_request", Description: "multiple client authentication methods", Status: http.StatusBadRequest}
+		}
+		return id, secret, "client_secret_basic", nil
+	}
+	id := r.PostForm.Get("client_id")
+	if secret := r.PostForm.Get("client_secret"); secret != "" {
+		return id, secret, "client_secret_post", nil
+	}
+	return id, "", "none", nil
+}
+
+func formValue(r *http.Request, key string) string {
+	if value := r.PostForm.Get(key); value != "" {
+		return value
+	}
+	return r.URL.Query().Get(key)
+}
+
+func (h *Handler) clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: "", Path: "/", HttpOnly: true, Secure: h.CookieSecure,
+		SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(0, 0),
+	})
 }
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -223,9 +385,3 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
-
-type applicationAuthMethod string
-
-const (
-	applicationAuthNone applicationAuthMethod = "none"
-)

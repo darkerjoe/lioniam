@@ -69,7 +69,8 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		Name: "OAuth IT", Slug: "oauth-it-" + suffix, ClientType: applicationdomain.ClientPublic,
 		TokenEndpointAuthMethod: applicationdomain.AuthMethodNone,
 		AllowedGrantTypes:       []string{"authorization_code", "refresh_token"},
-		RedirectURIs:            []string{redirectURI}, AllowedScopes: []string{"openid", "profile", "email", "offline_access", "iam.runtime"},
+		RedirectURIs:            []string{redirectURI}, PostLogoutRedirectURIs: []string{"https://client.example.com/logout"},
+		AllowedScopes: []string{"openid", "profile", "email", "offline_access", "iam.runtime"},
 	})
 	if err != nil {
 		t.Fatalf("create public app: %v", err)
@@ -135,6 +136,43 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
 
+	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
+		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
+	})
+	if err != nil || introspectAccess.StatusCode != http.StatusOK {
+		t.Fatalf("introspect access token: %v status=%v", err, introspectAccess.StatusCode)
+	}
+	var accessInfo struct {
+		Active   bool   `json:"active"`
+		Sub      string `json:"sub"`
+		ClientID string `json:"client_id"`
+		Scope    string `json:"scope"`
+	}
+	if err := json.NewDecoder(introspectAccess.Body).Decode(&accessInfo); err != nil {
+		t.Fatalf("decode introspection: %v", err)
+	}
+	introspectAccess.Body.Close()
+	if !accessInfo.Active || accessInfo.Sub != user.ID || accessInfo.ClientID != client.AppID || !strings.Contains(accessInfo.Scope, "openid") {
+		t.Fatalf("unexpected introspection: %+v", accessInfo)
+	}
+	userInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build userinfo request: %v", err)
+	}
+	userInfoRequest.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	userInfoResponse, err := clientHTTP.Do(userInfoRequest)
+	if err != nil || userInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("userinfo: %v status=%v", err, userInfoResponse.StatusCode)
+	}
+	var userInfo map[string]any
+	if err := json.NewDecoder(userInfoResponse.Body).Decode(&userInfo); err != nil {
+		t.Fatalf("decode userinfo: %v", err)
+	}
+	userInfoResponse.Body.Close()
+	if userInfo["sub"] != user.ID || userInfo["email"] != email || userInfo["name"] != "OAuth Test" {
+		t.Fatalf("unexpected userinfo: %+v", userInfo)
+	}
+
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}
 	refreshed := postToken(t, clientHTTP, server.URL, refreshForm)
 	if refreshed.AccessToken == "" || refreshed.RefreshToken == "" || refreshed.RefreshToken == tokens.RefreshToken {
@@ -150,6 +188,57 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	if !tokenErrorIs(t, reuse, "invalid_grant") {
 		t.Fatal("refresh reuse should return invalid_grant")
+	}
+	revokedRefresh, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
+		"token": {refreshed.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID},
+	})
+	if err != nil || revokedRefresh.StatusCode != http.StatusOK {
+		t.Fatalf("introspect revoked refresh: %v status=%v", err, revokedRefresh.StatusCode)
+	}
+	var revokedInfo struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(revokedRefresh.Body).Decode(&revokedInfo); err != nil {
+		t.Fatalf("decode revoked introspection: %v", err)
+	}
+	revokedRefresh.Body.Close()
+	if revokedInfo.Active {
+		t.Fatal("revoked refresh family should be inactive")
+	}
+
+	secondRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/authorize?"+authParams.Encode(), nil)
+	if err != nil {
+		t.Fatalf("build second authorize request: %v", err)
+	}
+	secondRequest.AddCookie(&http.Cookie{Name: "lioniam_session", Value: login.SessionToken})
+	secondResponse, err := clientHTTP.Do(secondRequest)
+	if err != nil || secondResponse.StatusCode != http.StatusFound {
+		t.Fatalf("second authorize: %v status=%v", err, secondResponse.StatusCode)
+	}
+	secondCallback, err := url.Parse(secondResponse.Header.Get("Location"))
+	if err != nil || secondCallback.Query().Get("code") == "" {
+		t.Fatalf("second callback location = %q", secondResponse.Header.Get("Location"))
+	}
+	secondTokens := postToken(t, clientHTTP, server.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {secondCallback.Query().Get("code")}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	revokeResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/revoke", url.Values{
+		"token": {secondTokens.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID},
+	})
+	if err != nil || revokeResponse.StatusCode != http.StatusOK {
+		t.Fatalf("revoke refresh: %v status=%v", err, revokeResponse.StatusCode)
+	}
+	revokeResponse.Body.Close()
+	secondRefresh, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {secondTokens.RefreshToken}, "client_id": {client.AppID},
+	})
+	if err != nil {
+		t.Fatalf("refresh after revoke: %v", err)
+	}
+	defer secondRefresh.Body.Close()
+	if secondRefresh.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, secondRefresh, "invalid_grant") {
+		t.Fatalf("refresh after revoke should return invalid_grant")
 	}
 
 	confidential, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
@@ -193,6 +282,44 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	jwks.Body.Close()
 	if len(jwksBody.Keys) != 1 || jwksBody.Keys[0]["kid"] != "test" {
 		t.Fatalf("unexpected jwks: %+v", jwksBody)
+	}
+
+	logoutURL := server.URL + "/oauth2/logout?" + url.Values{
+		"client_id": {client.AppID}, "post_logout_redirect_uri": {"https://client.example.com/logout"}, "state": {"logout-it"},
+	}.Encode()
+	logoutRequest, err := http.NewRequest(http.MethodGet, logoutURL, nil)
+	if err != nil {
+		t.Fatalf("build logout request: %v", err)
+	}
+	logoutRequest.AddCookie(&http.Cookie{Name: "lioniam_session", Value: login.SessionToken})
+	logoutResponse, err := clientHTTP.Do(logoutRequest)
+	if err != nil || logoutResponse.StatusCode != http.StatusFound {
+		t.Fatalf("logout: %v status=%v", err, logoutResponse.StatusCode)
+	}
+	logoutLocation, err := url.Parse(logoutResponse.Header.Get("Location"))
+	if err != nil || logoutLocation.Scheme+"://"+logoutLocation.Host+logoutLocation.Path != "https://client.example.com/logout" || logoutLocation.Query().Get("state") != "logout-it" {
+		t.Fatalf("unexpected logout redirect: %q", logoutResponse.Header.Get("Location"))
+	}
+	sessionRequest, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/session", nil)
+	if err != nil {
+		t.Fatalf("build session request: %v", err)
+	}
+	sessionRequest.AddCookie(&http.Cookie{Name: "lioniam_session", Value: login.SessionToken})
+	sessionResponse, err := clientHTTP.Do(sessionRequest)
+	if err != nil || sessionResponse.StatusCode != http.StatusOK {
+		t.Fatalf("session after logout: %v status=%v", err, sessionResponse.StatusCode)
+	}
+	var sessionBody struct {
+		Data struct {
+			Authenticated bool `json:"authenticated"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(sessionResponse.Body).Decode(&sessionBody); err != nil {
+		t.Fatalf("decode session after logout: %v", err)
+	}
+	sessionResponse.Body.Close()
+	if sessionBody.Data.Authenticated {
+		t.Fatal("session should be invalid after logout")
 	}
 }
 

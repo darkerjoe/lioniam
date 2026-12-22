@@ -85,3 +85,12 @@ func (s *RefreshStore) RevokeFamily(ctx context.Context, familyID, reason string
 	}
 	return nil
 }
+
+func (s *RefreshStore) RevokeBySessionID(ctx context.Context, sessionID, reason string, now time.Time) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2, revoke_reason = $3
+		WHERE session_id = $1::uuid AND revoked_at IS NULL`, sessionID, now, reason)
+	if err != nil {
+		return fmt.Errorf("oauth refresh: revoke session: %w", err)
+	}
+	return nil
+}

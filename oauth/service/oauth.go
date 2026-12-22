@@ -47,6 +47,7 @@ type ApplicationResolver interface {
 
 type SessionReader interface {
 	CurrentSession(ctx context.Context, sessionToken string) (identityservice.SessionUser, error)
+	Logout(ctx context.Context, sessionToken string) error
 }
 
 type UserReader interface {

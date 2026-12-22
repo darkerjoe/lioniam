@@ -156,6 +156,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 
 	oauthHandler := protocol.NewHandler(cfg.PublicURL, oauthService, signingKeys, cfg.SigningKeyAlg)
+	oauthHandler.CookieSecure = cfg.CookieSecure
 	handler := newHTTPHandler(app, oauthHandler, metrics, logger)
 
 	return &Application{

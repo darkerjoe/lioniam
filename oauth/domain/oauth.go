@@ -99,4 +99,5 @@ type RefreshTokenRepository interface {
 	FindByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
 	Rotate(ctx context.Context, oldID, newID string, now time.Time) error
 	RevokeFamily(ctx context.Context, familyID, reason string, now time.Time) error
+	RevokeBySessionID(ctx context.Context, sessionID, reason string, now time.Time) error
 }
