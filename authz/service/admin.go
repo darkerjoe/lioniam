@@ -171,8 +171,12 @@ func (s *Service) ListPermissionCatalog(ctx context.Context, actorUserID, tenant
 		if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
 			return nil, err
 		}
-	} else if err := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.role.manage"); err != nil {
-		return nil, err
+	} else {
+		if err := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.role.manage"); err != nil {
+			if grantErr := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.grant.manage"); grantErr != nil {
+				return nil, err
+			}
+		}
 	}
 	permissions, err := s.opts.Catalog.ListAllPermissions(ctx)
 	if err != nil {

@@ -316,6 +316,10 @@ export function revokeApplicationSecret(appId: string, secretId: string) {
   );
 }
 
+export function listResourceTypes(appId: string) {
+  return apiRequest<ResourceType[]>(`/v1/admin/applications/${encodeURIComponent(appId)}/resource-types`);
+}
+
 export function createResourceType(appId: string, body: { key: string; description?: string }) {
   return apiRequest<ResourceType>(`/v1/admin/applications/${encodeURIComponent(appId)}/resource-types`, {
     method: 'POST', body: JSON.stringify(body),

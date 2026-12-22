@@ -76,7 +76,7 @@ func registerApplicationRoutes(app *liongo.App, api *applicationinterfaces.API) 
 		},
 		{
 			RouteName: "admin.applications.resource_types", ActionName: "admin.applications.resource_types",
-			Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/applications/{app_id}/resource-types",
+			Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/applications/{app_id}/resource-types",
 		},
 		{
 			RouteName: "admin.applications.permissions", ActionName: "admin.applications.permissions",

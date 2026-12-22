@@ -4350,6 +4350,39 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
   /v1/admin/applications/{app_id}/resource-types:
+    get:
+      tags: [Admin]
+      operationId: listAdminApplicationResourceTypes
+      summary: 资源类型列表
+      description: 需要 iam.application.manage；返回应用已登记的资源类型。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 资源类型列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ResourceType'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
     post:
       tags: [Admin]
       operationId: createAdminApplicationResourceType
@@ -4531,7 +4564,7 @@ paths:
       summary: 权限目录查询
       description: >-
         管理后台权限选择器使用。平台管理员可全局查询；租户管理员传入 tenant_id 并具备
-        iam.role.manage 时查询。可按 app_id 过滤。
+        iam.role.manage 或 iam.grant.manage 时查询。可按 app_id 过滤。
       security:
         - bearerAuth: []
       x-required-scopes: [iam.admin]

@@ -535,6 +535,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("admin register resource type status = %d payload=%v", status, payload)
 	}
+	status, payload = apiJSON(t, http.MethodGet, adminAppsURL+"/"+createdAppID+"/resource-types", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("admin list resource types status = %d payload=%v", status, payload)
+	}
+	if items, ok := payload["data"].([]any); !ok || len(items) != 1 {
+		t.Fatalf("admin resource types list unexpected: %+v", payload)
+	}
 	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/permissions", platformAdminAdminToken, map[string]any{
 		"permission_key": createdAppSlug + ".widget.read",
 		"resource_type":  createdAppSlug + ".widget",

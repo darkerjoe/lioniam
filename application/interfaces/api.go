@@ -340,17 +340,32 @@ func (a *API) AdminResourceTypeCreate(ctx context.Context, invocation core.Invoc
 	if err != nil {
 		return a.fail(err), nil
 	}
-	var body resourceTypeBody
-	if err := decodeRequiredJSON(r, &body); err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
+	switch r.Method {
+	case http.MethodGet:
+		resourceTypes, err := a.Service.ListResourceTypes(ctx, pathParam(invocation, "app_id"))
+		if err != nil {
+			return a.fail(err), nil
+		}
+		items := make([]map[string]any, 0, len(resourceTypes))
+		for _, resourceType := range resourceTypes {
+			items = append(items, resourceTypeResponse(resourceType))
+		}
+		return response.OK(items), nil
+	case http.MethodPost:
+		var body resourceTypeBody
+		if err := decodeRequiredJSON(r, &body); err != nil {
+			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
+		}
+		resourceType, err := a.Service.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{
+			AppID: pathParam(invocation, "app_id"), Key: body.Key, Description: body.Description, ActorUserID: access.SubjectID,
+		})
+		if err != nil {
+			return a.fail(err), nil
+		}
+		return response.OK(resourceTypeResponse(resourceType)), nil
+	default:
+		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
 	}
-	resourceType, err := a.Service.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{
-		AppID: pathParam(invocation, "app_id"), Key: body.Key, Description: body.Description, ActorUserID: access.SubjectID,
-	})
-	if err != nil {
-		return a.fail(err), nil
-	}
-	return response.OK(resourceTypeResponse(resourceType)), nil
 }
 
 func (a *API) AdminPermissionCreate(ctx context.Context, invocation core.Invocation) (core.Reply, error) {

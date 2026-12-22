@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器，`web/admin` 已实现管理员上下文/租户切换/总览/用户/注册审核/租户成员邀请/审计/平台管理员页面。剩余工作为 `web/admin` 应用与角色页面、主流程 E2E、M4 越权/并发/审计系统测试与整体收尾。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M3 已完成并确认远端 CI 全绿，M4 进行中**：M1、M2、M3 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器，并完成 `web/admin` 全量管理页面（总览/用户/注册审核/租户成员邀请/应用凭据目录接入申请/角色绑定 ACL/审计/平台管理员）。剩余工作为主流程 E2E、M4 越权/并发/审计系统测试与整体收尾。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -138,7 +138,7 @@ go run ./cmd/lioniam-admin list-signing-keys
 - 租户/成员/邀请：`/v1/admin/tenants` 列表/创建，`/tenants/{tenant_id}` 详情/更新；`/tenants/{tenant_id}/members` 列表/添加/调整/移除；`/tenants/{tenant_id}/invitations` 列表/创建/撤销
 - Go SDK：`sdk/go` 独立模块，覆盖 Runtime API（resolve/authorize/batch/revision/grants）与 `core.Authorizer` 远程适配器
 - 权限目录查询：`GET /v1/admin/permissions?tenant_id=&app_id=`（管理后台角色/权限选择器，平台管理员或带 `tenant_id` 的 `iam.role.manage`）
-- `web/admin`：管理员上下文与租户切换、总览统计、用户管理、注册审核、租户/成员/邀请、审计、平台管理员页面（API client、加载/空/错误/权限不足状态、危险操作确认）
+- `web/admin`：管理员上下文与租户切换、总览统计、用户管理、注册审核、租户/成员/邀请、应用/凭据/接入申请/权限目录、角色/绑定/资源 ACL、审计、平台管理员页面（API client、加载/空/错误/权限不足状态、危险操作确认）
 
 无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
@@ -288,10 +288,11 @@ CI 还包含：
 - Go SDK：`sdk/go` 独立 Go module，客户端覆盖 resolve/authorize/batch/revision/grants，并提供 `core.Authorizer` 远程适配器；契约测试使用 httptest 验证请求映射、错误信封与决策映射；
 - `web/admin` 第一批：集中 API client（Bearer、错误信封、401 重新授权）、AdminContext/租户切换；总览统计；用户列表/搜索/详情/启停/注销；注册申请筛选/通过/拒绝与角色分配；
 - `web/admin` 第二批：租户列表/创建/编辑与当前租户详情；成员列表/添加/状态与角色全量替换/移除；邀请列表/创建/撤销；审计事件过滤/分页/元数据查看；平台管理员列表/授予/撤销；
+- `web/admin` 第三批：应用列表/创建/编辑/启停/详情；应用凭据创建/退役/撤销；应用接入申请通过/拒绝；资源类型/权限目录登记；角色/绑定/资源 ACL 管理；一次密钥显式展示与不持久化；
 - ACL 创建/删除与策略版本递增同事务并写审计；角色/绑定变更递增策略版本；
 - 真实 PostgreSQL 集成测试覆盖 Runtime 与 Admin API：Principal、角色权限、平台管理员、默认拒绝、批量决策、策略版本、ACL 生命周期、管理员上下文、自定义角色/绑定与权限限制、应用/凭据/目录/接入申请管理、审计查询、平台管理员生命周期、用户与注册审核、租户/成员/邀请管理、authorize 决策审计。
 
-**M4 尚未完成：** `web/admin` 应用/凭据/目录/接入申请与角色/绑定/ACL 页面；管理后台主流程 E2E；越权/并发/审计系统测试；M4 整体收尾验证。
+**M4 尚未完成：** 管理后台主流程 E2E；越权/并发/审计系统测试；M4 整体收尾验证。
 
 ## 验证记录
 
