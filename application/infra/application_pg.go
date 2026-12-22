@@ -1,0 +1,126 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: 应用与 app_secret PostgreSQL 仓储（M3）
+// +----------------------------------------------------------------------
+package infra
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/darkerjoe/lioniam/application/domain"
+	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type ApplicationStore struct {
+	pool *pgxpool.Pool
+}
+
+func NewApplicationStore(pool *pgxpool.Pool) *ApplicationStore {
+	return &ApplicationStore{pool: pool}
+}
+
+func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO applications (
+		app_id, slug, name, status, is_system, client_type, token_endpoint_auth_method,
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		branding, created_by_user_id, created_at, updated_at
+	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12::jsonb, NULLIF($13, '')::uuid, $14, $15)`,
+		app.AppID, app.Slug, app.Name, app.Status, app.IsSystem, string(app.ClientType), string(app.TokenEndpointAuthMethod),
+		app.AllowedGrantTypes, app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes,
+		string(app.Branding), app.CreatedByUserID, app.CreatedAt, app.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("application: create: %w", err)
+	}
+	return nil
+}
+
+func (s *ApplicationStore) FindByID(ctx context.Context, appID string) (domain.Application, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
+		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		FROM applications WHERE app_id = $1::uuid`, appID)
+	return scanApplication(row)
+}
+
+func (s *ApplicationStore) FindBySlug(ctx context.Context, slug string) (domain.Application, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
+		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		FROM applications WHERE slug = $1`, slug)
+	return scanApplication(row)
+}
+
+func scanApplication(row pgx.Row) (domain.Application, error) {
+	var app domain.Application
+	var branding []byte
+	err := row.Scan(
+		&app.AppID, &app.Slug, &app.Name, &app.Status, &app.IsSystem,
+		&app.ClientType, &app.TokenEndpointAuthMethod,
+		&app.AllowedGrantTypes, &app.RedirectURIs, &app.PostLogoutRedirectURIs, &app.AllowedScopes,
+		&branding, &app.CreatedByUserID, &app.CreatedAt, &app.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Application{}, domain.ErrNotFound
+		}
+		return domain.Application{}, fmt.Errorf("application: scan: %w", err)
+	}
+	app.Branding = branding
+	return app, nil
+}
+
+type SecretStore struct {
+	pool *pgxpool.Pool
+}
+
+func NewSecretStore(pool *pgxpool.Pool) *SecretStore {
+	return &SecretStore{pool: pool}
+}
+
+func (s *SecretStore) Create(ctx context.Context, secret domain.AppSecret) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO app_secrets (
+		id, app_id, secret_prefix, secret_hash, status, created_at, expires_at, retired_at, created_by_user_id
+	) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid)`,
+		secret.ID, secret.AppID, secret.SecretPrefix, secret.SecretHash, secret.Status,
+		secret.CreatedAt, secret.ExpiresAt, secret.RetiredAt, secret.CreatedByUserID)
+	if err != nil {
+		return fmt.Errorf("application secret: create: %w", err)
+	}
+	return nil
+}
+
+func (s *SecretStore) FindActiveByAppID(ctx context.Context, appID string) ([]domain.AppSecret, error) {
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, app_id::text, secret_prefix, secret_hash, status,
+		created_at, expires_at, retired_at, COALESCE(created_by_user_id::text, '')
+		FROM app_secrets WHERE app_id = $1::uuid AND status = 'active' AND (expires_at IS NULL OR expires_at > now())`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("application secret: list: %w", err)
+	}
+	defer rows.Close()
+	var result []domain.AppSecret
+	for rows.Next() {
+		var secret domain.AppSecret
+		if err := rows.Scan(&secret.ID, &secret.AppID, &secret.SecretPrefix, &secret.SecretHash, &secret.Status,
+			&secret.CreatedAt, &secret.ExpiresAt, &secret.RetiredAt, &secret.CreatedByUserID); err != nil {
+			return nil, fmt.Errorf("application secret: scan: %w", err)
+		}
+		result = append(result, secret)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("application secret: rows: %w", err)
+	}
+	return result, nil
+}

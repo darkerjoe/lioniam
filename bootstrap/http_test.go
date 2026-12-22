@@ -77,25 +77,39 @@ func TestAuthSessionUsesMVCEnvelopeFallback(t *testing.T) {
 	}
 }
 
-func TestOAuthHandlerIsExplicitAndUsesStandardError(t *testing.T) {
+func TestOAuthHandlerIsExplicitAndUsesStandardShapes(t *testing.T) {
 	app := newTestApplication(t)
 
-	for _, path := range []string{"/oauth2/token", "/.well-known/openid-configuration"} {
-		resp := httptest.NewRecorder()
-		app.Handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, path, nil))
-		if resp.Code != http.StatusNotImplemented {
-			t.Fatalf("%s status = %d, want 501", path, resp.Code)
-		}
-		var body map[string]any
-		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
-			t.Fatalf("%s decode: %v", path, err)
-		}
-		if _, ok := body["error"]; !ok {
-			t.Fatalf("%s should use OAuth error shape, got %s", path, resp.Body.String())
-		}
-		if _, ok := body["code"]; ok {
-			t.Fatalf("%s must not use Liongo envelope", path)
-		}
+	discovery := httptest.NewRecorder()
+	app.Handler.ServeHTTP(discovery, httptest.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil))
+	if discovery.Code != http.StatusOK {
+		t.Fatalf("discovery status = %d, want 200", discovery.Code)
+	}
+	var discoveryBody map[string]any
+	if err := json.Unmarshal(discovery.Body.Bytes(), &discoveryBody); err != nil {
+		t.Fatalf("discovery decode: %v", err)
+	}
+	if _, ok := discoveryBody["issuer"]; !ok {
+		t.Fatalf("discovery missing issuer: %s", discovery.Body.String())
+	}
+	if _, ok := discoveryBody["code"]; ok {
+		t.Fatalf("discovery must not use Liongo envelope")
+	}
+
+	token := httptest.NewRecorder()
+	app.Handler.ServeHTTP(token, httptest.NewRequest(http.MethodGet, "/oauth2/token", nil))
+	if token.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /oauth2/token status = %d, want 405", token.Code)
+	}
+	var tokenBody map[string]any
+	if err := json.Unmarshal(token.Body.Bytes(), &tokenBody); err != nil {
+		t.Fatalf("token error decode: %v", err)
+	}
+	if _, ok := tokenBody["error"]; !ok {
+		t.Fatalf("token should use OAuth error shape, got %s", token.Body.String())
+	}
+	if _, ok := tokenBody["code"]; ok {
+		t.Fatalf("token must not use Liongo envelope")
 	}
 }
 

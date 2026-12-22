@@ -1,0 +1,301 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: OAuth2/OIDC 令牌端点用例（M3）
+// +----------------------------------------------------------------------
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
+	"github.com/darkerjoe/lioniam/oauth/domain"
+	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/platform/ids"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+type TokenInput struct {
+	GrantType        string
+	Code             string
+	RedirectURI      string
+	CodeVerifier     string
+	RefreshToken     string
+	Scope            string
+	ClientID         string
+	ClientSecret     string
+	ClientAuthMethod string
+}
+
+type TokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int    `json:"expires_in"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	IDToken      string `json:"id_token,omitempty"`
+	Scope        string `json:"scope,omitempty"`
+}
+
+func (s *OAuthService) Token(ctx context.Context, input TokenInput) (TokenResponse, error) {
+	if strings.TrimSpace(input.ClientID) == "" {
+		return TokenResponse{}, &OAuthError{Code: "invalid_client", Description: "client authentication failed", Status: http.StatusUnauthorized}
+	}
+	app, err := s.opts.Apps.AuthenticateClient(ctx, input.ClientID, input.ClientSecret, input.ClientAuthMethod)
+	if err != nil {
+		if errors.Is(err, applicationdomain.ErrInvalidClient) || errors.Is(err, applicationdomain.ErrDisabled) || errors.Is(err, applicationdomain.ErrNotFound) {
+			return TokenResponse{}, &OAuthError{Code: "invalid_client", Description: "client authentication failed", Status: http.StatusUnauthorized}
+		}
+		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "client authentication unavailable", Status: http.StatusInternalServerError}
+	}
+	switch input.GrantType {
+	case "authorization_code":
+		return s.grantAuthorizationCode(ctx, app, input)
+	case "refresh_token":
+		return s.grantRefreshToken(ctx, app, input)
+	case "client_credentials":
+		return s.grantClientCredentials(ctx, app, input)
+	default:
+		return TokenResponse{}, &OAuthError{Code: "unsupported_grant_type", Description: "grant_type is not supported", Status: http.StatusBadRequest}
+	}
+}
+
+func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicationdomain.Application, input TokenInput) (TokenResponse, error) {
+	if !app.HasGrantType("authorization_code") {
+		return TokenResponse{}, &OAuthError{Code: "unauthorized_client", Description: "client is not allowed to use authorization_code", Status: http.StatusBadRequest}
+	}
+	if strings.TrimSpace(input.Code) == "" || strings.TrimSpace(input.RedirectURI) == "" || strings.TrimSpace(input.CodeVerifier) == "" {
+		return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "code, redirect_uri and code_verifier are required", Status: http.StatusBadRequest}
+	}
+	now := s.opts.Clock.Now().UTC()
+	var response TokenResponse
+	var reuse bool
+	err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		code, err := s.opts.Codes.Consume(txCtx, crypto.HashToken(input.Code), now)
+		if err != nil {
+			return invalidGrant()
+		}
+		if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI ||
+			code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
+			return invalidGrant()
+		}
+		user, err := s.opts.Users.FindByID(txCtx, code.UserID)
+		if err != nil || user.Status != identitydomain.UserActive {
+			return invalidGrant()
+		}
+		access, err := s.signAccessToken(txCtx, app, user.ID, "user", code.Scope, code.CreatedAt, now)
+		if err != nil {
+			return err
+		}
+		response = TokenResponse{
+			AccessToken: access, TokenType: "Bearer", ExpiresIn: int(s.opts.AccessTokenTTL.Seconds()), Scope: code.Scope,
+		}
+		if hasScope(code.Scope, "offline_access") && app.HasGrantType("refresh_token") {
+			if s.opts.RefreshTokens == nil {
+				return &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
+			}
+			raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, "", now)
+			if err != nil {
+				return err
+			}
+			if err := s.opts.RefreshTokens.Create(txCtx, record); err != nil {
+				return err
+			}
+			response.RefreshToken = raw
+		}
+		if hasScope(code.Scope, "openid") {
+			idToken, err := s.signIDToken(txCtx, app, user, code.Scope, code.Nonce, code.CreatedAt, now)
+			if err != nil {
+				return err
+			}
+			response.IDToken = idToken
+		}
+		return nil
+	})
+	if err != nil {
+		if oauthErr, ok := err.(*OAuthError); ok {
+			return TokenResponse{}, oauthErr
+		}
+		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
+	}
+	if reuse {
+		return TokenResponse{}, invalidGrant()
+	}
+	return response, nil
+}
+
+func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdomain.Application, input TokenInput) (TokenResponse, error) {
+	if !app.HasGrantType("refresh_token") {
+		return TokenResponse{}, &OAuthError{Code: "unauthorized_client", Description: "client is not allowed to use refresh_token", Status: http.StatusBadRequest}
+	}
+	if s.opts.RefreshTokens == nil {
+		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
+	}
+	if strings.TrimSpace(input.RefreshToken) == "" {
+		return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "refresh_token is required", Status: http.StatusBadRequest}
+	}
+	now := s.opts.Clock.Now().UTC()
+	var response TokenResponse
+	var reuse bool
+	err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		token, err := s.opts.RefreshTokens.FindByHash(txCtx, crypto.HashToken(input.RefreshToken))
+		if err != nil {
+			return invalidGrant()
+		}
+		if token.AppID != app.AppID || token.RevokedAt != nil {
+			return invalidGrant()
+		}
+		if token.RotatedAt != nil {
+			if err := s.opts.RefreshTokens.RevokeFamily(txCtx, token.FamilyID, "reuse_detected", now); err != nil {
+				return err
+			}
+			reuse = true
+			return nil
+		}
+		if !token.ExpiresAt.After(now) {
+			return invalidGrant()
+		}
+		user, err := s.opts.Users.FindByID(txCtx, token.UserID)
+		if err != nil || user.Status != identitydomain.UserActive {
+			return invalidGrant()
+		}
+		access, err := s.signAccessToken(txCtx, app, user.ID, "user", token.Scope, token.CreatedAt, now)
+		if err != nil {
+			return err
+		}
+		raw, record, err := s.newRefreshToken(app.AppID, user.ID, token.SessionID, token.Scope, token.FamilyID, now)
+		if err != nil {
+			return err
+		}
+		if err := s.opts.RefreshTokens.Create(txCtx, record); err != nil {
+			return err
+		}
+		if err := s.opts.RefreshTokens.Rotate(txCtx, token.ID, record.ID, now); err != nil {
+			return err
+		}
+		response = TokenResponse{
+			AccessToken: access, TokenType: "Bearer", ExpiresIn: int(s.opts.AccessTokenTTL.Seconds()),
+			RefreshToken: raw, Scope: token.Scope,
+		}
+		if hasScope(token.Scope, "openid") {
+			idToken, err := s.signIDToken(txCtx, app, user, token.Scope, "", token.CreatedAt, now)
+			if err != nil {
+				return err
+			}
+			response.IDToken = idToken
+		}
+		return nil
+	})
+	if err != nil {
+		if oauthErr, ok := err.(*OAuthError); ok {
+			return TokenResponse{}, oauthErr
+		}
+		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh failed", Status: http.StatusInternalServerError}
+	}
+	if reuse {
+		return TokenResponse{}, invalidGrant()
+	}
+	return response, nil
+}
+
+func (s *OAuthService) grantClientCredentials(ctx context.Context, app applicationdomain.Application, input TokenInput) (TokenResponse, error) {
+	if app.ClientType != applicationdomain.ClientConfidential || !app.HasGrantType("client_credentials") {
+		return TokenResponse{}, &OAuthError{Code: "unauthorized_client", Description: "client is not allowed to use client_credentials", Status: http.StatusBadRequest}
+	}
+	scope := normalizeScope(input.Scope)
+	if scope == "" {
+		return TokenResponse{}, &OAuthError{Code: "invalid_scope", Description: "scope is required", Status: http.StatusBadRequest}
+	}
+	for _, item := range strings.Fields(scope) {
+		if !app.HasScope(item) || item == "offline_access" {
+			return TokenResponse{}, &OAuthError{Code: "invalid_scope", Description: "scope is not allowed", Status: http.StatusBadRequest}
+		}
+	}
+	now := s.opts.Clock.Now().UTC()
+	access, err := s.signAccessToken(ctx, app, app.AppID, "service", scope, time.Time{}, now)
+	if err != nil {
+		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
+	}
+	return TokenResponse{
+		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(s.opts.AccessTokenTTL.Seconds()), Scope: scope,
+	}, nil
+}
+
+func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomain.Application, subjectID, subjectType, scope string, authTime, now time.Time) (string, error) {
+	jti, err := ids.New()
+	if err != nil {
+		return "", err
+	}
+	claims := jwt.MapClaims{
+		"iss": s.opts.Issuer, "sub": subjectID, "subject_type": subjectType, "aud": s.opts.Audience,
+		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "jti": jti,
+		"client_id": app.AppID, "azp": app.AppID, "scope": scope,
+	}
+	if subjectType == "user" {
+		claims["auth_time"] = authTime.Unix()
+		claims["amr"] = []string{"password"}
+	}
+	return s.opts.Signer.Sign(ctx, claims)
+}
+
+func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Application, user identitydomain.User, scope, nonce string, authTime, now time.Time) (string, error) {
+	claims := jwt.MapClaims{
+		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID,
+		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
+	}
+	if nonce != "" {
+		claims["nonce"] = nonce
+	}
+	if hasScope(scope, "profile") {
+		claims["name"] = user.DisplayName
+	}
+	if hasScope(scope, "email") {
+		claims["email"] = user.Email
+		claims["email_verified"] = user.EmailVerifiedAt != nil
+	}
+	return s.opts.Signer.Sign(ctx, claims)
+}
+
+func (s *OAuthService) newRefreshToken(appID, userID, sessionID, scope, familyID string, now time.Time) (string, domain.RefreshToken, error) {
+	raw, err := crypto.RandomToken()
+	if err != nil {
+		return "", domain.RefreshToken{}, err
+	}
+	id, err := ids.New()
+	if err != nil {
+		return "", domain.RefreshToken{}, err
+	}
+	if familyID == "" {
+		familyID, err = ids.New()
+		if err != nil {
+			return "", domain.RefreshToken{}, err
+		}
+	}
+	return raw, domain.RefreshToken{
+		ID: id, TokenHash: crypto.HashToken(raw), FamilyID: familyID, AppID: appID, UserID: userID,
+		SessionID: sessionID, Scope: scope, CreatedAt: now, ExpiresAt: now.Add(s.opts.RefreshTokenTTL),
+	}, nil
+}
+
+func hasScope(scope, wanted string) bool {
+	for _, item := range strings.Fields(scope) {
+		if item == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidGrant() *OAuthError {
+	return &OAuthError{Code: "invalid_grant", Description: "invalid or expired grant", Status: http.StatusBadRequest}
+}

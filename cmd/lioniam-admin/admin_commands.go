@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	"github.com/darkerjoe/lioniam/bootstrap"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
@@ -244,6 +246,73 @@ func inviteUser(args []string) error {
 		}
 		return nil
 	})
+}
+
+func createApplication(args []string) error {
+	fs := flag.NewFlagSet("create-app", flag.ContinueOnError)
+	name := fs.String("name", "", "application name (required)")
+	slug := fs.String("slug", "", "application slug (required)")
+	clientType := fs.String("client-type", "confidential", "confidential or public")
+	authMethod := fs.String("auth-method", "", "client_secret_basic, client_secret_post or none")
+	redirectURIs := fs.String("redirect-uris", "", "comma-separated redirect URIs")
+	postLogoutURIs := fs.String("post-logout-uris", "", "comma-separated post logout redirect URIs")
+	grantTypes := fs.String("grant-types", "authorization_code,refresh_token", "comma-separated grant types")
+	scopes := fs.String("scopes", "openid,profile,email", "comma-separated allowed scopes")
+	branding := fs.String("branding", "", "branding JSON, e.g. {\"display_name\":\"Demo\"}")
+	createdBy := fs.String("created-by", "", "creator email")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *name == "" || *slug == "" {
+		return fmt.Errorf("-name and -slug are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.Apps == nil {
+			return fmt.Errorf("application service is unavailable")
+		}
+		ct := applicationdomain.ClientType(strings.TrimSpace(*clientType))
+		method := applicationdomain.AuthMethod(strings.TrimSpace(*authMethod))
+		if method == "" {
+			if ct == applicationdomain.ClientPublic {
+				method = applicationdomain.AuthMethodNone
+			} else {
+				method = applicationdomain.AuthMethodBasic
+			}
+		}
+		createdByID := ""
+		if strings.TrimSpace(*createdBy) != "" {
+			user, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*createdBy))
+			if err != nil {
+				return fmt.Errorf("creator not found: %w", err)
+			}
+			createdByID = user.ID
+		}
+		created, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+			Name: *name, Slug: *slug, ClientType: ct, TokenEndpointAuthMethod: method,
+			AllowedGrantTypes: splitCSV(*grantTypes), RedirectURIs: splitCSV(*redirectURIs),
+			PostLogoutRedirectURIs: splitCSV(*postLogoutURIs), AllowedScopes: splitCSV(*scopes),
+			Branding: []byte(*branding), CreatedByUserID: createdByID,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("application ready: client_id=%s app_id=%s slug=%s\n", created.AppID, created.AppID, created.Slug)
+		if secret != "" {
+			fmt.Printf("client_secret=%s\n", secret)
+			fmt.Println("client_secret is shown once; store it securely and do not commit it")
+		}
+		return nil
+	})
+}
+
+func splitCSV(value string) []string {
+	var result []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 func printDevLink(cfg config.Config, path, token string) {

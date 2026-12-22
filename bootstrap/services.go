@@ -16,6 +16,8 @@ import (
 	"errors"
 
 	"github.com/darkerjoe/liongo/ddd"
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
+	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
@@ -69,6 +71,42 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 		RegisterWindow:      cfg.RegisterWindow,
 		ResetMaxAttempts:    cfg.ResetMaxAttempts,
 		ResetWindow:         cfg.ResetWindow,
+	})
+}
+
+func newApplicationService(pool *pgxpool.Pool, cfg config.Config) (*applicationservice.Service, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return applicationservice.New(applicationservice.Options{
+		Apps:         applicationinfra.NewApplicationStore(pool),
+		Secrets:      applicationinfra.NewSecretStore(pool),
+		Tx:           database.NewTxManager(pool),
+		Clock:        clock.System{},
+		SecretPepper: cfg.AppSecretPepper,
+	})
+}
+
+func newOAuthService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service,
+	sessions oauthservice.SessionReader, keys crypto.KeyProvider, signer *crypto.JWTSigner) (*oauthservice.OAuthService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return oauthservice.NewOAuthService(oauthservice.Options{
+		Apps: apps, Sessions: sessions, Users: identityinfra.NewUserStore(pool),
+		AuthorizeRequests: oauthinfra.NewAuthorizeStore(pool),
+		Codes:             oauthinfra.NewCodeStore(pool),
+		RefreshTokens:     oauthinfra.NewRefreshStore(pool),
+		Tx:                database.NewTxManager(pool),
+		Clock:             clock.System{},
+		Signer:            signer,
+		Keys:              keys,
+		Issuer:            cfg.PublicURL,
+		Audience:          cfg.APIAudience,
+		AuthUIBaseURL:     cfg.AuthUIBaseURL,
+		AuthCodeTTL:       cfg.AuthCodeTTL,
+		AccessTokenTTL:    cfg.AccessTokenTTL,
+		RefreshTokenTTL:   cfg.RefreshTokenTTL,
 	})
 }
 
