@@ -114,9 +114,16 @@ pnpm test:e2e
 
 - `LIONGO_READ_TOKEN`：细粒度 PAT，对 `darkerjoe/liongo` 具有 `Contents: Read` 权限（classic PAT 的 `repo` scope 也可以）。
 
-CI 会把它配置为仅针对 `https://github.com/darkerjoe/` 的 git 凭据，并在 `go vet` 之前执行 preflight，检查框架仓库与 `v0.20.0` tag 是否可访问。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常拉取。
+CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，并生成临时 `go.work`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
 
 > 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
+
+排查顺序：
+
+1. 确认 secret 建在 **`darkerjoe/lioniam`** 仓库，而不是 `darkerjoe/liongo`；名字必须为 `LIONGO_READ_TOKEN`。
+2. 确认它是 **Repository secret**，不是 Environment secret（除非 backend job 配置了对应 environment）。
+3. 确认 PAT 的 resource owner 是 `darkerjoe`，Repository access 明确包含 `darkerjoe/liongo`，权限至少 `Contents: Read`；若使用 classic PAT，授权 `repo` scope。
+4. CI 日志中 `Check framework read token` 若输出 `LIONGO_READ_TOKEN is not configured`，说明第 1/2 条未满足；若该步骤正常而后面的 `Checkout framework with token` 失败，说明第 3 条（token 权限/过期/SSO）需要检查。
 
 ---
 

@@ -15,33 +15,52 @@ jobs:
       GOPRIVATE: github.com/darkerjoe/*
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Configure private framework access
+      - name: Check framework read token
+        id: framework-token
         env:
           LIONGO_READ_TOKEN: ${{ secrets.LIONGO_READ_TOKEN }}
         run: |
           if [ -n "$LIONGO_READ_TOKEN" ]; then
-            git config --global url."https://x-access-token:${LIONGO_READ_TOKEN}@github.com/darkerjoe/".insteadOf "https://github.com/darkerjoe/"
-            echo "Configured GitHub token for private Go modules."
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "LIONGO_READ_TOKEN is available."
           else
-            echo "LIONGO_READ_TOKEN is not set; trying public access to github.com/darkerjoe/liongo."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::LIONGO_READ_TOKEN is not configured; trying public checkout of darkerjoe/liongo."
           fi
-      - name: Verify framework module access
-        env:
-          GIT_TERMINAL_PROMPT: "0"
+      - name: Checkout framework with token
+        if: steps.framework-token.outputs.present == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: darkerjoe/liongo
+          ref: v0.20.0
+          path: framework
+          token: ${{ secrets.LIONGO_READ_TOKEN }}
+          persist-credentials: false
+      - name: Checkout framework (public)
+        if: steps.framework-token.outputs.present != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: darkerjoe/liongo
+          ref: v0.20.0
+          path: framework
+          persist-credentials: false
+      - name: Create local framework workspace
         run: |
-          if ! git ls-remote https://github.com/darkerjoe/liongo.git refs/tags/v0.20.0 >/dev/null 2>&1; then
-            echo "::error::Cannot access github.com/darkerjoe/liongo at tag v0.20.0."
-            echo "::error::Add repository secret LIONGO_READ_TOKEN (fine-grained PAT with Contents: Read for darkerjoe/liongo), or make that repository public."
-            exit 1
-          fi
-          echo "Framework repository access OK (tag v0.20.0)."
+          cat > go.work <<'EOF'
+          go 1.26.0
+
+          use (
+            .
+            ./framework
+          )
+          EOF
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Check formatting
         run: |
-          files="$(gofmt -l .)"
+          files="$(gofmt -l $(git ls-files '*.go'))"
           if [ -n "$files" ]; then
             echo "gofmt required for:"
             echo "$files"
