@@ -321,7 +321,7 @@ CI 还包含：
 
 - OAuth2/OIDC 一致性补充：HTTP Basic 客户端认证失败返回 `WWW-Authenticate`；覆盖 `unsupported_grant_type`、混合 `response_type`、S256 强制、错误 `code_verifier` 与授权码不可重放、redirect URI 不匹配、Basic client credentials 及 `Cache-Control: no-store`；
 - 本地从零启动与验证工具：`first-login.bat`、`dev-up.bat`、`setup-admin-client.bat`、`verify-local.bat`；
-- 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录性能基线（本机 4×10 次 p95=1.382s）；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功）通过真实数据库集成测试；
+- 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录及 token/introspection 性能基线（本机 4×10 次登录 p95=1.382s，token p95=160.7ms，introspect p95=7.0ms）；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功）通过真实数据库集成测试；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
 - 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（6 passed / 4 skipped），真实 Nginx 的 HSTS/缓存/SPA fallback 仍待部署验证；
 - 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
