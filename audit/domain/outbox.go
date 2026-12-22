@@ -36,7 +36,9 @@ const EventEmailSend = "email.send"
 type EmailSendPayload struct {
 	To      []string `json:"to"`
 	Subject string   `json:"subject"`
-	Text    string   `json:"text"`
+	Text    string   `json:"text,omitempty"`
+	// TextCiphertext 是 AES-256-GCM 加密后的正文（base64 nonce||ciphertext）；生产环境必须使用，Text 只用于历史/开发测试事件。
+	TextCiphertext string `json:"text_ciphertext,omitempty"`
 }
 
 // OutboxRepository 提供待投递事件的读取与状态更新。

@@ -34,6 +34,8 @@ import (
 	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
+var errSelfReview = errors.New("self-review is not allowed")
+
 // TxManager 是事务边界接口。
 type TxManager interface {
 	WithTx(ctx context.Context, fn func(context.Context) error) error
@@ -73,6 +75,7 @@ type Options struct {
 	Invitations   InvitationService
 	Memberships   MembershipService
 	Throttle      security.Throttle
+	EmailCipher   *crypto.EmailCipher
 	Clock         clock.Clock
 
 	AuthUIBaseURL        string
@@ -83,6 +86,10 @@ type Options struct {
 	SessionAbsoluteTTL   time.Duration
 	LoginMaxFailures     int
 	LoginWindow          time.Duration
+	RegisterMaxAttempts  int
+	RegisterWindow       time.Duration
+	ResetMaxAttempts     int
+	ResetWindow          time.Duration
 }
 
 // AuthService 编排注册、登录、会话与密码重置用例。
@@ -121,6 +128,18 @@ func New(opts Options) (*AuthService, error) {
 	}
 	if opts.LoginWindow <= 0 {
 		opts.LoginWindow = 15 * time.Minute
+	}
+	if opts.RegisterMaxAttempts <= 0 {
+		opts.RegisterMaxAttempts = 5
+	}
+	if opts.RegisterWindow <= 0 {
+		opts.RegisterWindow = 15 * time.Minute
+	}
+	if opts.ResetMaxAttempts <= 0 {
+		opts.ResetMaxAttempts = 5
+	}
+	if opts.ResetWindow <= 0 {
+		opts.ResetWindow = 15 * time.Minute
 	}
 	if strings.TrimSpace(opts.AuthUIBaseURL) == "" {
 		return nil, fmt.Errorf("identity service: AuthUIBaseURL is required")
@@ -192,6 +211,7 @@ type RegisterInput struct {
 	DisplayName       string
 	RequestedTenantID string
 	SourceAppID       string
+	IP                string
 }
 
 // RegisterResult 是注册申请结果。
@@ -211,13 +231,23 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (Regist
 		return RegisterResult{}, domain.ErrBadRequest("display name must be 1-100 characters")
 	}
 	now := s.now()
+	throttleKeys := emailThrottleKeys("register", email, input.IP)
+	if err := s.checkThrottle(ctx, throttleKeys, now); err != nil {
+		return RegisterResult{}, err
+	}
 
 	if _, err := s.opts.Users.FindByEmail(ctx, email); err == nil {
+		if rateErr := s.recordThrottle(ctx, throttleKeys, now, s.opts.RegisterWindow, s.opts.RegisterMaxAttempts); rateErr != nil {
+			return RegisterResult{}, rateErr
+		}
 		return RegisterResult{}, domain.ErrEmailConflict()
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return RegisterResult{}, domain.ErrInternal(err)
 	}
 	if _, err := s.opts.Registrations.FindLatestOpenByEmail(ctx, email); err == nil {
+		if rateErr := s.recordThrottle(ctx, throttleKeys, now, s.opts.RegisterWindow, s.opts.RegisterMaxAttempts); rateErr != nil {
+			return RegisterResult{}, rateErr
+		}
 		return RegisterResult{}, domain.ErrEmailConflict()
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return RegisterResult{}, domain.ErrInternal(err)
@@ -261,10 +291,13 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (Regist
 			requestID); err != nil {
 			return err
 		}
-		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "anonymous", Action: "registration.submitted",
 			TargetType: "user_registration_request", TargetID: requestID, Result: "success",
-		})
+		}); err != nil {
+			return err
+		}
+		return s.recordThrottle(txCtx, throttleKeys, now, s.opts.RegisterWindow, s.opts.RegisterMaxAttempts)
 	})
 	if err != nil {
 		return RegisterResult{}, domain.ErrInternal(err)
@@ -356,6 +389,16 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
 		}
 		if err := s.ensureNotSelfReview(txCtx, request.Email, input.ReviewerUserID); err != nil {
+			if errors.Is(err, errSelfReview) {
+				if auditErr := s.recordAudit(ctx, auditdomain.AuditEvent{
+					TenantID: request.RequestedTenantID, ActorType: "user", ActorID: input.ReviewerUserID,
+					Action: "registration.approval_denied", TargetType: "user_registration_request", TargetID: request.ID,
+					Result: "denied", Reason: "self_review",
+				}); auditErr != nil {
+					return domain.ErrInternal(auditErr)
+				}
+				return domain.ErrForbidden("self-review is not allowed")
+			}
 			return err
 		}
 		user, err := s.opts.Users.FindByEmail(txCtx, request.Email)
@@ -438,6 +481,16 @@ func (s *AuthService) RejectRegistration(ctx context.Context, requestID, reviewe
 			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
 		}
 		if err := s.ensureNotSelfReview(txCtx, request.Email, reviewerUserID); err != nil {
+			if errors.Is(err, errSelfReview) {
+				if auditErr := s.recordAudit(ctx, auditdomain.AuditEvent{
+					TenantID: request.RequestedTenantID, ActorType: "user", ActorID: reviewerUserID,
+					Action: "registration.rejection_denied", TargetType: "user_registration_request", TargetID: request.ID,
+					Result: "denied", Reason: "self_review",
+				}); auditErr != nil {
+					return domain.ErrInternal(auditErr)
+				}
+				return domain.ErrForbidden("self-review is not allowed")
+			}
 			return err
 		}
 		request.Status = domain.RegistrationRejected
@@ -469,7 +522,7 @@ func (s *AuthService) ensureNotSelfReview(ctx context.Context, applicantEmail, r
 		return err
 	}
 	if strings.EqualFold(reviewer.Email, applicantEmail) {
-		return domain.ErrForbidden("self-review is not allowed")
+		return errSelfReview
 	}
 	return nil
 }
@@ -641,8 +694,8 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		return LoginResult{}, domain.ErrInvalidCredentials()
 	}
 	now := s.now()
-	throttleKeys := loginThrottleKeys(email, input.IP)
-	if err := s.checkLoginBlocked(ctx, throttleKeys, now); err != nil {
+	throttleKeys := emailThrottleKeys("login", email, input.IP)
+	if err := s.checkThrottle(ctx, throttleKeys, now); err != nil {
 		return LoginResult{}, err
 	}
 	user, userErr := s.opts.Users.FindByEmail(ctx, email)
@@ -660,7 +713,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 	}
 	ok, verifyErr := crypto.VerifyPassword(passwordHash, input.Password)
 	if userErr != nil || credentialErr != nil || credential.Status != "active" || verifyErr != nil || !ok {
-		if err := s.recordLoginFailures(ctx, throttleKeys, now); err != nil {
+		if err := s.recordThrottle(ctx, throttleKeys, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
 			return LoginResult{}, err
 		}
 		actorType, actorID := "anonymous", ""
@@ -676,7 +729,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		return LoginResult{}, domain.ErrInvalidCredentials()
 	}
 	if user.Status != domain.UserActive {
-		if err := s.recordLoginFailures(ctx, throttleKeys, now); err != nil {
+		if err := s.recordThrottle(ctx, throttleKeys, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
 			return LoginResult{}, err
 		}
 		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
@@ -723,16 +776,20 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 	return LoginResult{User: user, SessionToken: sessionToken}, nil
 }
 
-func loginThrottleKeys(email, ip string) []string {
-	sum := sha256.Sum256([]byte(email))
-	keys := []string{"login:email:" + hex.EncodeToString(sum[:])}
+func hashedThrottleKey(prefix, value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return prefix + ":" + hex.EncodeToString(sum[:])
+}
+
+func emailThrottleKeys(prefix, email, ip string) []string {
+	keys := []string{hashedThrottleKey(prefix+":email", email)}
 	if ip = strings.TrimSpace(ip); ip != "" {
-		keys = append(keys, "login:ip:"+truncate(ip, 64))
+		keys = append(keys, prefix+":ip:"+truncate(ip, 64))
 	}
 	return keys
 }
 
-func (s *AuthService) checkLoginBlocked(ctx context.Context, keys []string, now time.Time) error {
+func (s *AuthService) checkThrottle(ctx context.Context, keys []string, now time.Time) error {
 	if s.opts.Throttle == nil {
 		return nil
 	}
@@ -748,12 +805,12 @@ func (s *AuthService) checkLoginBlocked(ctx context.Context, keys []string, now 
 	return nil
 }
 
-func (s *AuthService) recordLoginFailures(ctx context.Context, keys []string, now time.Time) error {
+func (s *AuthService) recordThrottle(ctx context.Context, keys []string, now time.Time, window time.Duration, maxAttempts int) error {
 	if s.opts.Throttle == nil {
 		return nil
 	}
 	for _, key := range keys {
-		if _, err := s.opts.Throttle.RecordFailure(ctx, key, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
+		if _, err := s.opts.Throttle.RecordFailure(ctx, key, now, window, maxAttempts); err != nil {
 			return domain.ErrInternal(err)
 		}
 	}
@@ -827,15 +884,19 @@ func (s *AuthService) Logout(ctx context.Context, sessionToken string) error {
 }
 
 // RequestPasswordReset 请求密码重置邮件；无论账号是否存在都返回成功。
-func (s *AuthService) RequestPasswordReset(ctx context.Context, email string) error {
+func (s *AuthService) RequestPasswordReset(ctx context.Context, email, ip string) error {
 	normalized, err := normalizeEmail(email)
 	if err != nil {
 		return nil
 	}
 	now := s.now()
+	throttleKeys := emailThrottleKeys("password_reset", normalized, ip)
+	if err := s.checkThrottle(ctx, throttleKeys, now); err != nil {
+		return err
+	}
 	user, err := s.opts.Users.FindByEmail(ctx, normalized)
 	if err != nil || user.Status != domain.UserActive {
-		return nil
+		return s.recordThrottle(ctx, throttleKeys, now, s.opts.ResetWindow, s.opts.ResetMaxAttempts)
 	}
 	token, tokenHash, err := newToken()
 	if err != nil {
@@ -862,10 +923,13 @@ func (s *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 			fmt.Sprintf("请在 %s 内打开链接重置密码：%s", s.opts.PasswordResetTTL, link), user.ID); err != nil {
 			return err
 		}
-		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "anonymous", Action: "password.reset_requested",
 			TargetType: "user", TargetID: user.ID, Result: "success",
-		})
+		}); err != nil {
+			return err
+		}
+		return s.recordThrottle(txCtx, throttleKeys, now, s.opts.ResetWindow, s.opts.ResetMaxAttempts)
 	}); err != nil {
 		return domain.ErrInternal(err)
 	}
@@ -960,9 +1024,17 @@ func (s *AuthService) enqueueEmail(ctx context.Context, to, subject, text, aggre
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(auditdomain.EmailSendPayload{
-		To: []string{to}, Subject: subject, Text: text,
-	})
+	payloadValue := auditdomain.EmailSendPayload{To: []string{to}, Subject: subject}
+	if s.opts.EmailCipher != nil {
+		sealed, err := s.opts.EmailCipher.SealString(text)
+		if err != nil {
+			return err
+		}
+		payloadValue.TextCiphertext = sealed
+	} else {
+		payloadValue.Text = text
+	}
+	payload, err := json.Marshal(payloadValue)
 	if err != nil {
 		return err
 	}

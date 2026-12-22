@@ -26,6 +26,7 @@ import (
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/config"
+	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/security"
 	tenancyinfra "github.com/darkerjoe/lioniam/tenancy/infra"
@@ -42,23 +43,32 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 	if pool == nil {
 		return nil, nil
 	}
+	emailCipher, err := crypto.LoadEmailCipher(cfg.EmailPayloadKey, cfg.Env)
+	if err != nil {
+		return nil, err
+	}
 	return identityservice.New(identityservice.Options{
-		Users:              identityinfra.NewUserStore(pool),
-		Credentials:        identityinfra.NewCredentialStore(pool),
-		Sessions:           identityinfra.NewSessionStore(pool),
-		Tokens:             identityinfra.NewTokenStore(pool),
-		Registrations:      identityinfra.NewRegistrationStore(pool),
-		Tx:                 database.NewTxManager(pool),
-		Outbox:             auditinfra.NewOutboxStore(pool),
-		Audit:              auditinfra.NewAuditStore(pool),
-		Invitations:        tenancy,
-		Memberships:        tenancy,
-		Throttle:           security.NewPGThrottle(pool),
-		AuthUIBaseURL:      cfg.AuthUIBaseURL,
-		SessionIdleTTL:     cfg.SessionIdleTTL,
-		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
-		LoginMaxFailures:   cfg.LoginMaxFailures,
-		LoginWindow:        cfg.LoginWindow,
+		EmailCipher:         emailCipher,
+		Users:               identityinfra.NewUserStore(pool),
+		Credentials:         identityinfra.NewCredentialStore(pool),
+		Sessions:            identityinfra.NewSessionStore(pool),
+		Tokens:              identityinfra.NewTokenStore(pool),
+		Registrations:       identityinfra.NewRegistrationStore(pool),
+		Tx:                  database.NewTxManager(pool),
+		Outbox:              auditinfra.NewOutboxStore(pool),
+		Audit:               auditinfra.NewAuditStore(pool),
+		Invitations:         tenancy,
+		Memberships:         tenancy,
+		Throttle:            security.NewPGThrottle(pool),
+		AuthUIBaseURL:       cfg.AuthUIBaseURL,
+		SessionIdleTTL:      cfg.SessionIdleTTL,
+		SessionAbsoluteTTL:  cfg.SessionAbsoluteTTL,
+		LoginMaxFailures:    cfg.LoginMaxFailures,
+		LoginWindow:         cfg.LoginWindow,
+		RegisterMaxAttempts: cfg.RegisterMaxAttempts,
+		RegisterWindow:      cfg.RegisterWindow,
+		ResetMaxAttempts:    cfg.ResetMaxAttempts,
+		ResetWindow:         cfg.ResetWindow,
 	})
 }
 
@@ -80,16 +90,24 @@ func newTenancyService(pool *pgxpool.Pool, cfg config.Config, roles tenancyservi
 	if pool == nil {
 		return nil, nil
 	}
+	emailCipher, err := crypto.LoadEmailCipher(cfg.EmailPayloadKey, cfg.Env)
+	if err != nil {
+		return nil, err
+	}
 	return tenancyservice.New(tenancyservice.Options{
-		Tenants:       tenancyinfra.NewTenantStore(pool),
-		Memberships:   tenancyinfra.NewMembershipStore(pool),
-		Invitations:   tenancyinfra.NewInvitationStore(pool),
-		Users:         &userDirectory{users: identityinfra.NewUserStore(pool)},
-		Roles:         roles,
-		Tx:            database.NewTxManager(pool),
-		Outbox:        auditinfra.NewOutboxStore(pool),
-		Clock:         clock.System{},
-		AuthUIBaseURL: cfg.AuthUIBaseURL,
+		EmailCipher:           emailCipher,
+		Tenants:               tenancyinfra.NewTenantStore(pool),
+		Memberships:           tenancyinfra.NewMembershipStore(pool),
+		Invitations:           tenancyinfra.NewInvitationStore(pool),
+		Users:                 &userDirectory{users: identityinfra.NewUserStore(pool)},
+		Roles:                 roles,
+		Tx:                    database.NewTxManager(pool),
+		Outbox:                auditinfra.NewOutboxStore(pool),
+		Throttle:              security.NewPGThrottle(pool),
+		Clock:                 clock.System{},
+		AuthUIBaseURL:         cfg.AuthUIBaseURL,
+		InvitationMaxAttempts: cfg.InvitationMaxAttempts,
+		InvitationWindow:      cfg.InvitationWindow,
 	})
 }
 

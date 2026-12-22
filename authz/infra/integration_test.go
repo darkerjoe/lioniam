@@ -85,4 +85,20 @@ func TestTenantAdminRoleProvisioningAndInvitationBinding(t *testing.T) {
 	if permissions != len(tenantAdminPermissions) {
 		t.Fatalf("role permissions = %d, want %d", permissions, len(tenantAdminPermissions))
 	}
+
+	if err := roles.ProvisionTenantMember(ctx, tenantID, ids.MustNew(), now); err != nil {
+		t.Fatalf("provision tenant member: %v", err)
+	}
+	if err := roles.AssignRoleByCode(ctx, tenantID, userID, "member", "", now); err != nil {
+		t.Fatalf("assign member role: %v", err)
+	}
+	var memberBindings int
+	if err := database.Conn(ctx, pool).QueryRow(ctx, `SELECT count(*) FROM role_bindings rb
+		JOIN roles r ON r.id = rb.role_id
+		WHERE rb.tenant_id = $1::uuid AND rb.subject_id = $2::uuid AND r.code = 'member'`, tenantID, userID).Scan(&memberBindings); err != nil {
+		t.Fatalf("count member bindings: %v", err)
+	}
+	if memberBindings != 1 {
+		t.Fatalf("member bindings = %d, want 1", memberBindings)
+	}
 }

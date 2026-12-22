@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,6 +389,114 @@ func TestActivateWithInvitationToken(t *testing.T) {
 	}
 }
 
+type fakeAudit struct {
+	events []auditdomain.AuditEvent
+}
+
+func (f *fakeAudit) Record(_ context.Context, event auditdomain.AuditEvent) error {
+	f.events = append(f.events, event)
+	return nil
+}
+
+func TestSelfReviewDeniedIsAudited(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	users := &fakeUsers{byID: map[string]domain.User{
+		"reviewer-1": {ID: "reviewer-1", Email: "self@example.com", DisplayName: "Self", Status: domain.UserActive},
+	}, byEmail: map[string]string{"self@example.com": "reviewer-1"}}
+	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{
+		"req-1": {ID: "req-1", Email: "self@example.com", DisplayName: "Self", Status: domain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now},
+	}}
+	audit := &fakeAudit{}
+	svc, err := New(Options{
+		Users: users, Credentials: &fakeCredentials{byUser: map[string]domain.Credential{}},
+		Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tokens:   &fakeTokens{byHash: map[string]domain.OneTimeToken{}}, Registrations: registrations,
+		Tx: fakeTx{}, Outbox: &fakeOutbox{}, Audit: audit, Clock: clock.Fixed{At: now},
+		AuthUIBaseURL: "https://iam.example.com/auth",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "req-1", ReviewerUserID: "reviewer-1"})
+	appErr, ok := err.(*domain.Error)
+	if !ok || appErr.Code != 40300 {
+		t.Fatalf("expected forbidden self-review, got %T %v", err, err)
+	}
+	if len(audit.events) != 1 || audit.events[0].Action != "registration.approval_denied" || audit.events[0].Result != "denied" || audit.events[0].Reason != "self_review" {
+		t.Fatalf("unexpected audits: %+v", audit.events)
+	}
+}
+
+func TestOutboxEmailEncrypted(t *testing.T) {
+	ctx := context.Background()
+	svc, outbox, _, _, _, _ := newTestService(t)
+	cipher, err := crypto.NewEmailCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if err != nil {
+		t.Fatalf("NewEmailCipher: %v", err)
+	}
+	svc.opts.EmailCipher = cipher
+	if _, err := svc.Register(ctx, RegisterInput{Email: "encrypt@example.com", DisplayName: "Encrypt"}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if len(outbox.events) != 1 {
+		t.Fatalf("outbox events = %d, want 1", len(outbox.events))
+	}
+	raw := string(outbox.events[0].Payload)
+	if strings.Contains(raw, "token=") {
+		t.Fatalf("outbox payload contains plaintext token: %s", raw)
+	}
+	var payload auditdomain.EmailSendPayload
+	if err := json.Unmarshal(outbox.events[0].Payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if payload.Text != "" || payload.TextCiphertext == "" {
+		t.Fatalf("expected encrypted-only payload, got %+v", payload)
+	}
+	plaintext, err := cipher.OpenString(payload.TextCiphertext)
+	if err != nil || !strings.Contains(plaintext, "token=") {
+		t.Fatalf("decrypted email = %q, %v", plaintext, err)
+	}
+}
+
+func TestRegistrationRateLimited(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, _, _ := newTestService(t)
+	for i := 0; i < 5; i++ {
+		if _, err := svc.Register(ctx, RegisterInput{Email: "register-limit@example.com", DisplayName: "Limit"}); err != nil {
+			if i == 0 {
+				t.Fatalf("first Register: %v", err)
+			}
+			if appErr, ok := err.(*domain.Error); !ok || appErr.Code != 41005 {
+				t.Fatalf("attempt %d: unexpected error %v", i+1, err)
+			}
+		}
+	}
+	_, err := svc.Register(ctx, RegisterInput{Email: "register-limit@example.com", DisplayName: "Limit"})
+	appErr, ok := err.(*domain.Error)
+	if !ok || appErr.Code != 42900 {
+		t.Fatalf("expected rate limit, got %T %v", err, err)
+	}
+}
+
+func TestPasswordResetRateLimited(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, _, _ := newTestService(t)
+	if _, err := svc.BootstrapActiveUser(ctx, "reset-limit@example.com", "Reset", "valid password 123"); err != nil {
+		t.Fatalf("BootstrapActiveUser: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if err := svc.RequestPasswordReset(ctx, "reset-limit@example.com", ""); err != nil {
+			t.Fatalf("reset attempt %d: %v", i+1, err)
+		}
+	}
+	err := svc.RequestPasswordReset(ctx, "reset-limit@example.com", "")
+	appErr, ok := err.(*domain.Error)
+	if !ok || appErr.Code != 42900 {
+		t.Fatalf("expected rate limit, got %T %v", err, err)
+	}
+}
+
 func TestLoginRateLimitedAfterFailures(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, _, _, _ := newTestService(t)
@@ -425,7 +534,7 @@ func TestPasswordResetFlow(t *testing.T) {
 	if err := svc.Activate(ctx, tokenFromEmail(t, outbox.lastEmail()), "first valid password"); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
-	if err := svc.RequestPasswordReset(ctx, "bob@example.com"); err != nil {
+	if err := svc.RequestPasswordReset(ctx, "bob@example.com", ""); err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
 	resetToken := tokenFromEmail(t, outbox.lastEmail())

@@ -155,6 +155,7 @@ func (c *AuthController) Register(ctx *mvc.Context) error {
 		DisplayName:       ctx.Input("display_name"),
 		RequestedTenantID: ctx.Input("requested_tenant_id"),
 		SourceAppID:       ctx.Input("source_app_id"),
+		IP:                ctx.Request.ClientIp(),
 	})
 	if err != nil {
 		return c.fail(ctx, err)
@@ -199,7 +200,9 @@ func (c *AuthController) Forgot(ctx *mvc.Context) error {
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	_ = c.Service.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"))
+	if err := c.Service.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
+		return c.fail(ctx, err)
+	}
 	return c.ok(ctx, map[string]any{"accepted": true})
 }
 

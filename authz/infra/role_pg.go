@@ -62,6 +62,39 @@ func (s *RoleStore) ProvisionTenantAdmin(ctx context.Context, tenantID, roleID s
 	return nil
 }
 
+// ProvisionTenantMember 创建/确保租户默认成员系统角色（无 IAM 管理权限）。
+func (s *RoleStore) ProvisionTenantMember(ctx context.Context, tenantID, roleID string, now time.Time) error {
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO roles (id, tenant_id, code, name, description, is_system, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, 'member', '成员', '租户默认成员角色', TRUE, $3, $3)
+		ON CONFLICT (tenant_id, code) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description, is_system = TRUE, updated_at = EXCLUDED.updated_at`,
+		roleID, tenantID, now)
+	if err != nil {
+		return fmt.Errorf("authz role: provision tenant member: %w", err)
+	}
+	return nil
+}
+
+// AssignRoleByCode 将指定 code 的租户角色绑定给用户。
+func (s *RoleStore) AssignRoleByCode(ctx context.Context, tenantID, userID, code, grantedBy string, now time.Time) error {
+	role, err := s.FindByTenantCode(ctx, tenantID, code)
+	if err != nil {
+		return err
+	}
+	bindingID, err := ids.New()
+	if err != nil {
+		return err
+	}
+	if _, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO role_bindings (
+		id, tenant_id, subject_type, subject_id, role_id, granted_by_user_id, created_at
+	) VALUES ($1::uuid, $2::uuid, 'user', $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6)
+	ON CONFLICT (tenant_id, subject_type, subject_id, role_id) DO NOTHING`,
+		bindingID, tenantID, userID, role.ID, grantedBy, now); err != nil {
+		return fmt.Errorf("authz role: assign by code: %w", err)
+	}
+	return nil
+}
+
 // FindByTenantCode 按租户与 code 查询角色。
 func (s *RoleStore) FindByTenantCode(ctx context.Context, tenantID, code string) (domain.Role, error) {
 	var role domain.Role

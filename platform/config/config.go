@@ -38,20 +38,27 @@ type Config struct {
 	LogLevel  string
 	LogFormat string
 
-	CookieSecure       bool
-	SessionIdleTTL     time.Duration
-	SessionAbsoluteTTL time.Duration
-	LoginMaxFailures   int
-	LoginWindow        time.Duration
-	AuthCodeTTL        time.Duration
-	AccessTokenTTL     time.Duration
-	RefreshTokenTTL    time.Duration
+	CookieSecure          bool
+	SessionIdleTTL        time.Duration
+	SessionAbsoluteTTL    time.Duration
+	LoginMaxFailures      int
+	LoginWindow           time.Duration
+	RegisterMaxAttempts   int
+	RegisterWindow        time.Duration
+	ResetMaxAttempts      int
+	ResetWindow           time.Duration
+	InvitationMaxAttempts int
+	InvitationWindow      time.Duration
+	AuthCodeTTL           time.Duration
+	AccessTokenTTL        time.Duration
+	RefreshTokenTTL       time.Duration
 
 	SigningKeyProvider string
 	SigningKeyFile     string
 	SigningKeyKID      string
 	SigningKeyAlg      string
 	AppSecretPepper    string
+	EmailPayloadKey    string
 
 	MailBackend  string
 	SMTPHost     string
@@ -64,34 +71,41 @@ type Config struct {
 // Load 从环境变量加载配置并校验基础安全约束。
 func Load() (Config, error) {
 	cfg := Config{
-		Env:                getEnv("LIONIAM_ENV", "development"),
-		HTTPAddr:           getEnv("LIONIAM_HTTP_ADDR", ":8080"),
-		PublicURL:          strings.TrimRight(getEnv("LIONIAM_PUBLIC_URL", "http://localhost:8080"), "/"),
-		APIAudience:        getEnv("LIONIAM_API_AUDIENCE", "lioniam-api"),
-		LogLevel:           getEnv("LIONIAM_LOG_LEVEL", "info"),
-		LogFormat:          getEnv("LIONIAM_LOG_FORMAT", "json"),
-		CookieSecure:       getBool("LIONIAM_COOKIE_SECURE", true),
-		SessionIdleTTL:     getDuration("LIONIAM_SESSION_IDLE_TTL", 30*time.Minute),
-		SessionAbsoluteTTL: getDuration("LIONIAM_SESSION_ABSOLUTE_TTL", 12*time.Hour),
-		LoginMaxFailures:   getInt("LIONIAM_LOGIN_MAX_FAILURES", 5),
-		LoginWindow:        getDuration("LIONIAM_LOGIN_WINDOW", 15*time.Minute),
-		AuthCodeTTL:        getDuration("LIONIAM_AUTH_CODE_TTL", 60*time.Second),
-		AccessTokenTTL:     getDuration("LIONIAM_ACCESS_TOKEN_TTL", 10*time.Minute),
-		RefreshTokenTTL:    getDuration("LIONIAM_REFRESH_TOKEN_TTL", 14*24*time.Hour),
-		SigningKeyProvider: getEnv("LIONIAM_SIGNING_KEY_PROVIDER", "file"),
-		SigningKeyFile:     getSecret("LIONIAM_SIGNING_KEY_FILE"),
-		SigningKeyKID:      getEnv("LIONIAM_SIGNING_KEY_KID", "v1"),
-		SigningKeyAlg:      getEnv("LIONIAM_SIGNING_KEY_ALG", "RS256"),
-		AppSecretPepper:    getSecret("LIONIAM_APP_SECRET_PEPPER"),
-		MailBackend:        getEnv("LIONIAM_MAIL_BACKEND", "log"),
-		SMTPHost:           getEnv("LIONIAM_SMTP_HOST", ""),
-		SMTPPort:           getInt("LIONIAM_SMTP_PORT", 587),
-		SMTPUser:           getEnv("LIONIAM_SMTP_USER", ""),
-		SMTPPassword:       getSecret("LIONIAM_SMTP_PASSWORD"),
-		SMTPFrom:           getEnv("LIONIAM_SMTP_FROM", "no-reply@lioniam.local"),
-		DBMaxConns:         int32(getInt("LIONIAM_DB_MAX_OPEN_CONNS", 10)),
-		DBMinConns:         int32(getInt("LIONIAM_DB_MIN_IDLE_CONNS", 0)),
-		DBConnectTTL:       getDuration("LIONIAM_DB_CONNECT_TIMEOUT", 5*time.Second),
+		Env:                   getEnv("LIONIAM_ENV", "development"),
+		HTTPAddr:              getEnv("LIONIAM_HTTP_ADDR", ":8080"),
+		PublicURL:             strings.TrimRight(getEnv("LIONIAM_PUBLIC_URL", "http://localhost:8080"), "/"),
+		APIAudience:           getEnv("LIONIAM_API_AUDIENCE", "lioniam-api"),
+		LogLevel:              getEnv("LIONIAM_LOG_LEVEL", "info"),
+		LogFormat:             getEnv("LIONIAM_LOG_FORMAT", "json"),
+		CookieSecure:          getBool("LIONIAM_COOKIE_SECURE", true),
+		SessionIdleTTL:        getDuration("LIONIAM_SESSION_IDLE_TTL", 30*time.Minute),
+		SessionAbsoluteTTL:    getDuration("LIONIAM_SESSION_ABSOLUTE_TTL", 12*time.Hour),
+		LoginMaxFailures:      getInt("LIONIAM_LOGIN_MAX_FAILURES", 5),
+		LoginWindow:           getDuration("LIONIAM_LOGIN_WINDOW", 15*time.Minute),
+		RegisterMaxAttempts:   getInt("LIONIAM_REGISTER_MAX_ATTEMPTS", 5),
+		RegisterWindow:        getDuration("LIONIAM_REGISTER_WINDOW", 15*time.Minute),
+		ResetMaxAttempts:      getInt("LIONIAM_PASSWORD_RESET_MAX_ATTEMPTS", 5),
+		ResetWindow:           getDuration("LIONIAM_PASSWORD_RESET_WINDOW", 15*time.Minute),
+		InvitationMaxAttempts: getInt("LIONIAM_INVITATION_MAX_ATTEMPTS", 20),
+		InvitationWindow:      getDuration("LIONIAM_INVITATION_WINDOW", 15*time.Minute),
+		AuthCodeTTL:           getDuration("LIONIAM_AUTH_CODE_TTL", 60*time.Second),
+		AccessTokenTTL:        getDuration("LIONIAM_ACCESS_TOKEN_TTL", 10*time.Minute),
+		RefreshTokenTTL:       getDuration("LIONIAM_REFRESH_TOKEN_TTL", 14*24*time.Hour),
+		SigningKeyProvider:    getEnv("LIONIAM_SIGNING_KEY_PROVIDER", "file"),
+		SigningKeyFile:        getSecret("LIONIAM_SIGNING_KEY_FILE"),
+		SigningKeyKID:         getEnv("LIONIAM_SIGNING_KEY_KID", "v1"),
+		SigningKeyAlg:         getEnv("LIONIAM_SIGNING_KEY_ALG", "RS256"),
+		AppSecretPepper:       getSecret("LIONIAM_APP_SECRET_PEPPER"),
+		EmailPayloadKey:       getSecret("LIONIAM_EMAIL_PAYLOAD_KEY"),
+		MailBackend:           getEnv("LIONIAM_MAIL_BACKEND", "log"),
+		SMTPHost:              getEnv("LIONIAM_SMTP_HOST", ""),
+		SMTPPort:              getInt("LIONIAM_SMTP_PORT", 587),
+		SMTPUser:              getEnv("LIONIAM_SMTP_USER", ""),
+		SMTPPassword:          getSecret("LIONIAM_SMTP_PASSWORD"),
+		SMTPFrom:              getEnv("LIONIAM_SMTP_FROM", "no-reply@lioniam.local"),
+		DBMaxConns:            int32(getInt("LIONIAM_DB_MAX_OPEN_CONNS", 10)),
+		DBMinConns:            int32(getInt("LIONIAM_DB_MIN_IDLE_CONNS", 0)),
+		DBConnectTTL:          getDuration("LIONIAM_DB_CONNECT_TIMEOUT", 5*time.Second),
 	}
 	cfg.DBDSN = getSecret("LIONIAM_DB_DSN")
 
@@ -126,6 +140,9 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.DBDSN) == "" {
 			return fmt.Errorf("config: LIONIAM_DB_DSN is required in production")
 		}
+		if strings.TrimSpace(c.EmailPayloadKey) == "" {
+			return fmt.Errorf("config: LIONIAM_EMAIL_PAYLOAD_KEY is required in production")
+		}
 	}
 	switch c.SigningKeyProvider {
 	case "", "file":
@@ -143,6 +160,15 @@ func (c Config) Validate() error {
 	}
 	if c.LoginMaxFailures <= 0 || c.LoginWindow <= 0 {
 		return fmt.Errorf("config: login throttling must be positive")
+	}
+	if c.RegisterMaxAttempts <= 0 || c.RegisterWindow <= 0 {
+		return fmt.Errorf("config: registration throttling must be positive")
+	}
+	if c.ResetMaxAttempts <= 0 || c.ResetWindow <= 0 {
+		return fmt.Errorf("config: password reset throttling must be positive")
+	}
+	if c.InvitationMaxAttempts <= 0 || c.InvitationWindow <= 0 {
+		return fmt.Errorf("config: invitation throttling must be positive")
 	}
 	return nil
 }

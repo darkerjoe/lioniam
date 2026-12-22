@@ -24,6 +24,7 @@ import (
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditservice "github.com/darkerjoe/lioniam/audit/service"
 	"github.com/darkerjoe/lioniam/platform/config"
+	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/logging"
 	"github.com/darkerjoe/lioniam/platform/mail"
@@ -66,6 +67,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	emailCipher, err := crypto.LoadEmailCipher(cfg.EmailPayloadKey, cfg.Env)
+	if err != nil {
+		return err
+	}
 
 	worker := &auditservice.Worker{
 		Repository: auditinfra.NewOutboxStore(pool),
@@ -79,7 +84,15 @@ func run() error {
 				if err := json.Unmarshal(event.Payload, &payload); err != nil {
 					return fmt.Errorf("decode email event: %w", err)
 				}
-				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: payload.Text})
+				text := payload.Text
+				if payload.TextCiphertext != "" {
+					decrypted, err := emailCipher.OpenString(payload.TextCiphertext)
+					if err != nil {
+						return fmt.Errorf("decrypt email event: %w", err)
+					}
+					text = decrypted
+				}
+				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: text})
 			default:
 				logger.Warn("outbox: unknown event type ignored", "event_id", event.ID, "event_type", event.EventType)
 				return nil

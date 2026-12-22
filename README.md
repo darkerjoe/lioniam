@@ -118,16 +118,18 @@ pnpm test:e2e:install
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` 用 route mock 覆盖登录 CSRF、注册、flow 品牌与页面骨架。真实后端浏览器 E2E 需要先在 `127.0.0.1:8080` 启动带 PostgreSQL 的 LionIAM，并准备一个可登录用户：
+`pnpm test:e2e` 用 route mock 覆盖登录 CSRF、注册、flow 品牌与页面骨架。真实后端浏览器 E2E 需要先在 `127.0.0.1:8080` 启动带 PostgreSQL 的 LionIAM，并准备一个可登录用户；邀请链接激活用例还需要 `lioniam-admin` 可执行文件和数据库 DSN：
 
 ```powershell
 $env:LIONIAM_E2E_BACKEND='1'
 $env:LIONIAM_E2E_EMAIL='e2e@example.com'
 $env:LIONIAM_E2E_PASSWORD='...'
+$env:LIONIAM_E2E_ADMIN_BIN='C:\ws-lioniam\.tmp\lioniam-admin.exe'
+$env:LIONIAM_DB_DSN='postgres://.../lioniam?sslmode=disable'
 pnpm test:e2e:real
 ```
 
-Vite 开发代理设置 `changeOrigin: false`，使后端 Origin/CSRF 校验看到的是认证前端 host（`127.0.0.1:5182`）。
+`LIONIAM_E2E_BACKEND=1` 只是让 Playwright 跳过用例的开关；它会继承当前 PowerShell 进程环境变量。邀请用例使用 `LIONIAM_E2E_ADMIN_BIN` 调用 `create-tenant`/`invite`，并用 `LIONIAM_DB_DSN` 访问数据库。Vite 开发代理设置 `changeOrigin: false`，使后端 Origin/CSRF 校验看到的是认证前端 host（`127.0.0.1:5182`）。
 
 ### CI 与私有框架仓库
 
@@ -174,20 +176,18 @@ CI 还包含：
 - 注册申请→邮箱验证→审核→激活、登录/会话/登出、密码重置领域与用例服务；
 - `/v1/auth/*` MVC API：Cookie、CSRF、统一信封；`/v1/auth/flow` 返回授权请求品牌/scopes/登录态；服务层测试覆盖注册激活与重置流程；
 - 租户/成员/邀请仓储与用例：租户创建、邀请创建、邀请令牌接受与成员关系；`/v1/auth/activate` 同时接受审核激活令牌和邀请令牌；
-- 租户创建预置 `tenant_admin` 系统角色与租户级权限，邀请可携带角色并在接受时转换为 `role_bindings`；注册审核禁止自审；
-- Worker 处理 `email.send` Outbox 事件（log/SMTP）；
-- 登录按邮箱/IP 限流（`LIONIAM_LOGIN_MAX_FAILURES`、`LIONIAM_LOGIN_WINDOW`）；认证/审核关键操作写 `audit_events`；
+- 租户创建预置 `tenant_admin` 与默认 `member` 系统角色，邀请可携带角色并在接受时转换为 `role_bindings`；注册审核禁止自审；
+- Worker 处理 `email.send` Outbox 事件（log/SMTP）；邮件正文 AES-256-GCM 加密，Worker 使用同一 `LIONIAM_EMAIL_PAYLOAD_KEY` 解密；
+- 登录、注册、密码重置请求、邀请分别限流；认证/审核关键操作写 `audit_events`，自审拒绝写 denied 审计；
+- 注册申请携带 `requested_tenant_id` 激活时创建成员关系并绑定默认 `member` 角色；
 - `lioniam-admin` 运维命令：`bootstrap-admin`、`create-tenant`、`approve-registration`、`reject-registration`、`invite`；
-- 注册申请携带 `requested_tenant_id` 时，在激活阶段创建目标租户成员关系；
 - `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）；
-- 真实后端 + PostgreSQL 的浏览器登录/登出 E2E（`pnpm test:e2e:real`）通过。
+- 真实后端 + PostgreSQL 的浏览器 E2E（`pnpm test:e2e:real`）覆盖登录/登出、注册/忘记密码、邀请链接激活（3 passed）。
 
 **M2 尚未完成（下一批）：**
 
-- 审核/邀请/租户成员的 HTTP 管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
-- 多租户注册审核中的角色联动与角色管理接口；
-- 前端使用 flow 品牌字段；注册/重置/邀请的进一步限流与审计覆盖；
-- 真实后端浏览器 E2E 扩展到注册/激活/邀请/密码重置流程；管理后台业务页面。
+- 审核/邀请/租户成员的 HTTP 管理接口与角色管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
+- 真实后端浏览器 E2E 扩展注册审核后激活、密码重置 token 全流程，并考虑纳入 CI；管理后台业务页面。
 
 **尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
 
@@ -196,5 +196,6 @@ CI 还包含：
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- Playwright 5 passed（route mock）；真实后端登录/登出 E2E 1 passed；
+- Playwright 5 passed（route mock）；真实后端浏览器 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
+- Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
 - 本地配置样例见 `deploy/config.example.env`。

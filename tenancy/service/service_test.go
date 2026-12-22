@@ -132,12 +132,115 @@ func (f *fakeUsers) ExistsByEmail(_ context.Context, email string) (bool, error)
 	return f.emails[email], nil
 }
 
+type fakeThrottle struct {
+	failures map[string]int
+	blocked  map[string]bool
+}
+
+func (f *fakeThrottle) Blocked(_ context.Context, key string, _ time.Time) (bool, error) {
+	return f.blocked[key], nil
+}
+
+func (f *fakeThrottle) RecordFailure(_ context.Context, key string, _ time.Time, _ time.Duration, maxAttempts int) (bool, error) {
+	f.failures[key]++
+	if f.failures[key] >= maxAttempts {
+		f.blocked[key] = true
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeThrottle) Reset(_ context.Context, key string) error {
+	delete(f.failures, key)
+	delete(f.blocked, key)
+	return nil
+}
+
+func TestInviteRateLimited(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	svc, err := New(Options{
+		Tenants:     &fakeTenants{byID: map[string]domain.Tenant{}},
+		Memberships: &fakeMemberships{},
+		Invitations: &fakeInvitations{byID: map[string]domain.Invitation{}},
+		Users:       &fakeUsers{emails: map[string]bool{}},
+		Tx:          fakeTx{}, Outbox: &fakeOutbox{}, Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
+		Clock: clock.Fixed{At: now}, AuthUIBaseURL: "https://iam.example.com/auth",
+		InvitationMaxAttempts: 2, InvitationWindow: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tenant, err := svc.CreateTenant(ctx, CreateTenantInput{Name: "Throttle", Slug: "throttle"})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	for _, email := range []string{"invite1@example.com", "invite2@example.com"} {
+		if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: email, InvitedByUserID: "admin-1"}); err != nil {
+			t.Fatalf("Invite %s: %v", email, err)
+		}
+	}
+	if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: "invite3@example.com", InvitedByUserID: "admin-1"}); err == nil {
+		t.Fatal("expected invitation rate limit")
+	}
+}
+
+type fakeRoles struct {
+	assignedTenant string
+	assignedUser   string
+}
+
+func (f *fakeRoles) ProvisionTenant(_ context.Context, _ string, _ time.Time) error    { return nil }
+func (f *fakeRoles) ValidateTenantRoles(_ context.Context, _ string, _ []string) error { return nil }
+func (f *fakeRoles) BindInvitationRoles(_ context.Context, _, _, _, _ string, _ time.Time) error {
+	return nil
+}
+func (f *fakeRoles) AssignMemberRole(_ context.Context, tenantID, userID, _ string, _ time.Time) error {
+	f.assignedTenant = tenantID
+	f.assignedUser = userID
+	return nil
+}
+
+func TestJoinTenantAssignsMemberRole(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	memberships := &fakeMemberships{}
+	roles := &fakeRoles{}
+	svc, err := New(Options{
+		Tenants: &fakeTenants{byID: map[string]domain.Tenant{}}, Memberships: memberships,
+		Invitations: &fakeInvitations{byID: map[string]domain.Invitation{}},
+		Users:       &fakeUsers{emails: map[string]bool{}}, Roles: roles,
+		Tx: fakeTx{}, Outbox: &fakeOutbox{}, Clock: clock.Fixed{At: now},
+		AuthUIBaseURL: "https://iam.example.com/auth",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tenant, err := svc.CreateTenant(ctx, CreateTenantInput{Name: "Join", Slug: "join"})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	if err := svc.JoinTenant(ctx, tenant.ID, "user-1", now); err != nil {
+		t.Fatalf("JoinTenant: %v", err)
+	}
+	if len(memberships.items) != 1 || !memberships.items[0].IsHome {
+		t.Fatalf("unexpected memberships: %+v", memberships.items)
+	}
+	if roles.assignedTenant != tenant.ID || roles.assignedUser != "user-1" {
+		t.Fatalf("member role assignment = %+v", roles)
+	}
+}
+
 func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	invitations := &fakeInvitations{byID: map[string]domain.Invitation{}}
 	memberships := &fakeMemberships{}
 	outbox := &fakeOutbox{}
+	emailCipher, err := crypto.NewEmailCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if err != nil {
+		t.Fatalf("NewEmailCipher: %v", err)
+	}
 	svc, err := New(Options{
 		Tenants:       &fakeTenants{byID: map[string]domain.Tenant{}},
 		Memberships:   memberships,
@@ -145,6 +248,7 @@ func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 		Users:         &fakeUsers{emails: map[string]bool{}},
 		Tx:            fakeTx{},
 		Outbox:        outbox,
+		EmailCipher:   emailCipher,
 		Clock:         clock.Fixed{At: now},
 		AuthUIBaseURL: "https://iam.example.com/auth",
 	})
@@ -169,8 +273,12 @@ func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 	if err := json.Unmarshal(outbox.events[0].Payload, &payload); err != nil {
 		t.Fatalf("email payload: %v", err)
 	}
-	if !strings.Contains(payload.Text, "token="+result.Token) {
-		t.Fatalf("invitation link missing token: %q", payload.Text)
+	if payload.Text != "" || payload.TextCiphertext == "" {
+		t.Fatalf("expected encrypted invitation payload, got %+v", payload)
+	}
+	emailText, err := emailCipher.OpenString(payload.TextCiphertext)
+	if err != nil || !strings.Contains(emailText, "token="+result.Token) {
+		t.Fatalf("invitation link missing token: %q, %v", emailText, err)
 	}
 
 	invitation, err := svc.FindPendingByTokenHash(ctx, crypto.HashToken(result.Token), now)

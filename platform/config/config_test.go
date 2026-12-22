@@ -30,18 +30,25 @@ func TestLoadReadsEnvironment(t *testing.T) {
 
 func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 	cfg := Config{
-		Env:                "production",
-		HTTPAddr:           ":8080",
-		PublicURL:          "http://iam.example.com",
-		CookieSecure:       true,
-		DBDSN:              "postgres://example",
-		AuthCodeTTL:        time.Minute,
-		AccessTokenTTL:     time.Minute,
-		RefreshTokenTTL:    time.Minute,
-		SessionIdleTTL:     time.Minute,
-		SessionAbsoluteTTL: time.Minute,
-		LoginMaxFailures:   5,
-		LoginWindow:        time.Minute,
+		Env:                   "production",
+		HTTPAddr:              ":8080",
+		PublicURL:             "http://iam.example.com",
+		CookieSecure:          true,
+		DBDSN:                 "postgres://example",
+		EmailPayloadKey:       "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		AuthCodeTTL:           time.Minute,
+		AccessTokenTTL:        time.Minute,
+		RefreshTokenTTL:       time.Minute,
+		SessionIdleTTL:        time.Minute,
+		SessionAbsoluteTTL:    time.Minute,
+		LoginMaxFailures:      5,
+		LoginWindow:           time.Minute,
+		RegisterMaxAttempts:   5,
+		RegisterWindow:        time.Minute,
+		ResetMaxAttempts:      5,
+		ResetWindow:           time.Minute,
+		InvitationMaxAttempts: 5,
+		InvitationWindow:      time.Minute,
 	}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected production public URL https validation to fail")

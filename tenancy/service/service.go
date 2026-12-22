@@ -13,6 +13,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +28,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/ids"
+	"github.com/darkerjoe/lioniam/platform/security"
 	"github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
@@ -49,6 +52,7 @@ type RoleService interface {
 	ProvisionTenant(ctx context.Context, tenantID string, now time.Time) error
 	ValidateTenantRoles(ctx context.Context, tenantID string, roleIDs []string) error
 	BindInvitationRoles(ctx context.Context, invitationID, tenantID, userID, grantedBy string, now time.Time) error
+	AssignMemberRole(ctx context.Context, tenantID, userID, grantedBy string, now time.Time) error
 }
 
 // Options 是租户服务依赖。
@@ -60,10 +64,14 @@ type Options struct {
 	Roles       RoleService
 	Tx          TxManager
 	Outbox      Outbox
+	Throttle    security.Throttle
+	EmailCipher *crypto.EmailCipher
 	Clock       clock.Clock
 
-	AuthUIBaseURL string
-	InvitationTTL time.Duration
+	AuthUIBaseURL         string
+	InvitationTTL         time.Duration
+	InvitationMaxAttempts int
+	InvitationWindow      time.Duration
 }
 
 // Service 编排租户创建与邀请用例。
@@ -84,6 +92,12 @@ func New(opts Options) (*Service, error) {
 	}
 	if opts.InvitationTTL <= 0 {
 		opts.InvitationTTL = 7 * 24 * time.Hour
+	}
+	if opts.InvitationMaxAttempts <= 0 {
+		opts.InvitationMaxAttempts = 20
+	}
+	if opts.InvitationWindow <= 0 {
+		opts.InvitationWindow = 15 * time.Minute
 	}
 	if strings.TrimSpace(opts.AuthUIBaseURL) == "" {
 		return nil, fmt.Errorf("tenancy service: AuthUIBaseURL is required")
@@ -154,6 +168,10 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		return InviteResult{}, err
 	}
 	now := s.now()
+	throttleKeys := inviteThrottleKeys(email, input.InvitedByUserID)
+	if err := s.checkInviteThrottle(ctx, throttleKeys, now); err != nil {
+		return InviteResult{}, err
+	}
 	tenant, err := s.opts.Tenants.FindByID(ctx, input.TenantID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -213,18 +231,29 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		if err != nil {
 			return err
 		}
-		payload, err := json.Marshal(auditdomain.EmailSendPayload{
-			To: []string{email}, Subject: "邀请你加入 LionIAM",
-			Text: fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, s.opts.InvitationTTL, link),
-		})
+		emailText := fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, s.opts.InvitationTTL, link)
+		payloadValue := auditdomain.EmailSendPayload{To: []string{email}, Subject: "邀请你加入 LionIAM"}
+		if s.opts.EmailCipher != nil {
+			sealed, err := s.opts.EmailCipher.SealString(emailText)
+			if err != nil {
+				return err
+			}
+			payloadValue.TextCiphertext = sealed
+		} else {
+			payloadValue.Text = emailText
+		}
+		payload, err := json.Marshal(payloadValue)
 		if err != nil {
 			return err
 		}
-		return s.opts.Outbox.Enqueue(txCtx, auditdomain.OutboxEvent{
+		if err := s.opts.Outbox.Enqueue(txCtx, auditdomain.OutboxEvent{
 			ID: eventID, EventType: auditdomain.EventEmailSend,
 			AggregateType: "invitation", AggregateID: invitation.ID,
 			Payload: payload, AvailableAt: s.now(),
-		})
+		}); err != nil {
+			return err
+		}
+		return s.recordInviteThrottle(txCtx, throttleKeys, now)
 	}); err != nil {
 		return InviteResult{}, err
 	}
@@ -260,11 +289,19 @@ func (s *Service) JoinTenant(ctx context.Context, tenantID, userID string, now t
 		if err != nil {
 			return err
 		}
-		return s.opts.Memberships.Create(txCtx, domain.Membership{
+		if err := s.opts.Memberships.Create(txCtx, domain.Membership{
 			ID: membershipID, TenantID: tenantID, UserID: userID,
 			Status: domain.MembershipActive, IsHome: !hasHome, JoinedAt: &now,
 			CreatedAt: now, UpdatedAt: now,
-		})
+		}); err != nil {
+			return err
+		}
+		if s.opts.Roles != nil {
+			if err := s.opts.Roles.AssignMemberRole(txCtx, tenantID, userID, "", now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -305,6 +342,43 @@ func (s *Service) AcceptInvitation(ctx context.Context, invitation domain.Invita
 		}
 		return nil
 	})
+}
+
+func inviteThrottleKeys(email, actor string) []string {
+	sum := sha256.Sum256([]byte(email))
+	keys := []string{"invite:email:" + hex.EncodeToString(sum[:])}
+	if strings.TrimSpace(actor) != "" {
+		keys = append(keys, "invite:actor:"+actor)
+	}
+	return keys
+}
+
+func (s *Service) checkInviteThrottle(ctx context.Context, keys []string, now time.Time) error {
+	if s.opts.Throttle == nil {
+		return nil
+	}
+	for _, key := range keys {
+		blocked, err := s.opts.Throttle.Blocked(ctx, key, now)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return fmt.Errorf("too many invitation attempts")
+		}
+	}
+	return nil
+}
+
+func (s *Service) recordInviteThrottle(ctx context.Context, keys []string, now time.Time) error {
+	if s.opts.Throttle == nil {
+		return nil
+	}
+	for _, key := range keys {
+		if _, err := s.opts.Throttle.RecordFailure(ctx, key, now, s.opts.InvitationWindow, s.opts.InvitationMaxAttempts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) now() time.Time {
