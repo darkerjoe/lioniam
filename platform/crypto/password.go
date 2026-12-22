@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	passwordHashAlgorithm  = "pbkdf2-sha256"
+	passwordHashAlgorithm  = "pbkdf2-sha256" // #nosec G101 -- algorithm identifier, not a credential
 	PasswordHashIterations = 600_000
 	passwordSaltLength     = 16
 	passwordKeyLength      = 32
@@ -34,7 +34,7 @@ const (
 )
 
 // DummyPasswordHash 是有效占位哈希，用于登录失败时保持相近的计算成本。
-const DummyPasswordHash = "pbkdf2-sha256$600000$McBM83HP+ECOJNUzLVo5hA$1XDn2cT0aaravDUqY6laxfGceln9lHMvcQx5I9w8Xdo"
+const DummyPasswordHash = "pbkdf2-sha256$600000$McBM83HP+ECOJNUzLVo5hA$1XDn2cT0aaravDUqY6laxfGceln9lHMvcQx5I9w8Xdo" // #nosec G101 -- timing-equalization dummy hash, not a credential
 
 // HashPassword 生成 pbkdf2-sha256$<iterations>$<salt>$<key> 格式的密码哈希。
 func HashPassword(password string) (string, error) {

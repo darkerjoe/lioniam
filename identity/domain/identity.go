@@ -46,7 +46,7 @@ const (
 type TokenPurpose string
 
 const (
-	TokenEmailVerification      TokenPurpose = "email_verification"
+	TokenEmailVerification      TokenPurpose = "email_verification" // #nosec G101 -- token purpose label, not a credential
 	TokenRegistrationActivation TokenPurpose = "registration_activation"
 	TokenPasswordReset          TokenPurpose = "password_reset"
 )

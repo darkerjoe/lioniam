@@ -103,8 +103,8 @@ func Load() (Config, error) {
 		SMTPUser:              getEnv("LIONIAM_SMTP_USER", ""),
 		SMTPPassword:          getSecret("LIONIAM_SMTP_PASSWORD"),
 		SMTPFrom:              getEnv("LIONIAM_SMTP_FROM", "no-reply@lioniam.local"),
-		DBMaxConns:            int32(getInt("LIONIAM_DB_MAX_OPEN_CONNS", 10)),
-		DBMinConns:            int32(getInt("LIONIAM_DB_MIN_IDLE_CONNS", 0)),
+		DBMaxConns:            getInt32("LIONIAM_DB_MAX_OPEN_CONNS", 10),
+		DBMinConns:            getInt32("LIONIAM_DB_MIN_IDLE_CONNS", 0),
 		DBConnectTTL:          getDuration("LIONIAM_DB_CONNECT_TIMEOUT", 5*time.Second),
 	}
 	cfg.DBDSN = getSecret("LIONIAM_DB_DSN")
@@ -161,6 +161,15 @@ func (c Config) Validate() error {
 	if c.LoginMaxFailures <= 0 || c.LoginWindow <= 0 {
 		return fmt.Errorf("config: login throttling must be positive")
 	}
+	if c.DBMaxConns <= 0 {
+		return fmt.Errorf("config: LIONIAM_DB_MAX_OPEN_CONNS must be positive")
+	}
+	if c.DBMinConns < 0 {
+		return fmt.Errorf("config: LIONIAM_DB_MIN_IDLE_CONNS must not be negative")
+	}
+	if c.DBMinConns > c.DBMaxConns {
+		return fmt.Errorf("config: LIONIAM_DB_MIN_IDLE_CONNS must not exceed LIONIAM_DB_MAX_OPEN_CONNS")
+	}
 	if c.RegisterMaxAttempts <= 0 || c.RegisterWindow <= 0 {
 		return fmt.Errorf("config: registration throttling must be positive")
 	}
@@ -186,6 +195,7 @@ func getSecret(key string) string {
 	}
 	fileKey := key + "_FILE"
 	if path, ok := os.LookupEnv(fileKey); ok && strings.TrimSpace(path) != "" {
+		// #nosec G304 -- secret file path is operator-controlled environment, not request input.
 		raw, err := os.ReadFile(path)
 		if err == nil {
 			return strings.TrimSpace(string(raw))
@@ -204,6 +214,19 @@ func getBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return parsed
+}
+
+func getInt32(key string, fallback int32) int32 {
+	value, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 32)
+	if err != nil {
+		return fallback
+	}
+	// #nosec G115 -- ParseInt with bitSize 32 guarantees the value fits int32.
+	return int32(parsed)
 }
 
 func getInt(key string, fallback int) int {

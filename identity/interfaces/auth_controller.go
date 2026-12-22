@@ -318,6 +318,7 @@ func validateOrigin(r *http.Request) error {
 
 func (c *AuthController) setCookie(ctx *mvc.Context, name, value string, ttl time.Duration) {
 	maxAge := int(ttl.Seconds())
+	// #nosec G124 -- Secure follows LIONIAM_COOKIE_SECURE; production config requires true.
 	http.SetCookie(ctx.Request.RW(), &http.Cookie{
 		Name: name, Value: value, Path: "/", HttpOnly: true, Secure: c.CookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: maxAge, Expires: time.Now().Add(ttl),
@@ -325,6 +326,7 @@ func (c *AuthController) setCookie(ctx *mvc.Context, name, value string, ttl tim
 }
 
 func (c *AuthController) clearCookie(ctx *mvc.Context, name string) {
+	// #nosec G124 -- Secure follows LIONIAM_COOKIE_SECURE; production config requires true.
 	http.SetCookie(ctx.Request.RW(), &http.Cookie{
 		Name: name, Value: "", Path: "/", HttpOnly: true, Secure: c.CookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(0, 0),

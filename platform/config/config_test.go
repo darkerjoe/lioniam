@@ -35,6 +35,8 @@ func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 		PublicURL:             "http://iam.example.com",
 		CookieSecure:          true,
 		DBDSN:                 "postgres://example",
+		DBMaxConns:            10,
+		DBMinConns:            0,
 		EmailPayloadKey:       "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 		AuthCodeTTL:           time.Minute,
 		AccessTokenTTL:        time.Minute,
@@ -56,6 +58,22 @@ func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 	cfg.PublicURL = "https://iam.example.com"
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidDBConnectionLimits(t *testing.T) {
+	t.Setenv("LIONIAM_ENV", "development")
+	t.Setenv("LIONIAM_HTTP_ADDR", ":8080")
+	t.Setenv("LIONIAM_PUBLIC_URL", "http://localhost:8080")
+	t.Setenv("LIONIAM_DB_MAX_OPEN_CONNS", "0")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected zero DB max connections to fail validation")
+	}
+
+	t.Setenv("LIONIAM_DB_MAX_OPEN_CONNS", "10")
+	t.Setenv("LIONIAM_DB_MIN_IDLE_CONNS", "11")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected min idle connections above max to fail validation")
 	}
 }
 

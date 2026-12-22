@@ -206,7 +206,7 @@ func (s *SecretStore) Revoke(ctx context.Context, appID, secretID string, now ti
 
 const secretSelect = `SELECT id::text, app_id::text, secret_prefix, secret_hash, status,
 	created_at, expires_at, retired_at, COALESCE(created_by_user_id::text, '')
-	FROM app_secrets`
+	FROM app_secrets` // #nosec G101 -- SQL projection of secret metadata, not a credential
 
 func scanSecrets(rows pgx.Rows) ([]domain.AppSecret, error) {
 	defer rows.Close()
