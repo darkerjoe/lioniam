@@ -162,6 +162,54 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	return app, "", nil
 }
 
+type UpdateClientInput struct {
+	AppID                  string
+	Name                   string
+	AllowedGrantTypes      []string
+	RedirectURIs           []string
+	PostLogoutRedirectURIs []string
+	AllowedScopes          []string
+	Branding               []byte
+}
+
+// UpdateClient 更新非凭据配置；客户端类型、认证方式与 secret 不在此处变更。
+func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (domain.Application, error) {
+	app, err := s.FindByID(ctx, input.AppID)
+	if err != nil {
+		return domain.Application{}, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		return domain.Application{}, fmt.Errorf("application name must be 1-100 characters")
+	}
+	if err := validateRedirectURIs(input.RedirectURIs); err != nil {
+		return domain.Application{}, err
+	}
+	if err := validateRedirectURIs(input.PostLogoutRedirectURIs); err != nil {
+		return domain.Application{}, err
+	}
+	branding := input.Branding
+	if len(branding) == 0 {
+		branding = []byte(`{}`)
+	}
+	if !json.Valid(branding) {
+		return domain.Application{}, fmt.Errorf("branding must be valid JSON")
+	}
+	app.Name = name
+	app.AllowedGrantTypes = nonNilStrings(input.AllowedGrantTypes)
+	app.RedirectURIs = nonNilStrings(input.RedirectURIs)
+	app.PostLogoutRedirectURIs = nonNilStrings(input.PostLogoutRedirectURIs)
+	app.AllowedScopes = nonNilStrings(input.AllowedScopes)
+	app.Branding = branding
+	app.UpdatedAt = s.opts.Clock.Now().UTC()
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		return s.opts.Apps.Update(txCtx, app)
+	}); err != nil {
+		return domain.Application{}, err
+	}
+	return app, nil
+}
+
 func (s *Service) FindByID(ctx context.Context, appID string) (domain.Application, error) {
 	if _, err := uuid.Parse(appID); err != nil {
 		return domain.Application{}, domain.ErrNotFound

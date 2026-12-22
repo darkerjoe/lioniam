@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const backendURL = process.env.LIONIAM_BACKEND_URL ?? 'http://127.0.0.1:8080';
+
 export default defineConfig({
   base: '/auth/',
   plugins: [react()],
@@ -9,9 +11,9 @@ export default defineConfig({
     port: 5182,
     strictPort: true,
     proxy: {
-      '/oauth2': { target: 'http://127.0.0.1:8080', changeOrigin: false },
-      '/.well-known': { target: 'http://127.0.0.1:8080', changeOrigin: false },
-      '/v1': { target: 'http://127.0.0.1:8080', changeOrigin: false },
+      '/oauth2': { target: backendURL, changeOrigin: false },
+      '/.well-known': { target: backendURL, changeOrigin: false },
+      '/v1': { target: backendURL, changeOrigin: false },
     },
   },
   build: {

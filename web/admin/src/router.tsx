@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { Spin } from 'antd';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { RequireAuth } from './auth/RequireAuth';
 import { AppShell } from './shell/AppShell';
 
 const Dashboard = lazy(() =>
@@ -32,8 +33,16 @@ function placeholder(title: string, subtitle: string) {
 export const router = createBrowserRouter(
   [
     {
+      path: '/oauth/callback',
+      element: withSuspense(<OAuthCallback />),
+    },
+    {
       path: '/',
-      element: <AppShell />,
+      element: (
+        <RequireAuth>
+          <AppShell />
+        </RequireAuth>
+      ),
       children: [
         { index: true, element: <Navigate to="/dashboard" replace /> },
         { path: 'dashboard', element: withSuspense(<Dashboard />) },
@@ -46,7 +55,6 @@ export const router = createBrowserRouter(
         { path: 'applications', element: placeholder('应用', '应用、凭据、接入申请与权限目录') },
         { path: 'roles', element: placeholder('角色与授权', '角色、绑定与资源 ACL') },
         { path: 'audit', element: placeholder('审计', '认证、管理与敏感授权事件') },
-        { path: 'oauth/callback', element: withSuspense(<OAuthCallback />) },
         { path: '*', element: withSuspense(<NotFound />) },
       ],
     },

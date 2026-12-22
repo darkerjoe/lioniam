@@ -121,6 +121,7 @@ type AppSecret struct {
 
 type Repository interface {
 	Create(ctx context.Context, app Application) error
+	Update(ctx context.Context, app Application) error
 	FindByID(ctx context.Context, appID string) (Application, error)
 	FindBySlug(ctx context.Context, slug string) (Application, error)
 }

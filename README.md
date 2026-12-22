@@ -1,6 +1,6 @@
 # LionIAM
 
-LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M2 实现进行中**：M1 工程骨架已完成；M2 已落地身份/注册/会话后端基础、首版 `/v1/auth/*` MVC API 与 `web/auth` 真实表单；OAuth2/OIDC 协议实现仍在 M3，邀请/审核管理接口仍在后续阶段。
+LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库处于 **M3 实现进行中**：M1、M2 已完成；M3 已落地 OAuth 客户端管理、授权码 + PKCE、刷新轮换、Client Credentials、发现文档/JWKS、introspection/revocation/userinfo/logout，以及 `web/admin` 的 `iam-admin` OAuth PKCE 登录壳。应用接入申请、权限目录与签名密钥轮换仍在 M3 后续。
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
@@ -18,7 +18,7 @@ LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、
 cmd/              后端进程入口：lioniam、lioniam-worker、lioniam-migrate、lioniam-admin
 bootstrap/        Liongo App、Route/Action、MVC/DDD 装配与顶层 HTTP 分区
 identity/         身份上下文（domain/infra/service/interfaces；M2 认证与注册服务）
-oauth/            OAuth2/OIDC 上下文（显式协议 handler 骨架，M3 实现)
+oauth/            OAuth2/OIDC 上下文（授权/令牌/自省/撤销/UserInfo/Logout/JWKS）
 audit/            审计/Outbox 领域、仓储与 Worker（M2 起发送邮件事件）
 platform/         配置、日志、时钟、ID、数据库/迁移、crypto、邮件、HTTP server、响应信封
 configs/          Liongo 运行配置（app.json）
@@ -80,7 +80,15 @@ go run ./cmd/lioniam-admin create-tenant -name Acme -slug acme
 go run ./cmd/lioniam-admin approve-registration -email user@example.com -reviewer-email admin@example.com -print-link
 go run ./cmd/lioniam-admin reject-registration -email user@example.com -reviewer-email admin@example.com -reason "..."
 go run ./cmd/lioniam-admin invite -tenant-id <uuid> -email user@example.com -invited-by admin@example.com -role-codes tenant_admin -print-link
+
+# M3 OAuth 客户端与管理后台客户端
+go run ./cmd/lioniam-admin create-app -name "OAuth Demo" -slug oauth-demo -client-type public \
+  -redirect-uris "http://127.0.0.1:5180/admin/oauth/callback" \
+  -grant-types "authorization_code,refresh_token" -scopes "openid,profile,email,offline_access,iam.runtime"
+go run ./cmd/lioniam-admin ensure-admin-client
 ```
+
+`ensure-admin-client` 会创建或复用 `iam-admin` 公开客户端，打印 `client_id` 与 `VITE_IAM_ADMIN_CLIENT_ID` 配置行；默认回调为 `http://127.0.0.1:5180/admin/oauth/callback`。
 
 `create-tenant` 会预置 `tenant_admin` 系统角色并绑定租户级权限；`invite` 通过 `-role-codes` 指定目标角色（角色必须属于该租户）。`approve-registration`/`reject-registration` 要求 reviewer 是 `platform_admins` 成员；`-print-link` 是本地开发便利开关，生产环境请配置 SMTP 并依赖 Worker 发信。
 
@@ -90,9 +98,10 @@ go run ./cmd/lioniam-admin invite -tenant-id <uuid> -email user@example.com -inv
 - `GET /readyz` → 检查 PostgreSQL 连接（开发环境无 DSN 时为 503）
 - `GET /metrics` → Prometheus 指标
 - `GET /v1/auth/session` → 当前会话 + 下发 `lioniam_csrf` Cookie/CSRF token（无 DB 时返回未登录）
-- `/v1/auth/*` → 注册/验证/审核后激活/登录/登出/密码重置首版实现（Cookie + CSRF；无 DB 时非 session 接口返回 503）
-- `GET /oauth2/token` → 显式 OAuth handler 占位（标准 `error` 结构，501；M3 替换）
-- `GET /.well-known/openid-configuration` → 同上
+- `/v1/auth/*` → 注册/验证/审核后激活/登录/登出/密码重置（Cookie + CSRF；无 DB 时非 session 接口返回 503）
+- `GET /.well-known/openid-configuration`、`GET /oauth2/jwks` → 发现文档与 JWKS
+- `GET /oauth2/authorize`、`POST /oauth2/token` → 授权码 + PKCE、刷新轮换、Client Credentials
+- `POST /oauth2/introspect`、`POST /oauth2/revoke`、`GET/POST /oauth2/userinfo`、`GET/POST /oauth2/logout`
 
 无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
@@ -109,7 +118,19 @@ pnpm dev:auth    # http://127.0.0.1:5182/auth/login
 pnpm dev:admin   # http://127.0.0.1:5180/admin/dashboard
 ```
 
-管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`；管理后台仍是页面骨架，真实 OAuth 登录与 `/v1/admin/*` 在 M3/M4 接入。
+管理员后台由 LionUI starter 导出后改为 LionIAM 路由，LionUI 依赖在 `web/admin/vendor/dmt-lionui-react-0.1.0.tgz`。`web/auth` 已接入登录、注册申请、验证、激活、忘记/重置密码、登出表单与 `/v1/auth/*`。
+
+`web/admin` 已接入 `iam-admin` 公开客户端的授权码 + PKCE 登录壳，access token 只保存在页面内存中，支持 SSO 静默续期与内存态路由守卫。本地使用前：
+
+```powershell
+# 1) 创建或复用 iam-admin 客户端，记录输出的 client_id
+go run ./cmd/lioniam-admin ensure-admin-client
+
+# 2) 写入 web/admin/.env.local（该文件不提交）
+# VITE_IAM_ADMIN_CLIENT_ID=<上一步输出的 client_id>
+```
+
+启动后端与 `pnpm dev:admin` 后打开 `http://127.0.0.1:5180/admin/dashboard`，会跳转到认证前端登录。管理业务页面与 `/v1/admin/*` 仍在 M4。
 
 Playwright 用例位于 `web/playwright.config.ts` 与 `web/tests/`。首次执行前安装浏览器：
 
@@ -118,7 +139,7 @@ pnpm test:e2e:install
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` 用 route mock 覆盖登录 CSRF、注册、flow 品牌与页面骨架。真实后端浏览器 E2E 需要先在 `127.0.0.1:8080` 启动带 PostgreSQL 的 LionIAM，并准备一个可登录用户；邀请链接激活用例还需要 `lioniam-admin` 可执行文件和数据库 DSN：
+`pnpm test:e2e` 用 route mock 覆盖认证前端登录 CSRF、注册、flow 品牌，以及 `web/admin` 的 iam-admin PKCE 回调、令牌交换与用户信息。真实后端浏览器 E2E 需要先在 `127.0.0.1:8080` 启动带 PostgreSQL 的 LionIAM，并准备一个可登录用户；邀请链接激活用例还需要 `lioniam-admin` 可执行文件和数据库 DSN。认证前端真实 E2E：
 
 ```powershell
 $env:LIONIAM_E2E_BACKEND='1'
@@ -130,6 +151,17 @@ pnpm test:e2e:real
 ```
 
 `LIONIAM_E2E_BACKEND=1` 只是让 Playwright 跳过用例的开关；它会继承当前 PowerShell 进程环境变量。邀请用例使用 `LIONIAM_E2E_ADMIN_BIN` 调用 `create-tenant`/`invite`，并用 `LIONIAM_DB_DSN` 访问数据库。Vite 开发代理设置 `changeOrigin: false`，使后端 Origin/CSRF 校验看到的是认证前端 host（`127.0.0.1:5182`）。
+
+管理后台真实 OAuth E2E 需要先创建 `iam-admin` 客户端并把 `client_id` 注入 Vite，同时准备一个平台管理员。若 8080 被占用，可用 `LIONIAM_BACKEND_URL` 让 Vite 代理指向其他后端端口：
+
+```powershell
+$env:LIONIAM_ADMIN_E2E='1'
+$env:LIONIAM_ADMIN_E2E_EMAIL='admin@example.com'
+$env:LIONIAM_ADMIN_E2E_PASSWORD='...'
+$env:VITE_IAM_ADMIN_CLIENT_ID='<ensure-admin-client 输出的 client_id>'
+$env:LIONIAM_BACKEND_URL='http://127.0.0.1:8080'
+pnpm exec playwright test tests/admin-real.spec.ts
+```
 
 ### CI 与私有框架仓库
 
@@ -169,7 +201,7 @@ CI 还包含：
 - 邮件 Sender（log/SMTP）、Outbox 仓储与 Worker；
 - `web/auth` 与 `web/admin` 前端骨架、pnpm workspace、ESLint、Playwright。
 
-**M2 已落地（进行中）：**
+**M2 已完成：**
 
 - 身份、租户、应用、OAuth、授权、审计表的完整迁移骨架（`0002`–`0009`）；
 - PBKDF2 密码哈希/校验/策略（与 identity 模块编码格式兼容）、事务上下文；
@@ -184,18 +216,34 @@ CI 还包含：
 - `web/auth` 真实表单 + API 客户端；带 `request_id` 的登录页读取 `/v1/auth/flow` 展示受控品牌；Playwright 通过路由 mock 验证登录 CSRF、注册、品牌与页面（5 passed）；
 - 真实后端 + PostgreSQL 的浏览器 E2E（`pnpm test:e2e:real`）覆盖登录/登出、注册/忘记密码、邀请链接激活（3 passed）。
 
-**M2 尚未完成（下一批）：**
+**M3 已完成（第一批）：**
 
-- 审核/邀请/租户成员的 HTTP 管理接口与角色管理接口（Admin API 在 M4；当前由 `lioniam-admin` CLI 操作）；
-- 真实后端浏览器 E2E 扩展注册审核后激活、密码重置 token 全流程，并考虑纳入 CI；管理后台业务页面。
+- `application` 应用/客户端域、PostgreSQL 仓储、`Create` 与 `AuthenticateClient` 用例；`lioniam-admin create-app` 与 `ensure-admin-client`；
+- OAuth 授权请求、授权码（只存哈希、单次消费）、refresh token 与 family 撤销仓储；
+- `/oauth2/authorize`：PKCE S256、redirect URI/scope 校验、登录会话衔接、无会话跳转认证前端；
+- `/oauth2/token`：authorization_code、refresh rotation + 复用检测、client_credentials；access/ID token 签发；
+- `/.well-known/openid-configuration` 与 `/oauth2/jwks`（文件密钥导出 RSA/EC JWK）；
+- `/oauth2/introspect`、`/oauth2/revoke`、`/oauth2/userinfo`、`/oauth2/logout`；
+- `web/admin`：`iam-admin` 公开客户端授权码 + PKCE 登录壳，access token 仅内存态，支持 SSO 静默续期、登出与路由守卫；
+- 真实 PostgreSQL OAuth 集成测试覆盖授权码、PKCE、令牌、刷新复用、Client Credentials、自省、撤销、UserInfo、Logout 与 JWKS；管理后台真实 OAuth 登录/登出 E2E 通过。
 
-**尚未实现：** OAuth2/OIDC 授权、令牌、JWKS、introspection、revocation、userinfo、logout；应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
+**M3 尚未完成（下一批）：**
+
+- `application_requests` 应用接入申请/审核、资源类型与权限目录管理；
+- `signing_keys` 元数据与密钥轮换、多密钥 JWKS、KMS provider；
+- 更完整的协议负向测试与过期授权码/授权请求/刷新令牌清理任务；
+- 新提交的远端 CI 结果确认。
+
+**尚未实现：** 应用/权限目录/角色 ACL、Admin/Runtime API、Go SDK；部署编排（Docker/K8s）等。
 
 ## 验证记录
 
 - `go test ./...`、`go vet ./...`、`go build ./...` 通过；
 - 迁移在临时 PostgreSQL 18 实例上执行 `up → down → up` 通过（CI 门禁使用 PostgreSQL 16）；
 - `pnpm lint`、`pnpm -r typecheck`、`pnpm -r build` 通过；
-- Playwright 5 passed（route mock）；真实后端浏览器 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
+- 真实 PostgreSQL OAuth 集成测试（授权码 + PKCE、令牌、刷新轮换/复用、Client Credentials、自省、撤销、UserInfo、Logout、JWKS）通过；
+- `pnpm test:e2e` 5 passed + 3 skipped（认证前端 mock 与 `iam-admin` PKCE 回调 mock）；管理后台真实 OAuth 登录/登出 E2E 1 passed；
+- 真实后端认证 E2E 3 passed（登录/登出、注册/忘记密码、邀请激活）；
 - Outbox 加密验证：邮件事件仅含 `text_ciphertext`，Worker 用同一密钥解密并成功发布（2/2 published，0 error）；
+- 远端 CI 对 M2 提交已确认全绿；M3 新提交待确认。
 - 本地配置样例见 `deploy/config.example.env`。

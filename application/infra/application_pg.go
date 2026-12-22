@@ -45,6 +45,22 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 	return nil
 }
 
+func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) error {
+	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE applications SET
+		name = $2, status = $3, allowed_grant_types = $4, redirect_uris = $5,
+		post_logout_redirect_uris = $6, allowed_scopes = $7, branding = $8::jsonb, updated_at = $9
+		WHERE app_id = $1::uuid`,
+		app.AppID, app.Name, app.Status, app.AllowedGrantTypes, app.RedirectURIs,
+		app.PostLogoutRedirectURIs, app.AllowedScopes, string(app.Branding), app.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("application: update: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func (s *ApplicationStore) FindByID(ctx context.Context, appID string) (domain.Application, error) {
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),

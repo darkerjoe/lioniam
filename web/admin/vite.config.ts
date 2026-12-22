@@ -9,6 +9,7 @@ const presetSource = resolve(here, '../../packages/lionui-react/src');
 // In the LionUI monorepo, develop against the package source. In an exported
 // standalone project this path does not exist and the installed package is used.
 const hasWorkspacePreset = existsSync(resolve(presetSource, 'index.ts'));
+const backendURL = process.env.LIONIAM_BACKEND_URL ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
   base: '/admin/',
@@ -18,9 +19,9 @@ export default defineConfig({
     port: 5180,
     strictPort: true,
     proxy: {
-      '/oauth2': { target: 'http://127.0.0.1:8080', changeOrigin: false },
-      '/.well-known': { target: 'http://127.0.0.1:8080', changeOrigin: false },
-      '/v1': { target: 'http://127.0.0.1:8080', changeOrigin: false },
+      '/oauth2': { target: backendURL, changeOrigin: false },
+      '/.well-known': { target: backendURL, changeOrigin: false },
+      '/v1': { target: backendURL, changeOrigin: false },
     },
   },
   build: {

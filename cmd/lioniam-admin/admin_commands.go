@@ -305,6 +305,50 @@ func createApplication(args []string) error {
 	})
 }
 
+func ensureAdminClient(args []string) error {
+	fs := flag.NewFlagSet("ensure-admin-client", flag.ContinueOnError)
+	redirectURI := fs.String("redirect-uri", "http://127.0.0.1:5180/admin/oauth/callback", "admin OAuth callback URI")
+	postLogoutURI := fs.String("post-logout-uri", "http://127.0.0.1:5180/admin/", "admin post logout redirect URI")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.Apps == nil {
+			return fmt.Errorf("application service is unavailable")
+		}
+		if existing, err := app.Apps.FindBySlug(ctx, "iam-admin"); err == nil {
+			if _, err := app.Apps.UpdateClient(ctx, applicationservice.UpdateClientInput{
+				AppID: existing.AppID, Name: "LionIAM Admin",
+				AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
+				PostLogoutRedirectURIs: []string{*postLogoutURI},
+				AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
+				Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", existing.AppID, existing.AppID)
+			fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", existing.AppID)
+			return nil
+		} else if err != applicationdomain.ErrNotFound {
+			return err
+		}
+		created, _, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+			Name: "LionIAM Admin", Slug: "iam-admin", ClientType: applicationdomain.ClientPublic,
+			TokenEndpointAuthMethod: applicationdomain.AuthMethodNone,
+			AllowedGrantTypes:       []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
+			PostLogoutRedirectURIs: []string{*postLogoutURI},
+			AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
+			Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", created.AppID, created.AppID)
+		fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", created.AppID)
+		return nil
+	})
+}
+
 func splitCSV(value string) []string {
 	var result []string
 	for _, item := range strings.Split(value, ",") {

@@ -34,7 +34,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client> [flags]")
 		return nil
 	}
 	switch os.Args[1] {
@@ -55,6 +55,8 @@ func run() error {
 		return inviteUser(os.Args[2:])
 	case "create-app":
 		return createApplication(os.Args[2:])
+	case "ensure-admin-client":
+		return ensureAdminClient(os.Args[2:])
 	default:
 		return fmt.Errorf("unknown command %q", os.Args[1])
 	}

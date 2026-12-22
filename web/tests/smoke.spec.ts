@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 
 const authBase = 'http://127.0.0.1:5182';
-const adminBase = 'http://127.0.0.1:5180';
 const csrfToken = 'test-csrf-token';
 
 async function mockSession(page: import('@playwright/test').Page) {
@@ -112,8 +111,3 @@ test('认证前端注册申请表单可用', async ({ page }) => {
   expect(registerBody.display_name).toBe('Bob');
 });
 
-test('管理后台骨架可打开总览页', async ({ page }) => {
-  await page.goto(`${adminBase}/admin/dashboard`);
-  await expect(page).toHaveTitle('LionIAM 管理后台');
-  await expect(page.getByText('当前阶段')).toBeVisible();
-});

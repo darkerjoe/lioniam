@@ -1,9 +1,10 @@
-import { Avatar, type BreadcrumbProps, type MenuProps } from 'antd';
+import { Avatar, Button, type BreadcrumbProps, type MenuProps } from 'antd';
 import {
   AppstoreOutlined,
   AuditOutlined,
   BankOutlined,
   DashboardOutlined,
+  LogoutOutlined,
   SafetyCertificateOutlined,
   SolutionOutlined,
   TeamOutlined,
@@ -11,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LionLayout } from '@dmt/lionui-react';
+import { getCurrentUser, logoutAdmin } from '../auth/oauth';
 
 const menuItems: MenuProps['items'] = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: '总览' },
@@ -34,6 +36,7 @@ const pageNames: Record<string, string> = {
 };
 
 export function AppShell() {
+  const currentUser = getCurrentUser();
   const location = useLocation();
   const navigate = useNavigate();
   const pageName = pageNames[location.pathname] ?? '页面';
@@ -57,7 +60,14 @@ export function AppShell() {
       headerActions={
         <span className="starter-user">
           <Avatar size={24} icon={<UserOutlined />} />
-          <span className="starter-user__name">管理员 · M1</span>
+          <span className="starter-user__name">{currentUser?.name || currentUser?.email || '管理员'}</span>
+          <Button
+            type="text"
+            size="small"
+            icon={<LogoutOutlined />}
+            aria-label="退出登录"
+            onClick={() => void logoutAdmin()}
+          />
         </span>
       }
       footer="LionIAM · 统一身份与访问管理"
