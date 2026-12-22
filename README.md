@@ -326,7 +326,7 @@ CI 还包含：
 - 本地从零启动与验证工具：`first-login.bat`、`dev-up.bat`、`setup-admin-client.bat`、`verify-local.bat`；
 - 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录/token/introspection/runtime authorize/soak 性能基线（登录 p95=1.382s、token p95=160.7ms、introspect p95=7.0ms；4×50 单条 authorize p95=7.61ms、principals/resolve p95=4.58ms；单个 batch-100 p95=125ms，2 个并发 batch p95=412ms 本机未达标；10 秒 token/introspection soak 3784 轮 0 错误，p95=14.92ms）；batch-100 混合 allow/deny 顺序回归、SMTP 拨号失败与取消路径已有测试；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功）通过真实数据库集成测试；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
-- 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（6 passed / 4 skipped），真实 Nginx 的 HSTS/缓存/SPA fallback 仍待部署验证；
+- 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（7 passed / 4 skipped）；`m5-nginx-smoke.bat` 在真实 Nginx 1.30.9 上验证了 HSTS/CSP/XFO/nosniff/Referrer-Policy、静态资源长缓存、根重定向与 SPA fallback，生产 TLS/域名仍待部署验证；
 - 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
 - 待完成：公开一致性套件执行、独立渗透测试、真实网关 CSP 验证、扩展性能/稳定性与 Worker/SMTP/密钥轮换演练、首个试点应用验收；安全评审与试点清单见项目文档 `17`/`18`。
 
