@@ -312,6 +312,9 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 		if request.Status != domain.RegistrationPendingReview {
 			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
 		}
+		if err := s.ensureNotSelfReview(txCtx, request.Email, input.ReviewerUserID); err != nil {
+			return err
+		}
 		user, err := s.opts.Users.FindByEmail(txCtx, request.Email)
 		if err != nil {
 			if !errors.Is(err, domain.ErrNotFound) {
@@ -384,6 +387,9 @@ func (s *AuthService) RejectRegistration(ctx context.Context, requestID, reviewe
 		if request.Status != domain.RegistrationPendingReview {
 			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
 		}
+		if err := s.ensureNotSelfReview(txCtx, request.Email, reviewerUserID); err != nil {
+			return err
+		}
 		request.Status = domain.RegistrationRejected
 		request.ReviewedByUserID = reviewerUserID
 		request.ReviewedAt = &now
@@ -391,6 +397,24 @@ func (s *AuthService) RejectRegistration(ctx context.Context, requestID, reviewe
 		request.UpdatedAt = now
 		return s.opts.Registrations.Update(txCtx, request)
 	})
+}
+
+// ensureNotSelfReview 禁止审核人审核与自己邮箱相同的注册申请。
+func (s *AuthService) ensureNotSelfReview(ctx context.Context, applicantEmail, reviewerUserID string) error {
+	if reviewerUserID == "" {
+		return nil
+	}
+	reviewer, err := s.opts.Users.FindByID(ctx, reviewerUserID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if strings.EqualFold(reviewer.Email, applicantEmail) {
+		return domain.ErrForbidden("self-review is not allowed")
+	}
+	return nil
 }
 
 // Activate 使用激活令牌设置密码并激活账号。

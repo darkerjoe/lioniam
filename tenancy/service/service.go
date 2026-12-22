@@ -44,12 +44,20 @@ type UserDirectory interface {
 	ExistsByEmail(ctx context.Context, email string) (bool, error)
 }
 
+// RoleService 是租户系统角色与邀请角色绑定端口。
+type RoleService interface {
+	ProvisionTenant(ctx context.Context, tenantID string, now time.Time) error
+	ValidateTenantRoles(ctx context.Context, tenantID string, roleIDs []string) error
+	BindInvitationRoles(ctx context.Context, invitationID, tenantID, userID, grantedBy string, now time.Time) error
+}
+
 // Options 是租户服务依赖。
 type Options struct {
 	Tenants     domain.TenantRepository
 	Memberships domain.MembershipRepository
 	Invitations domain.InvitationRepository
 	Users       UserDirectory
+	Roles       RoleService
 	Tx          TxManager
 	Outbox      Outbox
 	Clock       clock.Clock
@@ -109,7 +117,15 @@ func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (do
 		Settings: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		return s.opts.Tenants.Create(txCtx, tenant)
+		if err := s.opts.Tenants.Create(txCtx, tenant); err != nil {
+			return err
+		}
+		if s.opts.Roles != nil {
+			if err := s.opts.Roles.ProvisionTenant(txCtx, tenant.ID, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return domain.Tenant{}, err
 	}
@@ -121,6 +137,7 @@ type InviteInput struct {
 	TenantID        string
 	Email           string
 	InvitedByUserID string
+	RoleIDs         []string
 }
 
 // InviteResult 是邀请结果；Token 仅用于生成邮件/开发期人工转发。
@@ -161,6 +178,14 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return InviteResult{}, err
 	}
+	if len(input.RoleIDs) > 0 {
+		if s.opts.Roles == nil {
+			return InviteResult{}, fmt.Errorf("role service is unavailable")
+		}
+		if err := s.opts.Roles.ValidateTenantRoles(ctx, tenant.ID, input.RoleIDs); err != nil {
+			return InviteResult{}, err
+		}
+	}
 	rawToken, err := crypto.RandomToken()
 	if err != nil {
 		return InviteResult{}, err
@@ -177,6 +202,11 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Invitations.Create(txCtx, invitation); err != nil {
 			return err
+		}
+		if len(input.RoleIDs) > 0 {
+			if err := s.opts.Invitations.CreateRoleLinks(txCtx, invitation.ID, input.RoleIDs); err != nil {
+				return err
+			}
 		}
 		link := strings.TrimRight(s.opts.AuthUIBaseURL, "/") + "/activate?token=" + url.QueryEscape(rawToken)
 		eventID, err := ids.New()
@@ -224,11 +254,19 @@ func (s *Service) AcceptInvitation(ctx context.Context, invitation domain.Invita
 		if err != nil {
 			return err
 		}
-		return s.opts.Memberships.Create(txCtx, domain.Membership{
+		if err := s.opts.Memberships.Create(txCtx, domain.Membership{
 			ID: membershipID, TenantID: invitation.TenantID, UserID: userID,
 			Status: domain.MembershipActive, IsHome: !hasHome, JoinedAt: &now,
 			CreatedAt: now, UpdatedAt: now,
-		})
+		}); err != nil {
+			return err
+		}
+		if s.opts.Roles != nil {
+			if err := s.opts.Roles.BindInvitationRoles(txCtx, invitation.ID, invitation.TenantID, userID, invitation.InvitedByUserID, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

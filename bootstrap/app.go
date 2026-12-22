@@ -19,6 +19,7 @@ import (
 
 	"github.com/darkerjoe/liongo"
 	"github.com/darkerjoe/liongo/ddd"
+	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	"github.com/darkerjoe/lioniam/oauth/interfaces/protocol"
@@ -40,6 +41,7 @@ type Application struct {
 	Services *ddd.Registry
 	Auth     *identityservice.AuthService
 	Tenancy  *tenancyservice.Service
+	Authz    *authzservice.Service
 	cfg      config.Config
 }
 
@@ -62,7 +64,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		pool = opened
 	}
 
-	tenancyService, err := newTenancyService(pool, cfg)
+	authzService, err := newAuthzService(pool)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	tenancyService, err := newTenancyService(pool, cfg, authzService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -128,6 +137,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		Services: newServiceRegistry(),
 		Auth:     authService,
 		Tenancy:  tenancyService,
+		Authz:    authzService,
 		cfg:      cfg,
 	}, nil
 }

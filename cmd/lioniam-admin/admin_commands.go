@@ -47,8 +47,8 @@ func withCLIApp(fn func(context.Context, *bootstrap.Application, config.Config) 
 		return err
 	}
 	defer app.Close()
-	if app.Auth == nil || app.Tenancy == nil {
-		return fmt.Errorf("auth/tenancy services are unavailable")
+	if app.Auth == nil || app.Tenancy == nil || app.Authz == nil {
+		return fmt.Errorf("auth/tenancy/authz services are unavailable")
 	}
 	return fn(ctx, app, cfg)
 }
@@ -93,6 +93,9 @@ func createTenant(args []string) error {
 			return err
 		}
 		fmt.Printf("tenant ready: id=%s slug=%s\n", tenant.ID, tenant.Slug)
+		if role, err := app.Authz.FindRoleByCode(ctx, tenant.ID, "tenant_admin"); err == nil {
+			fmt.Printf("tenant_admin role: id=%s code=%s\n", role.ID, role.Code)
+		}
 		return nil
 	})
 }
@@ -198,6 +201,7 @@ func inviteUser(args []string) error {
 	tenantID := fs.String("tenant-id", "", "tenant ID (required)")
 	email := fs.String("email", "", "invitee email (required)")
 	invitedBy := fs.String("invited-by", "", "inviter email")
+	roleCodes := fs.String("role-codes", "", "comma-separated tenant role codes, e.g. tenant_admin")
 	printLink := fs.Bool("print-link", false, "print the invitation link (development only)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -214,8 +218,20 @@ func inviteUser(args []string) error {
 			}
 			invitedByID = user.ID
 		}
+		var roleIDs []string
+		for _, code := range strings.Split(*roleCodes, ",") {
+			code = strings.TrimSpace(code)
+			if code == "" {
+				continue
+			}
+			role, err := app.Authz.FindRoleByCode(ctx, *tenantID, code)
+			if err != nil {
+				return fmt.Errorf("role %q not found in tenant: %w", code, err)
+			}
+			roleIDs = append(roleIDs, role.ID)
+		}
 		result, err := app.Tenancy.Invite(ctx, tenancyservice.InviteInput{
-			TenantID: *tenantID, Email: *email, InvitedByUserID: invitedByID,
+			TenantID: *tenantID, Email: *email, InvitedByUserID: invitedByID, RoleIDs: roleIDs,
 		})
 		if err != nil {
 			return err

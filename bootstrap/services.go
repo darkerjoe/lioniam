@@ -17,6 +17,8 @@ import (
 
 	"github.com/darkerjoe/liongo/ddd"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
+	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
+	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
@@ -52,7 +54,14 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, invitations identitys
 	})
 }
 
-func newTenancyService(pool *pgxpool.Pool, cfg config.Config) (*tenancyservice.Service, error) {
+func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return authzservice.New(authzinfra.NewRoleStore(pool))
+}
+
+func newTenancyService(pool *pgxpool.Pool, cfg config.Config, roles tenancyservice.RoleService) (*tenancyservice.Service, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -61,6 +70,7 @@ func newTenancyService(pool *pgxpool.Pool, cfg config.Config) (*tenancyservice.S
 		Memberships:   tenancyinfra.NewMembershipStore(pool),
 		Invitations:   tenancyinfra.NewInvitationStore(pool),
 		Users:         &userDirectory{users: identityinfra.NewUserStore(pool)},
+		Roles:         roles,
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
 		Clock:         clock.System{},
