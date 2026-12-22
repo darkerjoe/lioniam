@@ -1,0 +1,5067 @@
+openapi: 3.0.3
+info:
+  title: LionIAM API
+  version: 0.1.0
+  description: |
+    LionIAM 接口初稿（OpenAPI 3.0.3）。
+
+    范围与约定：
+    - `/v1/*` 业务 API 统一返回 Liongo `core.Envelope`：`{code,message,data,meta?,trace_id?}`；
+      成功与错误均使用该结构（错误时 `data` 通常为 null）。
+    - OAuth2/OIDC 标准端点（`/.well-known/openid-configuration`、`/oauth2/*`）使用
+      标准 OAuth2/OIDC 响应/错误格式，**不使用** Liongo 信封，也不进入 DDD fallback。
+    - `/v1/auth/*` 是 `web/auth` 同源认证 JSON API：使用 Cookie `lioniam_session` + CSRF
+      （`lioniam_csrf` Cookie 与 `X-CSRF-Token` 请求头），写接口必须带 CSRF，不使用 Bearer。
+    - `/v1/admin/*`、`/v1/principals/*`、`/v1/authz/*`、`/v1/grants*`、
+      `/v1/application-requests` 使用 Bearer JWT；`/v1/admin/*` 还需要 `iam.admin` scope。
+      各操作上的 `x-required-scopes` 为必需的 OAuth scope 提示。
+    - `/healthz`、`/readyz` 是基础设施探针，返回原始 JSON，不套业务信封；`/metrics` 返回
+      Prometheus 文本格式。
+    - M2 第一批（`/v1/auth/*` 以及 Admin 的 me、用户、注册审核、租户、成员、邀请）已给出
+      详细 schema。其他 Admin/Runtime 接口的路径、方法、鉴权和请求/响应信封已列出，字段级
+      细节以 `05-接口契约.md` 为准，进入对应里程碑前冻结。
+  contact:
+    name: LionIAM
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:8080
+    description: 本地开发
+  - url: https://iam.example.com
+    description: 示例生产地址（issuer 以部署配置为准）
+
+tags:
+  - name: System
+    description: 健康检查与指标（基础设施端点）
+  - name: Auth
+    description: 认证前端 JSON API（Cookie 会话 + CSRF；M2 第一批）
+  - name: Runtime
+    description: 应用运行时 API（Principal、授权决策、资源 ACL、应用接入申请）
+  - name: Admin
+    description: 平台/租户管理 API（Bearer JWT + iam.admin scope + 管理员权限校验）
+  - name: OAuth2/OIDC
+    description: OAuth2/OIDC 标准协议端点（标准响应格式；不使用 Liongo 信封）
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        LionIAM 用户访问令牌或应用服务令牌（JWT）。必须校验签名、iss、aud、exp、nbf、
+        scope 与 subject_type；`/v1/admin/*` 仅接受用户令牌并要求 `iam.admin` scope。
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: lioniam_session
+      description: |
+        认证前端会话 Cookie（HttpOnly、Secure、SameSite=Lax 或更严格；生产强制 Secure）。
+        `/v1/auth/*` 不使用此 scheme 的 Bearer 替代；该 scheme 仅用于说明 Cookie 会话，
+        CSRF 写接口还必须携带 `X-CSRF-Token` 请求头。
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 页码，默认 1，最小值 1。
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      required: false
+      description: 每页条数，默认 20，范围 1–100。
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 20
+    CsrfTokenHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: |
+        CSRF token。由 `GET /v1/auth/session` 下发，与 `lioniam_csrf` Cookie 绑定；
+        仅 `/v1/auth/*` 写接口需要（同源 Origin 校验同时执行）。
+      schema:
+        type: string
+    TenantIdPath:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserIdPath:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RoleIdPath:
+      name: role_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BindingIdPath:
+      name: binding_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GrantIdPath:
+      name: grant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AppIdPath:
+      name: app_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SecretIdPath:
+      name: secret_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RegistrationRequestIdPath:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvitationIdPath:
+      name: invitation_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ApplicationRequestIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TenantIdQueryRequired:
+      name: tenant_id
+      in: query
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TenantIdQueryOptional:
+      name: tenant_id
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: 请求格式/参数错误（HTTP 400，`code` 通常为 40000）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40000
+            message: bad request
+            data: null
+    Unauthorized:
+      description: 未认证、令牌无效/过期，或认证信息缺失（HTTP 401，`code` 通常为 40100）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40100
+            message: unauthorized
+            data: null
+    Forbidden:
+      description: |
+        已认证但无权限，或 CSRF/来源校验失败（HTTP 403，`code` 通常为 40300）。
+        `/v1/auth/*` 的 CSRF 失败不泄露 token 内容。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40300
+            message: forbidden
+            data: null
+    NotFound:
+      description: 资源不存在或不可见（HTTP 404，`code` 通常为 40400）；不得泄露跨租户存在性。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40400
+            message: not found
+            data: null
+    Conflict:
+      description: 状态冲突或唯一性冲突（HTTP 409，`code` 通常为 40900；审核冲突可用 45001）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40900
+            message: conflict
+            data: null
+    TooManyRequests:
+      description: 认证/注册/令牌请求被限流或尝试次数过多（HTTP 429，`code` 通常为 42900）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 42900
+            message: too many requests
+            data: null
+    InternalError:
+      description: 内部错误（HTTP 500，`code` 通常为 50000）；响应不得包含内部堆栈或敏感信息。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 50000
+            message: internal server error
+            data: null
+    PayloadTooLarge:
+      description: 请求体超过限制（HTTP 413，`code` 通常为 41300）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 41300
+            message: payload too large
+            data: null
+    ServiceUnavailable:
+      description: 依赖不可用（数据库、密钥等，HTTP 503，`code` 通常为 50300）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 50300
+            message: service unavailable
+            data: null
+    MethodNotAllowed:
+      description: 方法不允许（HTTP 405，`code` 通常为 40500）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          example:
+            code: 40500
+            message: method not allowed
+            data: null
+    OAuthBadRequest:
+      description: OAuth2/OIDC 标准错误（HTTP 400；不使用 Liongo 信封）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OAuthError'
+          example:
+            error: invalid_request
+            error_description: invalid request
+    OAuthUnauthorized:
+      description: OAuth2 客户端/令牌认证失败（HTTP 401；不使用 Liongo 信封）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OAuthError'
+          example:
+            error: invalid_client
+            error_description: client authentication failed
+    OAuthForbidden:
+      description: 令牌 scope 不足（HTTP 403；不使用 Liongo 信封）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OAuthError'
+          example:
+            error: insufficient_scope
+            error_description: insufficient scope
+    OAuthServerError:
+      description: OAuth2/OIDC 服务端错误（HTTP 500；不使用 Liongo 信封）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OAuthError'
+          example:
+            error: server_error
+            error_description: internal server error
+
+  schemas:
+    # ------------------------------------------------------------------
+    # Common
+    # ------------------------------------------------------------------
+    Envelope:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: 业务码；0 表示成功。HTTP 状态码独立发送，`code` 不替代 HTTP 状态码。
+        message:
+          type: string
+          description: 可展示的简短消息；不得包含内部错误细节或敏感信息。
+        data:
+          nullable: true
+          description: 成功数据或错误时的 null；具体类型由业务接口约束。
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        trace_id:
+          type: string
+          description: 请求追踪 ID（可关联 X-Request-ID）。
+    PageMeta:
+      type: object
+      additionalProperties: false
+      required: [page, size, total, pages]
+      properties:
+        page:
+          type: integer
+          format: int32
+          minimum: 1
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+        pages:
+          type: integer
+          format: int32
+          minimum: 0
+    EmptyObject:
+      type: object
+      additionalProperties: false
+    EmptyEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/EmptyObject'
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ReadinessStatus:
+      type: object
+      additionalProperties: false
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            database: ok
+
+    # ------------------------------------------------------------------
+    # Auth (/v1/auth/*) — M2 first batch
+    # ------------------------------------------------------------------
+    AuthUser:
+      type: object
+      additionalProperties: false
+      required: [id, display_name, email]
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+    Branding:
+      type: object
+      additionalProperties: false
+      description: 仅允许安全、受控的品牌字段；不接受任意 HTML/CSS/JS。
+      properties:
+        logo_url:
+          type: string
+          format: uri
+          nullable: true
+        primary_color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        display_name:
+          type: string
+          nullable: true
+        terms_url:
+          type: string
+          format: uri
+          nullable: true
+        privacy_url:
+          type: string
+          format: uri
+          nullable: true
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required: [authenticated, csrf_token]
+      properties:
+        authenticated:
+          type: boolean
+        user:
+          $ref: '#/components/schemas/AuthUser'
+        csrf_token:
+          type: string
+          description: CSRF token；与 lioniam_csrf Cookie 绑定，用于后续写请求。
+        request_id:
+          type: string
+          format: uuid
+          description: 当前处理中的授权请求 ID（如有）。
+    AuthSessionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthSession'
+    AuthFlowApp:
+      type: object
+      additionalProperties: false
+      required: [app_id, slug, name, branding]
+      properties:
+        app_id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        branding:
+          $ref: '#/components/schemas/Branding'
+    AuthFlow:
+      type: object
+      additionalProperties: false
+      required: [request_id, app, scopes, logged_in, expires_at]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        app:
+          $ref: '#/components/schemas/AuthFlowApp'
+        scopes:
+          type: array
+          items:
+            type: string
+        logged_in:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+    AuthFlowEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthFlow'
+    AuthLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          description: 登录标识（邮箱或用户名）。
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+        request_id:
+          type: string
+          format: uuid
+          description: 当前 OAuth 授权请求 ID；提供时登录成功后返回授权端点回跳地址。
+    AuthLoginResponse:
+      type: object
+      additionalProperties: false
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/AuthUser'
+        redirect_to:
+          type: string
+          nullable: true
+          description: 服务端生成的授权端点路径（如 /oauth2/authorize?request_id=...）；无 request_id 时为 null。
+    AuthLoginEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthLoginResponse'
+    AuthLogoutRequest:
+      type: object
+      additionalProperties: false
+    AuthRegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, display_name]
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        requested_tenant_id:
+          type: string
+          format: uuid
+        source_app_id:
+          type: string
+          format: uuid
+    AuthRegisterResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, status]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending_email_verification]
+    AuthRegisterEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthRegisterResponse'
+    AuthVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: 邮箱验证一次性令牌（仅允许提交一次）。
+    AuthVerifyResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, status]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending_review]
+    AuthVerifyEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthVerifyResponse'
+    AuthActivateRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          description: 审核通过后的激活一次性令牌。
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+          description: 新密码；长度约束为 06 安全设计建议值，待安全评审冻结。
+    AuthActivateResponse:
+      type: object
+      additionalProperties: false
+      required: [activated, redirect_to]
+      properties:
+        activated:
+          type: boolean
+        redirect_to:
+          type: string
+          example: /auth/login
+    AuthActivateEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthActivateResponse'
+    AuthForgotRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+    AuthForgotResponse:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      properties:
+        accepted:
+          type: boolean
+          description: 始终返回 true，不区分账号是否存在。
+    AuthForgotEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthForgotResponse'
+    AuthResetRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          description: 密码重置一次性令牌。
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+          description: 新密码；长度约束为 06 安全设计建议值，待安全评审冻结。
+    AuthResetResponse:
+      type: object
+      additionalProperties: false
+      required: [reset]
+      properties:
+        reset:
+          type: boolean
+    AuthResetEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthResetResponse'
+
+    # ------------------------------------------------------------------
+    # Admin resources
+    # ------------------------------------------------------------------
+    AdminTenant:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, name, admin, permissions]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+    AdminMe:
+      type: object
+      additionalProperties: false
+      required: [user_id, display_name, platform_admin, tenants]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        platform_admin:
+          type: boolean
+        tenants:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTenant'
+    AdminMeEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AdminMe'
+    UserSummary:
+      type: object
+      additionalProperties: false
+      required: [id, email, display_name, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        status:
+          type: string
+          enum: [pending, active, disabled, pending_deletion, deleted]
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, email_verified, display_name, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+          description: 由邮箱验证时间派生；仅用于管理查询。
+        email_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        display_name:
+          type: string
+        locale:
+          type: string
+          nullable: true
+        timezone:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, active, disabled, pending_deletion, deleted]
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        disabled_at:
+          type: string
+          format: date-time
+          nullable: true
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+    UserEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/User'
+    UserListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/User'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    RegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [id, email, display_name, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        requested_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+        source_app_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          type: string
+          enum:
+            - pending_email_verification
+            - pending_review
+            - approved_pending_activation
+            - rejected
+            - cancelled
+            - expired
+        email_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        reviewed_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        reject_reason:
+          type: string
+          nullable: true
+        created_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RegistrationRequestEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/RegistrationRequest'
+    RegistrationRequestListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/RegistrationRequest'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    RegistrationApproveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          description: 省略时使用申请的目标租户；无目标租户则为平台级账号。
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 可选：审核通过后同时创建的租户角色绑定。
+        note:
+          type: string
+    RegistrationRejectRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+    Tenant:
+      type: object
+      additionalProperties: false
+      required: [id, name, slug, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled, pending_deletion, deleted]
+        settings:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+    TenantEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Tenant'
+    TenantListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Tenant'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    TenantCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        settings:
+          type: object
+          additionalProperties: true
+    TenantUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        settings:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [active, disabled]
+          description: v1 管理接口的启停；pending_deletion/deleted 由生命周期流程控制。
+    Member:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, user_id, status, is_home, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        status:
+          type: string
+          enum: [active, disabled, removed]
+        is_home:
+          type: boolean
+        joined_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    MemberEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Member'
+    MemberListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Member'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    MemberAddRequest:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [user_id]
+        - required: [email]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      description: user_id 与 email 二选一；role_ids 为可选的目标角色。
+    MemberUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [active, disabled]
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    Invitation:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, email, status, expires_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        status:
+          type: string
+          enum: [pending, accepted, revoked, expired]
+        invited_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        accepted_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 邀请携带的目标角色（来自 invitation_roles）。
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+    InvitationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Invitation'
+    InvitationListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Invitation'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    InvitationCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 可选的目标角色；邀请接受时创建对应 role_bindings。
+        expires_in:
+          type: integer
+          format: int32
+          minimum: 60
+          default: 604800
+          description: 过期时间（秒）；默认 7 天，最终值待安全评审冻结。
+    InvitationCreateResponse:
+      type: object
+      additionalProperties: false
+      required: [invitation_id, invitation]
+      properties:
+        invitation_id:
+          type: string
+          format: uuid
+        invitation:
+          $ref: '#/components/schemas/Invitation'
+        invitation_url:
+          type: string
+          format: uri
+          nullable: true
+          description: |
+            仅创建时可能返回的一次性邀请 URL；生产是否允许由安全评审确定。
+            响应不得返回可复用的明文令牌。
+    InvitationCreateEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/InvitationCreateResponse'
+    Application:
+      type: object
+      additionalProperties: false
+      required:
+        - app_id
+        - slug
+        - name
+        - status
+        - is_system
+        - allowed_grant_types
+        - redirect_uris
+        - post_logout_redirect_uris
+        - allowed_scopes
+        - branding
+        - created_at
+        - updated_at
+      properties:
+        app_id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        is_system:
+          type: boolean
+        client_type:
+          type: string
+          enum: [confidential, public]
+          nullable: true
+        token_endpoint_auth_method:
+          type: string
+          enum: [client_secret_basic, client_secret_post, none]
+          nullable: true
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        branding:
+          $ref: '#/components/schemas/Branding'
+        created_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ApplicationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Application'
+    ApplicationListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Application'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    ApplicationCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug, client_type]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        client_type:
+          type: string
+          enum: [confidential, public]
+        token_endpoint_auth_method:
+          type: string
+          enum: [client_secret_basic, client_secret_post, none]
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        branding:
+          $ref: '#/components/schemas/Branding'
+    ApplicationUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        token_endpoint_auth_method:
+          type: string
+          enum: [client_secret_basic, client_secret_post, none]
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        branding:
+          $ref: '#/components/schemas/Branding'
+    ApplicationCreated:
+      type: object
+      additionalProperties: false
+      required: [application]
+      properties:
+        application:
+          $ref: '#/components/schemas/Application'
+        app_secret:
+          type: string
+          nullable: true
+          description: 仅创建时返回的明文 app_secret；公共客户端为 null。
+    ApplicationCreatedEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/ApplicationCreated'
+    AppSecretMetadata:
+      type: object
+      additionalProperties: false
+      required: [id, app_id, secret_prefix, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        app_id:
+          type: string
+          format: uuid
+        secret_prefix:
+          type: string
+          description: 用于识别/排障的短前缀，不是完整 secret。
+        status:
+          type: string
+          enum: [active, retired, revoked]
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        retired_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+    AppSecretMetadataEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AppSecretMetadata'
+    AppSecretMetadataListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AppSecretMetadata'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    AppSecretMetadataArrayEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AppSecretMetadata'
+    AppSecretCreateResponse:
+      type: object
+      additionalProperties: false
+      required: [secret, app_secret]
+      properties:
+        secret:
+          $ref: '#/components/schemas/AppSecretMetadata'
+        app_secret:
+          type: string
+          description: 完整 app_secret；仅创建/轮换响应返回一次，后续接口不再展示。
+    AppSecretCreateEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AppSecretCreateResponse'
+    ResourceType:
+      type: object
+      additionalProperties: false
+      required: [id, app_id, key, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        app_id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        description:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    ResourceTypeCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key:
+          type: string
+        description:
+          type: string
+    ResourceTypeEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/ResourceType'
+    Permission:
+      type: object
+      additionalProperties: false
+      required: [id, app_id, permission_key, resource_type, action, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        app_id:
+          type: string
+          format: uuid
+        permission_key:
+          type: string
+        resource_type:
+          type: string
+        action:
+          type: string
+        description:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    PermissionCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [permission_key, resource_type, action]
+      properties:
+        permission_key:
+          type: string
+        resource_type:
+          type: string
+        action:
+          type: string
+        description:
+          type: string
+    PermissionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Permission'
+    ApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - applicant_user_id
+        - name
+        - slug
+        - allowed_grant_types
+        - redirect_uris
+        - post_logout_redirect_uris
+        - allowed_scopes
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        applicant_user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        permission_catalog:
+          type: object
+          nullable: true
+          additionalProperties: true
+        status:
+          type: string
+          enum: [pending_review, approved, rejected, cancelled]
+        reviewer_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        reject_reason:
+          type: string
+          nullable: true
+        created_app_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ApplicationRequestEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/ApplicationRequest'
+    ApplicationRequestListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApplicationRequest'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    ApplicationRequestCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        permission_catalog:
+          type: object
+          additionalProperties: true
+    ApplicationRequestRejectRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+    ApplicationApprovalResponse:
+      type: object
+      additionalProperties: false
+      required: [application]
+      properties:
+        application:
+          $ref: '#/components/schemas/Application'
+        app_secret:
+          type: string
+          nullable: true
+          description: 审核通过时创建的首个 app_secret，仅此响应返回一次。
+    ApplicationApprovalEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/ApplicationApprovalResponse'
+    Role:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, code, name, is_system, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        is_system:
+          type: boolean
+        permission_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 角色关联的权限目录条目 ID（role_permissions）。
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RoleEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Role'
+    RoleListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Role'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    RoleCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        permission_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    RoleUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+    RolePermissionsRequest:
+      type: object
+      additionalProperties: false
+      required: [permission_ids]
+      properties:
+        permission_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    RoleBinding:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, subject_type, subject_id, role_id, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        subject_type:
+          type: string
+          enum: [user]
+        subject_id:
+          type: string
+          format: uuid
+        role_id:
+          type: string
+          format: uuid
+        granted_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    RoleBindingEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/RoleBinding'
+    RoleBindingListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/RoleBinding'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    RoleBindingCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_id, role_id]
+      properties:
+        subject_type:
+          type: string
+          enum: [user]
+          default: user
+        subject_id:
+          type: string
+          format: uuid
+        role_id:
+          type: string
+          format: uuid
+    ResourceGrant:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - resource_type
+        - resource_id
+        - subject_type
+        - subject_id
+        - permission_key
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        subject_type:
+          type: string
+          enum: [user]
+        subject_id:
+          type: string
+          format: uuid
+        permission_key:
+          type: string
+        granted_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    ResourceGrantEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/ResourceGrant'
+    ResourceGrantListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ResourceGrant'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    ResourceGrantArrayEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ResourceGrant'
+    AdminGrantCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [resource_type, resource_id, subject_type, subject_id, permission_key]
+      properties:
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        subject_type:
+          type: string
+          enum: [user]
+        subject_id:
+          type: string
+          format: uuid
+        permission_key:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, occurred_at, actor_type, action, result]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+        app_id:
+          type: string
+          format: uuid
+          nullable: true
+        actor_type:
+          type: string
+          enum: [user, app, system, anonymous]
+        actor_id:
+          type: string
+          nullable: true
+        actor_ip:
+          type: string
+          nullable: true
+        action:
+          type: string
+        target_type:
+          type: string
+          nullable: true
+        target_id:
+          type: string
+          nullable: true
+        result:
+          type: string
+          enum: [success, denied, error]
+        reason:
+          type: string
+          nullable: true
+        request_id:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+    AuditEventListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditEvent'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    PlatformAdmin:
+      type: object
+      additionalProperties: false
+      required: [user_id, created_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        granted_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+    PlatformAdminEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/PlatformAdmin'
+    PlatformAdminListEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PlatformAdmin'
+            meta:
+              $ref: '#/components/schemas/PageMeta'
+    PlatformAdminArrayEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PlatformAdmin'
+    PlatformAdminGrantRequest:
+      type: object
+      additionalProperties: false
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+
+    # ------------------------------------------------------------------
+    # Runtime resources
+    # ------------------------------------------------------------------
+    PrincipalResolveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          description: 可选；传值时必须属于用户有效租户集合（平台管理员可选任意活动租户）。
+    Principal:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - subject_id
+        - subject_type
+        - display_name
+        - email
+        - email_verified
+        - tenant_ids
+        - platform_admin
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        subject_id:
+          type: string
+          format: uuid
+        subject_type:
+          type: string
+          enum: [user]
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+        tenant_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 仅包含状态为 active 的成员关系。
+        home_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+        platform_admin:
+          type: boolean
+        attributes:
+          type: object
+          additionalProperties: true
+    PrincipalResolveEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/Principal'
+    ResourceRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          description: 完整资源类型键 `<app>.<resource>`。
+        id:
+          type: string
+          description: 资源实例 ID。
+        attributes:
+          type: object
+          additionalProperties: true
+    AuthorizeRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, resource, action]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        resource:
+          $ref: '#/components/schemas/ResourceRef'
+        action:
+          type: string
+          description: 完整权限键 `<app>.<resource>.<action>`；必须已登记。
+        context:
+          type: object
+          additionalProperties: true
+      description: subject 从 Bearer 令牌推导，不接受请求体中的 subject。
+    AuthzScope:
+      type: object
+      additionalProperties: false
+      required: [tenant_id]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        owner_ids:
+          type: array
+          items:
+            type: string
+        resource_ids:
+          type: array
+          items:
+            type: string
+        row_filter:
+          type: object
+          nullable: true
+          additionalProperties: true
+    AuthzDecision:
+      type: object
+      additionalProperties: false
+      required: [allow, reason, policy_version]
+      properties:
+        allow:
+          type: boolean
+        reason:
+          type: string
+          description: 例如 role_permission、no_matching_policy、tenant_mismatch、platform_admin。
+        policy_version:
+          type: string
+          description: 对应 authz_revisions.revision 的字符串值。
+        scope:
+          $ref: '#/components/schemas/AuthzScope'
+        fields:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          description: 例如 {"read":["*"],"write":["*"]}；allow=false 时可为空或省略。
+    AuthzEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthzDecision'
+    AuthzBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AuthorizeRequest'
+    AuthzBatchResponse:
+      type: object
+      additionalProperties: false
+      required: [decisions]
+      properties:
+        decisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuthzDecision'
+          description: 顺序与请求 requests 一致；单条非法参数以该条错误/拒绝处理。
+    AuthzBatchEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthzBatchResponse'
+    AuthzRevision:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, policy_version]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        policy_version:
+          type: string
+    AuthzRevisionEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthzRevision'
+    GrantCreateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenant_id
+        - resource_type
+        - resource_id
+        - subject_type
+        - subject_id
+        - permission_key
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        subject_type:
+          type: string
+          enum: [user]
+        subject_id:
+          type: string
+          format: uuid
+        permission_key:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        acting_user_id:
+          type: string
+          format: uuid
+          description: 应用声明的操作者标识；v1 未使用 Token Exchange，不能作为安全边界。
+
+    # ------------------------------------------------------------------
+    # OAuth2/OIDC standard endpoints
+    # ------------------------------------------------------------------
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: 标准 OAuth 错误码，如 invalid_request、invalid_client、invalid_grant、invalid_scope、server_error。
+        error_description:
+          type: string
+        error_uri:
+          type: string
+          format: uri
+    OidcDiscovery:
+      type: object
+      required: [issuer, authorization_endpoint, token_endpoint, jwks_uri]
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        jwks_uri:
+          type: string
+          format: uri
+        introspection_endpoint:
+          type: string
+          format: uri
+        revocation_endpoint:
+          type: string
+          format: uri
+        userinfo_endpoint:
+          type: string
+          format: uri
+        end_session_endpoint:
+          type: string
+          format: uri
+        response_types_supported:
+          type: array
+          items:
+            type: string
+        grant_types_supported:
+          type: array
+          items:
+            type: string
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
+          example: [S256]
+        token_endpoint_auth_methods_supported:
+          type: array
+          items:
+            type: string
+        scopes_supported:
+          type: array
+          items:
+            type: string
+        subject_types_supported:
+          type: array
+          items:
+            type: string
+        id_token_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+        claims_supported:
+          type: array
+          items:
+            type: string
+    Jwk:
+      type: object
+      required: [kty, kid]
+      additionalProperties: true
+      properties:
+        kty:
+          type: string
+        kid:
+          type: string
+        use:
+          type: string
+        alg:
+          type: string
+        n:
+          type: string
+        e:
+          type: string
+    JwksDocument:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/Jwk'
+    OAuthTokenRequest:
+      type: object
+      additionalProperties: true
+      required: [grant_type]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code, refresh_token, client_credentials]
+        code:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          format: password
+        code_verifier:
+          type: string
+        refresh_token:
+          type: string
+        scope:
+          type: string
+          description: 空格分隔的 scope 列表。
+      description: |
+        授权码、刷新令牌、客户端凭据三种模式；字段按 grant_type 组合。
+        `client_secret_basic` 使用 HTTP Basic，`client_secret_post` 使用表单，公共客户端使用 `none` + PKCE。
+    OAuthTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          format: int32
+        refresh_token:
+          type: string
+          description: 仅授权码流程且请求 offline_access、应用允许 refresh_token 时返回。
+        id_token:
+          type: string
+          description: 仅 scope 含 openid 时返回。
+        scope:
+          type: string
+    OAuthIntrospectionRequest:
+      type: object
+      additionalProperties: true
+      required: [token]
+      properties:
+        token:
+          type: string
+        token_type_hint:
+          type: string
+          enum: [access_token, refresh_token, id_token]
+    OAuthIntrospectionResponse:
+      type: object
+      required: [active]
+      properties:
+        active:
+          type: boolean
+        scope:
+          type: string
+        client_id:
+          type: string
+        sub:
+          type: string
+        subject_type:
+          type: string
+          enum: [user, service]
+        aud:
+          type: string
+        iss:
+          type: string
+          format: uri
+        exp:
+          type: integer
+          format: int64
+        iat:
+          type: integer
+          format: int64
+        jti:
+          type: string
+        token_type:
+          type: string
+    OAuthRevokeRequest:
+      type: object
+      additionalProperties: true
+      required: [token]
+      properties:
+        token:
+          type: string
+        token_type_hint:
+          type: string
+          enum: [access_token, refresh_token, id_token]
+    OAuthUserInfo:
+      type: object
+      required: [sub]
+      properties:
+        sub:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+    OAuthLogoutRequest:
+      type: object
+      additionalProperties: true
+      required: [client_id]
+      properties:
+        client_id:
+          type: string
+        post_logout_redirect_uri:
+          type: string
+          format: uri
+        state:
+          type: string
+
+paths:
+  # ---- System ----
+  /healthz:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: 存活探针
+      description: 返回原始 JSON，不使用业务信封。M1 返回 `{"status":"ok"}`。
+      security: []
+      responses:
+        '200':
+          description: 服务存活。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /readyz:
+    get:
+      tags: [System]
+      operationId: getReady
+      summary: 就绪探针
+      description: 检查数据库等依赖；返回原始 JSON，不使用业务信封。数据库不可用或未配置时返回 503。
+      security: []
+      responses:
+        '200':
+          description: 服务就绪。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+        '503':
+          description: 服务未就绪。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+  /metrics:
+    get:
+      tags: [System]
+      operationId: getMetrics
+      summary: Prometheus 指标
+      description: Prometheus 文本格式；生产环境应通过网关/内网限制访问。
+      security: []
+      responses:
+        '200':
+          description: Prometheus 指标文本。
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  # ---- OAuth2/OIDC standard endpoints ----
+  /.well-known/openid-configuration:
+    get:
+      tags: [OAuth2/OIDC]
+      operationId: getOpenidConfiguration
+      summary: OIDC 发现文档
+      description: 标准 OIDC Discovery 响应，不使用 Liongo 信封。
+      security: []
+      responses:
+        '200':
+          description: OIDC Discovery 文档。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OidcDiscovery'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/jwks:
+    get:
+      tags: [OAuth2/OIDC]
+      operationId: getJwks
+      summary: JWKS 公钥集合
+      description: 返回当前活动及重叠期的公钥，标准 JWK Set 响应；不提供私钥。
+      security: []
+      responses:
+        '200':
+          description: JWK Set。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JwksDocument'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/authorize:
+    get:
+      tags: [OAuth2/OIDC]
+      operationId: oauthAuthorize
+      summary: OAuth2/OIDC 授权端点
+      description: |
+        浏览器授权端点；所有授权码客户端（含 confidential）必须使用 PKCE S256。
+        未登录时会创建授权请求并重定向到认证前端 `/auth/login?request_id=...`。
+        成功时 302 到 redirect_uri 并携带 code 和 state；redirect_uri 不合法时不得重定向，返回 400。
+        标准 OAuth 响应/错误，不使用 Liongo 信封。
+      security: []
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [code]
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+        - name: scope
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [S256]
+      responses:
+        '302':
+          description: 重定向到 redirect_uri（带 code/state）或认证前端登录页。
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/token:
+    post:
+      tags: [OAuth2/OIDC]
+      operationId: token
+      summary: OAuth2 令牌端点
+      description: |
+        `application/x-www-form-urlencoded`；支持授权码、刷新令牌和客户端凭据模式。
+        标准 OAuth 响应/错误，不使用 Liongo 信封。授权码单次使用；刷新令牌轮换和复用检测。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OAuthTokenRequest'
+      responses:
+        '200':
+          description: 令牌响应。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthTokenResponse'
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '401':
+          $ref: '#/components/responses/OAuthUnauthorized'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/introspect:
+    post:
+      tags: [OAuth2/OIDC]
+      operationId: introspect
+      summary: 令牌自省
+      description: |
+        客户端认证后按 RFC 7662 返回 active/claims；无效、过期、已撤销或非本客户端的令牌返回
+        `{"active":false}`。标准 OAuth 响应，不使用 Liongo 信封。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OAuthIntrospectionRequest'
+      responses:
+        '200':
+          description: 自省结果。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthIntrospectionResponse'
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '401':
+          $ref: '#/components/responses/OAuthUnauthorized'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/revoke:
+    post:
+      tags: [OAuth2/OIDC]
+      operationId: revoke
+      summary: 令牌撤销
+      description: |
+        按 RFC 7009 撤销令牌；无论令牌是否已撤销均返回 200（响应体可为空）。
+        标准 OAuth 响应/错误，不使用 Liongo 信封。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OAuthRevokeRequest'
+      responses:
+        '200':
+          description: 已处理撤销请求（令牌可能已失效，不泄露状态）。
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '401':
+          $ref: '#/components/responses/OAuthUnauthorized'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/userinfo:
+    get:
+      tags: [OAuth2/OIDC]
+      operationId: getUserInfo
+      summary: OIDC UserInfo
+      description: 使用用户访问令牌并需要 openid scope；按 scope 返回基础资料。标准响应，不使用 Liongo 信封。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [openid]
+      responses:
+        '200':
+          description: 用户信息。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthUserInfo'
+        '401':
+          $ref: '#/components/responses/OAuthUnauthorized'
+        '403':
+          $ref: '#/components/responses/OAuthForbidden'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+  /oauth2/logout:
+    get:
+      tags: [OAuth2/OIDC]
+      operationId: logoutGet
+      summary: RP 发起登出（GET）
+      description: |
+        销毁当前会话并撤销关联刷新令牌；若提供 post_logout_redirect_uri，必须先精确匹配应用白名单，
+        成功时 302 回跳。标准响应，不使用 Liongo 信封。
+      security: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: post_logout_redirect_uri
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uri
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: 登出后的回跳或完成页重定向。
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+    post:
+      tags: [OAuth2/OIDC]
+      operationId: logoutPost
+      summary: RP 发起登出（POST）
+      description: |
+        与 GET 相同的登出语义；参数通过表单提交。post_logout_redirect_uri 必须精确匹配白名单。
+        标准响应，不使用 Liongo 信封。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OAuthLogoutRequest'
+      responses:
+        '302':
+          description: 登出后的回跳或完成页重定向。
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/OAuthBadRequest'
+        '500':
+          $ref: '#/components/responses/OAuthServerError'
+
+  # ---- Auth (/v1/auth/*) — M2 first batch ----
+  /v1/auth/session:
+    get:
+      tags: [Auth]
+      operationId: getAuthSession
+      summary: 当前认证会话与 CSRF token
+      description: |
+        认证前端同源 API；使用 `lioniam_session` Cookie，不使用 Bearer。未登录也返回 CSRF token
+        与 `authenticated:false`。错误码示例：40100/41003（会话无效或撤销）、50000。
+      security: []
+      responses:
+        '200':
+          description: 会话摘要。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionEnvelope'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/flow:
+    get:
+      tags: [Auth]
+      operationId: getAuthFlow
+      summary: 授权流程上下文与品牌
+      description: |
+        按 `request_id` 返回应用品牌、请求 scope 与登录状态；仅返回服务端白名单化后的安全品牌字段。
+        使用 Cookie 会话（如已登录），不使用 Bearer。错误码示例：40000、41004（授权请求/令牌无效或过期）、42900。
+      security: []
+      parameters:
+        - name: request_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: 授权流程上下文。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthFlowEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: 密码登录
+      description: |
+        认证前端同源 API；不使用 Bearer。写接口必须携带 `X-CSRF-Token`（与 `lioniam_csrf` 绑定）。
+        成功设置 `lioniam_session` Cookie；有 `request_id` 时返回授权端点 `redirect_to`。
+        错误码示例：40000、41001（凭据无效，不区分用户不存在/密码错误）、41002（账号未激活/禁用）、
+        40300（CSRF/来源校验失败）、42900（限流）、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthLoginRequest'
+      responses:
+        '200':
+          description: 登录成功并设置会话 Cookie。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthLoginEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: 登出当前会话
+      description: |
+        销毁当前 IAM 会话并撤销关联刷新令牌、清除 Cookie。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        错误码示例：40100/41003（会话无效）、40300（CSRF 失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthLogoutRequest'
+      responses:
+        '200':
+          description: 会话已销毁。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: 提交注册申请
+      description: |
+        同源认证 API；不接收密码。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        申请需要邮箱验证后进入审核；错误码示例：40000、41005（邮箱已注册/申请状态冲突）、
+        40300（CSRF/来源校验失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthRegisterRequest'
+      responses:
+        '200':
+          description: 注册申请已受理，等待邮箱验证。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthRegisterEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyEmail
+      summary: 验证注册邮箱
+      description: |
+        通过一次性令牌验证注册邮箱；成功后可进入审核。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        错误码示例：40000、41004（一次性令牌无效/过期/已使用）、41005（状态冲突）、
+        40300（CSRF 失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthVerifyRequest'
+      responses:
+        '200':
+          description: 邮箱验证成功，申请进入待审核。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthVerifyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/activate:
+    post:
+      tags: [Auth]
+      operationId: activate
+      summary: 激活账号并设置密码
+      description: |
+        审核通过后通过一次性令牌激活账号并设置密码。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        错误码示例：40000、41004（激活令牌无效/过期/已使用）、41005（状态冲突）、
+        40300（CSRF 失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthActivateRequest'
+      responses:
+        '200':
+          description: 账号激活，可前往登录。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthActivateEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/forgot:
+    post:
+      tags: [Auth]
+      operationId: forgotPassword
+      summary: 请求密码重置邮件
+      description: |
+        始终返回相同的 `accepted:true`，不泄露账号是否存在。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        错误码示例：40000、40300（CSRF 失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthForgotRequest'
+      responses:
+        '200':
+          description: 请求已受理（无论账号是否存在）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthForgotEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/reset:
+    post:
+      tags: [Auth]
+      operationId: resetPassword
+      summary: 重置密码
+      description: |
+        通过一次性令牌设置新密码；成功后撤销其他会话/刷新令牌。写接口必须携带 `X-CSRF-Token`；不使用 Bearer。
+        错误码示例：40000、41004（重置令牌无效/过期/已使用）、40300（CSRF 失败）、42900、50000。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthResetRequest'
+      responses:
+        '200':
+          description: 密码已重置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResetEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---- Runtime (/v1/principals, /v1/authz, /v1/grants, /v1/application-requests) ----
+  /v1/principals/resolve:
+    post:
+      tags: [Runtime]
+      operationId: resolvePrincipal
+      summary: 解析 Principal
+      description: |
+        使用用户访问令牌（iam.runtime）。不传 tenant_id 返回用户可访问的租户集合与 home 租户；
+        传 tenant_id 时必须属于用户有效租户集合（平台管理员可选任意活动租户），否则 403
+        （42002/42003）。用户状态非 active 时 403（41002）。字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrincipalResolveRequest'
+      responses:
+        '200':
+          description: Principal 上下文。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrincipalResolveEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/authz/authorize:
+    post:
+      tags: [Runtime]
+      operationId: authorize
+      summary: 单条授权判定
+      description: |
+        使用用户访问令牌（iam.runtime）；subject 从 Bearer 令牌推导，不接受请求体中的 subject。
+        action 为完整权限键，必须已在权限目录登记（未登记返回 allow=false 或 400/43005，最终冻结）。
+        平台管理员在显式 tenant_id 内允许（reason=platform_admin）。字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizeRequest'
+      responses:
+        '200':
+          description: 授权决策。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthzEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  "/v1/authz/authorize:batch":
+    post:
+      tags: [Runtime]
+      operationId: authorizeBatch
+      summary: 批量授权判定
+      description: |
+        使用用户访问令牌（iam.runtime）；单次最多 100 条，decisions 顺序与 requests 一致。
+        单条非法参数按该条返回错误/拒绝，不中断整个批次（内部错误除外）。字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthzBatchRequest'
+      responses:
+        '200':
+          description: 批量决策。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthzBatchEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/authz/revision:
+    get:
+      tags: [Runtime]
+      operationId: getAuthzRevision
+      summary: 查询租户策略版本
+      description: 使用用户访问令牌（iam.runtime）；policy_version 为 authz_revisions.revision 的字符串值。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQueryRequired'
+      responses:
+        '200':
+          description: 租户策略版本。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthzRevisionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/grants:
+    post:
+      tags: [Runtime]
+      operationId: createGrant
+      summary: 写入资源 ACL（应用服务身份）
+      description: |
+        使用应用服务令牌（subject_type=service，iam.runtime）；应用只能操作自身 app_id 所属的
+        资源类型和已登记权限。已存在同一唯一键时返回 409 或当前授权（实现时冻结）。
+        审计记录调用应用、资源、主体及可选的 acting_user_id；v1 未使用 Token Exchange，
+        acting_user_id 是应用声明，不能作为安全边界。字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantCreateRequest'
+      responses:
+        '200':
+          description: 已创建或返回的 ACL。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceGrantEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Runtime]
+      operationId: listGrants
+      summary: 列出资源 ACL 元数据
+      description: |
+        使用应用服务令牌（iam.runtime）查询 ACL 元数据（不含业务资源属性）；只能查看自身资源类型。
+        具体返回是否分页以实现冻结为准；05 仅列出过滤参数。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQueryRequired'
+        - name: resource_type
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: resource_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ACL 元数据列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceGrantArrayEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/grants/{grant_id}:
+    delete:
+      tags: [Runtime]
+      operationId: deleteGrant
+      summary: 撤销资源 ACL（应用服务身份）
+      description: 仅允许撤销自身应用资源类型的 grant；不存在或不属于自身应用返回 404/403。字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      parameters:
+        - $ref: '#/components/parameters/GrantIdPath'
+      responses:
+        '200':
+          description: 已撤销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/application-requests:
+    post:
+      tags: [Runtime]
+      operationId: createApplicationRequest
+      summary: 提交应用接入申请
+      description: |
+        已登录用户提交应用接入申请（用户令牌，iam.runtime）；v1 不提供未登录第三方自助入口。
+        平台管理员在 Admin API 中审核。字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.runtime]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationRequestCreateRequest'
+      responses:
+        '200':
+          description: 申请已提交。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationRequestEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---- Admin: me, users, registration requests ----
+  /v1/admin/me:
+    get:
+      tags: [Admin]
+      operationId: getAdminMe
+      summary: 当前管理员上下文
+      description: |
+        供 web/admin 菜单与租户切换使用；仍需 iam.admin scope + 平台/租户管理员权限。
+        字段细节以 05 为准，进入对应里程碑前冻结。无权限返回 403，不回显其他租户。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      responses:
+        '200':
+          description: 当前管理员信息与可管理租户。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/users:
+    get:
+      tags: [Admin]
+      operationId: listAdminUsers
+      summary: 用户列表/搜索
+      description: 平台管理员（iam.user.manage）查询用户；字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - name: query
+          in: query
+          required: false
+          description: 按邮箱或显示名搜索。
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, active, disabled, pending_deletion, deleted]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 用户列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/users/{user_id}:
+    get:
+      tags: [Admin]
+      operationId: getAdminUser
+      summary: 用户详情
+      description: 平台管理员（iam.user.manage）查询用户；字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 用户详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/users/{user_id}/disable:
+    post:
+      tags: [Admin]
+      operationId: disableAdminUser
+      summary: 禁用用户
+      description: 禁用用户并撤销会话/刷新令牌；平台管理员（iam.user.manage）。响应 data 初稿为更新后的 User。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 用户已禁用。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/users/{user_id}/enable:
+    post:
+      tags: [Admin]
+      operationId: enableAdminUser
+      summary: 恢复用户
+      description: 恢复已禁用用户；平台管理员（iam.user.manage）。响应 data 初稿为更新后的 User。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 用户已恢复。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/users/{user_id}/delete:
+    post:
+      tags: [Admin]
+      operationId: deleteAdminUser
+      summary: 发起用户注销
+      description: 发起注销（冷却期流程见 04/05 待定项）；平台管理员（iam.user.manage）。响应 data 初稿为更新后的 User。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 已发起注销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/registration-requests:
+    get:
+      tags: [Admin]
+      operationId: listAdminRegistrationRequests
+      summary: 注册申请列表
+      description: 需要 iam.registration.review；租户管理员只能看到本租户申请。字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - pending_email_verification
+              - pending_review
+              - approved_pending_activation
+              - rejected
+              - cancelled
+              - expired
+        - $ref: '#/components/parameters/TenantIdQueryOptional'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 注册申请列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationRequestListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/registration-requests/{request_id}:
+    get:
+      tags: [Admin]
+      operationId: getAdminRegistrationRequest
+      summary: 注册申请详情
+      description: 需要 iam.registration.review；不得查看其他租户申请。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/RegistrationRequestIdPath'
+      responses:
+        '200':
+          description: 注册申请详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationRequestEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/registration-requests/{request_id}/approve:
+    post:
+      tags: [Admin]
+      operationId: approveRegistrationRequest
+      summary: 通过注册申请
+      description: |
+        需要 iam.registration.review；禁止自审批。通过后可创建/关联 User、发送激活令牌、可选创建成员/角色绑定；
+        申请进入 approved_pending_activation，响应不返回密码/激活令牌。重复审核返回 409（45001）。
+        响应 data 初稿为更新后的 RegistrationRequest。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/RegistrationRequestIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrationApproveRequest'
+      responses:
+        '200':
+          description: 审核通过。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationRequestEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/registration-requests/{request_id}/reject:
+    post:
+      tags: [Admin]
+      operationId: rejectRegistrationRequest
+      summary: 拒绝注册申请
+      description: 需要 iam.registration.review；禁止自审批；记录拒绝原因。重复/已处理返回 409（45001）。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/RegistrationRequestIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrationRejectRequest'
+      responses:
+        '200':
+          description: 已拒绝。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationRequestEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---- Admin: tenants, members, invitations ----
+  /v1/admin/tenants:
+    get:
+      tags: [Admin]
+      operationId: listAdminTenants
+      summary: 租户列表
+      description: 平台管理员查询；字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, disabled, pending_deletion, deleted]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 租户列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminTenant
+      summary: 创建租户
+      description: 平台管理员创建租户；字段初稿为 name/slug/settings，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreateRequest'
+      responses:
+        '200':
+          description: 租户已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}:
+    get:
+      tags: [Admin]
+      operationId: getAdminTenant
+      summary: 租户详情
+      description: 平台管理员或本租户管理员可查看。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      responses:
+        '200':
+          description: 租户详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Admin]
+      operationId: updateAdminTenant
+      summary: 更新租户
+      description: 平台管理员更新名称/设置/启停；字段初稿，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantUpdateRequest'
+      responses:
+        '200':
+          description: 租户已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/members:
+    get:
+      tags: [Admin]
+      operationId: listAdminTenantMembers
+      summary: 成员列表
+      description: 需要 iam.member.manage；字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 成员列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: addAdminTenantMember
+      summary: 添加已有用户为成员
+      description: 需要 iam.member.manage；user_id/email 二选一，可携带 role_ids。字段初稿，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberAddRequest'
+      responses:
+        '200':
+          description: 成员已添加。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/members/{user_id}:
+    patch:
+      tags: [Admin]
+      operationId: updateAdminTenantMember
+      summary: 调整成员状态/角色
+      description: 需要 iam.member.manage；可调整状态和 role_ids。字段初稿，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberUpdateRequest'
+      responses:
+        '200':
+          description: 成员已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Admin]
+      operationId: removeAdminTenantMember
+      summary: 移除成员
+      description: 需要 iam.member.manage；成员行保留为 removed 以便审计。响应 data 初稿为更新后的 Member。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 成员已移除。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/invitations:
+    get:
+      tags: [Admin]
+      operationId: listAdminTenantInvitations
+      summary: 邀请列表
+      description: 需要 iam.member.manage；字段细节以 05 为准，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, accepted, revoked, expired]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 邀请列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminTenantInvitation
+      summary: 创建邀请
+      description: |
+        需要 iam.member.manage；创建邀请并发送/返回链接。响应返回邀请元数据，不返回可复用明文令牌；
+        invitation_url 是否可选返回由安全评审确定。字段初稿，进入 M2 前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationCreateRequest'
+      responses:
+        '200':
+          description: 邀请已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationCreateEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/invitations/{invitation_id}/revoke:
+    post:
+      tags: [Admin]
+      operationId: revokeAdminTenantInvitation
+      summary: 撤销邀请
+      description: 需要 iam.member.manage；字段初稿，响应 data 初稿为更新后的 Invitation。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/InvitationIdPath'
+      responses:
+        '200':
+          description: 邀请已撤销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---- Admin: applications & application requests ----
+  /v1/admin/applications:
+    get:
+      tags: [Admin]
+      operationId: listAdminApplications
+      summary: 应用列表
+      description: 需要 iam.application.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, disabled]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 应用列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminApplication
+      summary: 管理员直接登记应用
+      description: |
+        需要 iam.application.manage；返回 app_id、app_secret（confidential 客户端，仅创建响应返回一次）与元数据。
+        app_id 即 OAuth2 client_id。字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationCreateRequest'
+      responses:
+        '200':
+          description: 应用已登记。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationCreatedEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}:
+    get:
+      tags: [Admin]
+      operationId: getAdminApplication
+      summary: 应用详情
+      description: 需要 iam.application.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 应用详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Admin]
+      operationId: updateAdminApplication
+      summary: 更新应用
+      description: 需要 iam.application.manage；更新名称、redirect_uris、grant types、scopes、branding 等，redirect_uri 不得配置通配符或路径前缀。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationUpdateRequest'
+      responses:
+        '200':
+          description: 应用已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/disable:
+    post:
+      tags: [Admin]
+      operationId: disableAdminApplication
+      summary: 禁用应用
+      description: 需要 iam.application.manage；禁用后影响其授权码/令牌/客户端认证（字段细节以 05 为准）。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 应用已禁用。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/enable:
+    post:
+      tags: [Admin]
+      operationId: enableAdminApplication
+      summary: 启用应用
+      description: 需要 iam.application.manage。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 应用已启用。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/secrets:
+    get:
+      tags: [Admin]
+      operationId: listAdminApplicationSecrets
+      summary: 凭据元数据列表
+      description: 需要 iam.application.manage；仅返回元数据，不返回完整 secret；05 未规定分页参数。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 凭据元数据列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSecretMetadataArrayEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminApplicationSecret
+      summary: 新建应用凭据
+      description: |
+        需要 iam.application.manage；返回完整 app_secret 一次，后续接口不再展示。
+        轮换窗口/请求参数进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      responses:
+        '200':
+          description: 新凭据已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSecretCreateEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/secrets/{secret_id}/retire:
+    post:
+      tags: [Admin]
+      operationId: retireAdminApplicationSecret
+      summary: 应用凭据进入退役窗口
+      description: 需要 iam.application.manage；使 secret 进入退役窗口；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+        - $ref: '#/components/parameters/SecretIdPath'
+      responses:
+        '200':
+          description: 已进入退役窗口。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSecretMetadataEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/secrets/{secret_id}/revoke:
+    post:
+      tags: [Admin]
+      operationId: revokeAdminApplicationSecret
+      summary: 撤销应用凭据
+      description: 需要 iam.application.manage；立即撤销 secret；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+        - $ref: '#/components/parameters/SecretIdPath'
+      responses:
+        '200':
+          description: 已撤销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSecretMetadataEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/resource-types:
+    post:
+      tags: [Admin]
+      operationId: createAdminApplicationResourceType
+      summary: 登记资源类型
+      description: 需要 iam.application.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResourceTypeCreateRequest'
+      responses:
+        '200':
+          description: 资源类型已登记。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceTypeEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/applications/{app_id}/permissions:
+    post:
+      tags: [Admin]
+      operationId: createAdminApplicationPermission
+      summary: 登记权限目录条目
+      description: 需要 iam.application.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/AppIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PermissionCreateRequest'
+      responses:
+        '200':
+          description: 权限目录条目已登记。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/application-requests:
+    get:
+      tags: [Admin]
+      operationId: listAdminApplicationRequests
+      summary: 应用接入申请列表
+      description: 需要 iam.application.review；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending_review, approved, rejected, cancelled]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 应用接入申请列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationRequestListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/application-requests/{id}/approve:
+    post:
+      tags: [Admin]
+      operationId: approveAdminApplicationRequest
+      summary: 审核通过应用接入申请
+      description: |
+        需要 iam.application.review；创建应用与首个 secret；响应返回 app_id 与一次性 app_secret。
+        字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/ApplicationRequestIdPath'
+      responses:
+        '200':
+          description: 申请已通过，返回应用与一次性 secret。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationApprovalEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/application-requests/{id}/reject:
+    post:
+      tags: [Admin]
+      operationId: rejectAdminApplicationRequest
+      summary: 拒绝应用接入申请
+      description: 需要 iam.application.review；记录拒绝原因。字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/ApplicationRequestIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationRequestRejectRequest'
+      responses:
+        '200':
+          description: 申请已拒绝。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationRequestEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---- Admin: roles, bindings, grants, audit, platform admins ----
+  /v1/admin/tenants/{tenant_id}/roles:
+    get:
+      tags: [Admin]
+      operationId: listAdminTenantRoles
+      summary: 角色列表
+      description: 需要 iam.role.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 角色列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminTenantRole
+      summary: 创建角色
+      description: 需要 iam.role.manage；只能引用已登记且租户已启用应用的权限目录；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreateRequest'
+      responses:
+        '200':
+          description: 角色已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/roles/{role_id}:
+    get:
+      tags: [Admin]
+      operationId: getAdminTenantRole
+      summary: 角色详情
+      description: 需要 iam.role.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/RoleIdPath'
+      responses:
+        '200':
+          description: 角色详情。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Admin]
+      operationId: updateAdminTenantRole
+      summary: 修改角色
+      description: 需要 iam.role.manage；仅允许修改非系统角色；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/RoleIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleUpdateRequest'
+      responses:
+        '200':
+          description: 角色已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Admin]
+      operationId: deleteAdminTenantRole
+      summary: 删除角色
+      description: 需要 iam.role.manage；系统角色不可删除；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/RoleIdPath'
+      responses:
+        '200':
+          description: 角色已删除。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/roles/{role_id}/permissions:
+    put:
+      tags: [Admin]
+      operationId: setAdminTenantRolePermissions
+      summary: 设置角色权限集合
+      description: 需要 iam.role.manage；替换角色关联的权限集合（system role 仅由平台版本维护）；字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/RoleIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RolePermissionsRequest'
+      responses:
+        '200':
+          description: 角色权限已更新。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/role-bindings:
+    get:
+      tags: [Admin]
+      operationId: listAdminRoleBindings
+      summary: 角色绑定列表
+      description: 需要 iam.role.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: role_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 角色绑定列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleBindingListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminRoleBinding
+      summary: 绑定用户到角色
+      description: 需要 iam.role.manage；v1 subject_type 固定为 user；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleBindingCreateRequest'
+      responses:
+        '200':
+          description: 绑定已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleBindingEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/role-bindings/{binding_id}:
+    delete:
+      tags: [Admin]
+      operationId: deleteAdminRoleBinding
+      summary: 解除角色绑定
+      description: 需要 iam.role.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/BindingIdPath'
+      responses:
+        '200':
+          description: 绑定已解除。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/grants:
+    get:
+      tags: [Admin]
+      operationId: listAdminTenantGrants
+      summary: 资源 ACL 列表
+      description: 需要 iam.grant.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: ACL 列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceGrantListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: createAdminTenantGrant
+      summary: 创建资源 ACL
+      description: 需要 iam.grant.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminGrantCreateRequest'
+      responses:
+        '200':
+          description: ACL 已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceGrantEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/tenants/{tenant_id}/grants/{grant_id}:
+    delete:
+      tags: [Admin]
+      operationId: deleteAdminTenantGrant
+      summary: 撤销资源 ACL
+      description: 需要 iam.grant.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/GrantIdPath'
+      responses:
+        '200':
+          description: ACL 已撤销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/audit-events:
+    get:
+      tags: [Admin]
+      operationId: listAdminAuditEvents
+      summary: 审计事件查询
+      description: |
+        需要 iam.audit.read（租户管理员）或平台管理员；租户管理员只能查本租户，分页/过滤不得成为跨租户泄露通道。
+        字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQueryOptional'
+        - name: actor_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [user, app, system, anonymous]
+        - name: actor_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 审计事件列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/platform-admins:
+    get:
+      tags: [Admin]
+      operationId: listAdminPlatformAdmins
+      summary: 平台管理员列表
+      description: 平台管理员查询；05 未规定分页参数；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      responses:
+        '200':
+          description: 平台管理员列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAdminArrayEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Admin]
+      operationId: grantAdminPlatformAdmin
+      summary: 授予平台管理员
+      description: 平台管理员 + iam.platform_admin.manage；字段细节以 05 为准，进入对应里程碑前冻结。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformAdminGrantRequest'
+      responses:
+        '200':
+          description: 已授予平台管理员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAdminEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/platform-admins/{user_id}:
+    delete:
+      tags: [Admin]
+      operationId: revokeAdminPlatformAdmin
+      summary: 撤销平台管理员
+      description: 平台管理员 + iam.platform_admin.manage；不得移除最后一个平台管理员；字段细节以 05 为准。
+      security:
+        - bearerAuth: []
+      x-required-scopes: [iam.admin]
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: 平台管理员已撤销。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
