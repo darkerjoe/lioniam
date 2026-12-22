@@ -59,6 +59,7 @@ type CatalogReader interface {
 	FindPermission(ctx context.Context, permissionKey string) (applicationdomain.Permission, error)
 	FindResourceType(ctx context.Context, appID, key string) (applicationdomain.ResourceType, error)
 	FindPermissionsByIDs(ctx context.Context, ids []string) ([]applicationdomain.Permission, error)
+	ListAllPermissions(ctx context.Context) ([]applicationdomain.Permission, error)
 }
 
 type AuditWriter interface {

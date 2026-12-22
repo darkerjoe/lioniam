@@ -322,6 +322,21 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("delete custom role status = %d payload=%v", status, payload)
 	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/permissions?tenant_id="+url.QueryEscape(tenantA.ID), tenantAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("tenant admin permission catalog status = %d payload=%v", status, payload)
+	}
+	if permissions, ok := payload["data"].([]any); !ok || len(permissions) == 0 {
+		t.Fatalf("tenant admin permission catalog empty: %+v", payload)
+	}
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/permissions", tenantAdminAdminToken, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("tenant admin global permission catalog status = %d, want 403", status)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/permissions", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("platform permission catalog status = %d payload=%v", status, payload)
+	}
 
 	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
 	if status != http.StatusOK {

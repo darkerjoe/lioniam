@@ -166,6 +166,30 @@ func (s *Service) AdminContext(ctx context.Context, userID string) (AdminContext
 	return AdminContext{UserID: user.ID, DisplayName: user.DisplayName, PlatformAdmin: platformAdmin, Tenants: tenants}, nil
 }
 
+func (s *Service) ListPermissionCatalog(ctx context.Context, actorUserID, tenantID, appID string) ([]applicationdomain.Permission, error) {
+	if tenantID == "" {
+		if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
+			return nil, err
+		}
+	} else if err := s.CheckTenantPermission(ctx, actorUserID, tenantID, "iam.role.manage"); err != nil {
+		return nil, err
+	}
+	permissions, err := s.opts.Catalog.ListAllPermissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if appID == "" {
+		return permissions, nil
+	}
+	result := make([]applicationdomain.Permission, 0, len(permissions))
+	for _, permission := range permissions {
+		if permission.AppID == appID {
+			result = append(result, permission)
+		}
+	}
+	return result, nil
+}
+
 func (s *Service) ListPlatformAdmins(ctx context.Context, actorUserID string, limit, offset int) ([]domain.PlatformAdmin, int64, error) {
 	if err := s.CheckPlatformAdmin(ctx, actorUserID); err != nil {
 		return nil, 0, err

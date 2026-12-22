@@ -51,10 +51,39 @@ test('管理后台通过 iam-admin PKCE 登录并显示当前用户', async ({ p
     });
   });
 
+  await page.route('**/v1/admin/**', async (route) => {
+    const url = new URL(route.request().url());
+    expect(route.request().headers()['authorization']).toBe('Bearer test-access-token');
+    const envelope = (data: unknown, meta?: unknown) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 0, message: 'ok', data, meta }),
+    });
+    if (url.pathname === '/v1/admin/me') {
+      await envelope({
+        user_id: 'admin-1',
+        display_name: 'E2E Admin',
+        platform_admin: true,
+        tenants: [{ tenant_id: 'tenant-1', name: 'E2E Tenant', permissions: ['iam.role.manage', 'iam.audit.read'] }],
+      });
+      return;
+    }
+    if (url.pathname === '/v1/admin/users' || url.pathname === '/v1/admin/tenants' || url.pathname === '/v1/admin/applications') {
+      await envelope([], { page: 1, size: 1, total: 0, pages: 0 });
+      return;
+    }
+    if (url.pathname === '/v1/admin/registration-requests') {
+      await envelope([], { page: 1, size: 1, total: 0, pages: 0 });
+      return;
+    }
+    await envelope([]);
+  });
+
   await page.goto(`${adminBase}/admin/dashboard`);
   await expect(page).toHaveTitle('LionIAM 管理后台');
-  await expect(page.getByText('当前阶段')).toBeVisible();
-  await expect(page.getByText('E2E Admin')).toBeVisible();
+  await expect(page.getByText('管理总览')).toBeVisible();
+  await expect(page.getByRole('banner').getByText('E2E Admin')).toBeVisible();
+  await expect(page.getByText('管理员上下文')).toBeVisible();
   expect(tokenRequest.get('grant_type')).toBe('authorization_code');
   expect(tokenRequest.get('client_id')).toBe('test-admin-client');
   expect(tokenRequest.get('code')).toBe('test-code');

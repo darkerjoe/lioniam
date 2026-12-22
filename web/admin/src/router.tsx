@@ -8,6 +8,12 @@ import { AppShell } from './shell/AppShell';
 const Dashboard = lazy(() =>
   import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })),
 );
+const Users = lazy(() =>
+  import('./pages/Users').then((module) => ({ default: module.Users })),
+);
+const RegistrationRequests = lazy(() =>
+  import('./pages/RegistrationRequests').then((module) => ({ default: module.RegistrationRequests })),
+);
 const Placeholder = lazy(() =>
   import('./pages/Placeholder').then((module) => ({ default: module.Placeholder })),
 );
@@ -46,14 +52,12 @@ export const router = createBrowserRouter(
       children: [
         { index: true, element: <Navigate to="/dashboard" replace /> },
         { path: 'dashboard', element: withSuspense(<Dashboard />) },
-        { path: 'users', element: placeholder('用户', '用户查询、状态与生命周期管理') },
-        {
-          path: 'registration-requests',
-          element: placeholder('注册审核', '注册申请审核、激活与拒绝'),
-        },
+        { path: 'users', element: withSuspense(<Users />) },
+        { path: 'registration-requests', element: withSuspense(<RegistrationRequests />) },
         { path: 'tenants', element: placeholder('租户', '租户、成员与邀请') },
         { path: 'applications', element: placeholder('应用', '应用、凭据、接入申请与权限目录') },
         { path: 'roles', element: placeholder('角色与授权', '角色、绑定与资源 ACL') },
+        { path: 'platform-admins', element: placeholder('平台管理员', '平台管理员授予与撤销') },
         { path: 'audit', element: placeholder('审计', '认证、管理与敏感授权事件') },
         { path: '*', element: withSuspense(<NotFound />) },
       ],

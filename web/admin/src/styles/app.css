@@ -40,6 +40,12 @@ body {
   max-width: 72ch;
 }
 
+.lioniam-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 575px) {
   .starter-user__name {
     display: none;

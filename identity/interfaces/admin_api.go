@@ -283,15 +283,12 @@ func (a *API) AdminRejectRegistration(ctx context.Context, invocation core.Invoc
 }
 
 func (a *API) requireRegistrationReview(ctx context.Context, userID string, request *identitydomain.RegistrationRequest, requestedTenantID string) error {
-	tenants := make([]string, 0, 2)
-	if request != nil && request.RequestedTenantID != "" {
-		tenants = append(tenants, request.RequestedTenantID)
-	}
-	if requestedTenantID != "" && (len(tenants) == 0 || tenants[0] != requestedTenantID) {
-		tenants = append(tenants, requestedTenantID)
-	}
-	if len(tenants) == 0 {
+	if request == nil || request.RequestedTenantID == "" {
 		return a.Authz.CheckPlatformAdmin(ctx, userID)
+	}
+	tenants := []string{request.RequestedTenantID}
+	if requestedTenantID != "" && requestedTenantID != request.RequestedTenantID {
+		tenants = append(tenants, requestedTenantID)
 	}
 	for _, tenantID := range tenants {
 		if err := a.Authz.CheckTenantPermission(ctx, userID, tenantID, "iam.registration.review"); err != nil {

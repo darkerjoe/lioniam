@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/darkerjoe/liongo/core"
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	authzdomain "github.com/darkerjoe/lioniam/authz/domain"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -153,6 +154,33 @@ func (a *API) AdminRoleItem(ctx context.Context, invocation core.Invocation) (co
 	default:
 		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
 	}
+}
+
+func (a *API) AdminPermissionsCollection(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
+	if a.Service == nil || a.Tokens == nil {
+		return response.Fail(http.StatusServiceUnavailable, 50300, "authz service unavailable"), nil
+	}
+	r, err := rawRequest(invocation)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	access, err := a.authenticateAdmin(ctx, r)
+	if err != nil {
+		return a.fail(err), nil
+	}
+	if r.Method != http.MethodGet {
+		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
+	}
+	permissions, err := a.Service.ListPermissionCatalog(ctx, access.SubjectID,
+		r.URL.Query().Get("tenant_id"), r.URL.Query().Get("app_id"))
+	if err != nil {
+		return a.fail(err), nil
+	}
+	items := make([]map[string]any, 0, len(permissions))
+	for _, permission := range permissions {
+		items = append(items, permissionResponse(permission))
+	}
+	return response.OK(items), nil
 }
 
 func (a *API) AdminPlatformAdminsCollection(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
@@ -463,6 +491,14 @@ func roleResponse(role authzdomain.Role) map[string]any {
 		"id": role.ID, "tenant_id": role.TenantID, "code": role.Code, "name": role.Name,
 		"description": role.Description, "is_system": role.IsSystem, "permission_ids": permissionIDs,
 		"created_at": role.CreatedAt, "updated_at": role.UpdatedAt,
+	}
+}
+
+func permissionResponse(permission applicationdomain.Permission) map[string]any {
+	return map[string]any{
+		"id": permission.ID, "app_id": permission.AppID, "permission_key": permission.PermissionKey,
+		"resource_type": permission.ResourceType, "action": permission.Action,
+		"description": permission.Description, "created_at": permission.CreatedAt,
 	}
 }
 

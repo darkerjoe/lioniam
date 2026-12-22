@@ -143,6 +143,7 @@ func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
 		"admin.grants.item":                api.AdminGrantItem,
 		"admin.platform_admins.collection": api.AdminPlatformAdminsCollection,
 		"admin.platform_admins.item":       api.AdminPlatformAdminItem,
+		"admin.permissions.collection":     api.AdminPermissionsCollection,
 	}
 	for name, handler := range actions {
 		if err := app.RegisterAction(name, handler); err != nil {
@@ -186,6 +187,10 @@ func registerAdminRoutes(app *liongo.App, api *authzinterfaces.API) error {
 		{
 			RouteName: "admin.platform_admins.item", ActionName: "admin.platform_admins.item",
 			Protocols: []string{"http"}, Operations: []string{"DELETE"}, Target: "/v1/admin/platform-admins/{user_id}",
+		},
+		{
+			RouteName: "admin.permissions.collection", ActionName: "admin.permissions.collection",
+			Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/permissions",
 		},
 	}
 	for _, route := range routes {
