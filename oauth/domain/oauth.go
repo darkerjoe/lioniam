@@ -68,6 +68,7 @@ type AuthorizationCode struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Nonce               string
+	AuthTime            time.Time
 	CreatedAt           time.Time
 	ExpiresAt           time.Time
 	ConsumedAt          *time.Time
@@ -86,6 +87,7 @@ type RefreshToken struct {
 	UserID       string
 	SessionID    string
 	Scope        string
+	AuthTime     time.Time
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 	RotatedAt    *time.Time

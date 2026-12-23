@@ -463,8 +463,23 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	promptNoneWithSession := cloneValues(authParams)
 	promptNoneWithSession.Set("prompt", "none")
 	promptNoneWithSessionResponse := authorizeWithSession(t, clientHTTP, server.URL, promptNoneWithSession, login.SessionToken)
-	if code, _ := redirectCode(t, promptNoneWithSessionResponse); code == "" {
+	promptNoneWithSessionCode, _ := redirectCode(t, promptNoneWithSessionResponse)
+	if promptNoneWithSessionCode == "" {
 		t.Fatal("prompt=none with session should issue an authorization code")
+	}
+	secondLoginTokens := postToken(t, clientHTTP, server.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {promptNoneWithSessionCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	secondLoginID, err := jwt.Parse(secondLoginTokens.IDToken, func(token *jwt.Token) (any, error) {
+		return testPublicKey(t, keyPath), nil
+	}, jwt.WithValidMethods([]string{"RS256"}))
+	if err != nil || !secondLoginID.Valid {
+		t.Fatalf("second ID token validation: %v", err)
+	}
+	secondLoginClaims := secondLoginID.Claims.(jwt.MapClaims)
+	if idClaims["auth_time"] != secondLoginClaims["auth_time"] {
+		t.Fatalf("auth_time changed between logins: %v -> %v", idClaims["auth_time"], secondLoginClaims["auth_time"])
 	}
 
 	promptLogin := cloneValues(authParams)
@@ -541,6 +556,19 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	var noPKCEToken service.TokenResponse
 	if err := json.NewDecoder(noPKCETokenResponse.Body).Decode(&noPKCEToken); err != nil || noPKCEToken.AccessToken == "" {
 		t.Fatalf("no-PKCE token response invalid: %v %+v", err, noPKCEToken)
+	}
+
+	requestObjectParams := cloneValues(authParams)
+	requestObjectParams.Set("request", "eyJhbGciOiJub25lIn0.eyJpc3MiOiJ0ZXN0In0.")
+	requestObjectResponse := authorizeWithSession(t, clientHTTP, server.URL, requestObjectParams, login.SessionToken)
+	if code, _ := redirectError(t, requestObjectResponse); code != "request_not_supported" {
+		t.Fatalf("request object error = %q, want request_not_supported", code)
+	}
+	requestURIParams := cloneValues(authParams)
+	requestURIParams.Set("request_uri", "https://client.example/request.jwt")
+	requestURIResponse := authorizeWithSession(t, clientHTTP, server.URL, requestURIParams, login.SessionToken)
+	if code, _ := redirectError(t, requestURIResponse); code != "request_uri_not_supported" {
+		t.Fatalf("request_uri error = %q, want request_uri_not_supported", code)
 	}
 
 	badVerifierCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)

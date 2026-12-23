@@ -119,6 +119,8 @@ type AuthorizeInput struct {
 	Scope               string
 	State               string
 	Nonce               string
+	Request             string
+	RequestURI          string
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Prompt              string
@@ -152,6 +154,12 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	}
 	if !app.HasRedirectURI(input.RedirectURI) {
 		return AuthorizeResult{}, &OAuthError{Code: "invalid_request", Description: "redirect_uri is not registered", Status: 400}
+	}
+	if strings.TrimSpace(input.Request) != "" {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "request_not_supported", "request objects are not supported")
+	}
+	if strings.TrimSpace(input.RequestURI) != "" {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "request_uri_not_supported", "request_uri is not supported")
 	}
 	if input.ResponseType != "code" {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "unsupported_response_type", "response_type must be code")
@@ -201,7 +209,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 			return err
 		}
 		if sessionOK {
-			issued, err := s.issueCode(txCtx, request, session.User, now)
+			issued, err := s.issueCode(txCtx, request, session.User, session.Session.AuthenticatedAt, now)
 			if err != nil {
 				return err
 			}
@@ -261,7 +269,7 @@ func (s *OAuthService) resumeAuthorization(ctx context.Context, requestID, sessi
 		if err := s.opts.AuthorizeRequests.Update(txCtx, request); err != nil {
 			return err
 		}
-		result, err := s.issueCode(txCtx, request, session.User, now)
+		result, err := s.issueCode(txCtx, request, session.User, session.Session.AuthenticatedAt, now)
 		if err != nil {
 			return err
 		}
@@ -273,7 +281,7 @@ func (s *OAuthService) resumeAuthorization(ctx context.Context, requestID, sessi
 	return AuthorizeResult{RedirectURL: issued.redirectURL}, nil
 }
 
-func (s *OAuthService) issueCode(ctx context.Context, request domain.AuthorizeRequest, user identitydomain.User, now time.Time) (codeIssueResult, error) {
+func (s *OAuthService) issueCode(ctx context.Context, request domain.AuthorizeRequest, user identitydomain.User, authTime, now time.Time) (codeIssueResult, error) {
 	rawCode, err := crypto.RandomToken()
 	if err != nil {
 		return codeIssueResult{}, err
@@ -286,7 +294,7 @@ func (s *OAuthService) issueCode(ctx context.Context, request domain.AuthorizeRe
 		ID: codeID, CodeHash: crypto.HashToken(rawCode), AppID: request.AppID, UserID: user.ID,
 		SessionID: request.SessionID, RedirectURI: request.RedirectURI, Scope: request.Scope,
 		CodeChallenge: request.CodeChallenge, CodeChallengeMethod: request.CodeChallengeMethod,
-		Nonce: request.Nonce, CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthCodeTTL),
+		Nonce: request.Nonce, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthCodeTTL),
 	}
 	if err := s.opts.Codes.Create(ctx, code); err != nil {
 		return codeIssueResult{}, err

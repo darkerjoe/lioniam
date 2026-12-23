@@ -75,7 +75,7 @@ $dir = Split-Path -Parent $ClientsFile
 if (-not (Test-Path $dir)) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 }
-$config | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ClientsFile -Encoding UTF8
+[System.IO.File]::WriteAllText($ClientsFile, ($config | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
 Write-Host "OIDF static client configuration written: $ClientsFile"
 Write-Host "alias=$Alias redirect_uri=$RedirectUri"
 Write-Host "client_id basic1=$($basic1.client_id) basic2=$($basic2.client_id) post=$($post.client_id)"

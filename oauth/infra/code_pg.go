@@ -34,11 +34,11 @@ func NewCodeStore(pool *pgxpool.Pool) *CodeStore {
 func (s *CodeStore) Create(ctx context.Context, code domain.AuthorizationCode) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO authorization_codes (
 		id, code_hash, app_id, user_id, session_id, redirect_uri, scope,
-		code_challenge, code_challenge_method, nonce, created_at, expires_at, consumed_at
+		code_challenge, code_challenge_method, nonce, auth_time, created_at, expires_at, consumed_at
 	) VALUES ($1::uuid, $2, $3::uuid, $4::uuid, NULLIF($5, '')::uuid, $6, $7,
-		$8, $9, NULLIF($10, ''), $11, $12, $13)`,
+		$8, $9, NULLIF($10, ''), $11, $12, $13, $14)`,
 		code.ID, code.CodeHash, code.AppID, code.UserID, code.SessionID, code.RedirectURI, code.Scope,
-		code.CodeChallenge, code.CodeChallengeMethod, code.Nonce, code.CreatedAt, code.ExpiresAt, code.ConsumedAt)
+		code.CodeChallenge, code.CodeChallengeMethod, code.Nonce, code.AuthTime, code.CreatedAt, code.ExpiresAt, code.ConsumedAt)
 	if err != nil {
 		return fmt.Errorf("oauth code: create: %w", err)
 	}
@@ -50,11 +50,11 @@ func (s *CodeStore) Consume(ctx context.Context, codeHash string, now time.Time)
 	err := database.Conn(ctx, s.pool).QueryRow(ctx, `UPDATE authorization_codes SET consumed_at = $2
 		WHERE code_hash = $1 AND consumed_at IS NULL AND expires_at > $2
 		RETURNING id::text, code_hash, app_id::text, user_id::text, COALESCE(session_id::text, ''),
-		redirect_uri, scope, code_challenge, code_challenge_method, COALESCE(nonce, ''),
+		redirect_uri, scope, code_challenge, code_challenge_method, COALESCE(nonce, ''), auth_time,
 		created_at, expires_at, consumed_at`, codeHash, now).Scan(
 		&code.ID, &code.CodeHash, &code.AppID, &code.UserID, &code.SessionID,
 		&code.RedirectURI, &code.Scope, &code.CodeChallenge, &code.CodeChallengeMethod, &code.Nonce,
-		&code.CreatedAt, &code.ExpiresAt, &code.ConsumedAt,
+		&code.AuthTime, &code.CreatedAt, &code.ExpiresAt, &code.ConsumedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

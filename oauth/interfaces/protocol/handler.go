@@ -157,6 +157,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		Scope: query.Get("scope"), State: query.Get("state"), Nonce: query.Get("nonce"),
 		CodeChallenge: query.Get("code_challenge"), CodeChallengeMethod: query.Get("code_challenge_method"),
 		Prompt: query.Get("prompt"), MaxAge: query.Get("max_age"),
+		Request: query.Get("request"), RequestURI: query.Get("request_uri"),
 	}, sessionToken)
 	if err != nil {
 		h.writeError(w, r, err)
