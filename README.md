@@ -322,7 +322,7 @@ CI 还包含：
 
 **M5 进行中：**
 
-- OAuth2/OIDC 一致性补充：HTTP Basic 客户端认证失败返回 `WWW-Authenticate`；覆盖 `unsupported_grant_type`、混合 `response_type`、S256 强制、错误 `code_verifier` 与授权码不可重放、redirect URI 不匹配、Basic client credentials 及 `Cache-Control: no-store`；
+- OAuth2/OIDC 一致性补充：HTTP Basic 客户端认证失败返回 `WWW-Authenticate`；覆盖 `unsupported_grant_type`、混合 `response_type`、S256 强制、错误 `code_verifier` 与授权码不可重放、redirect URI 不匹配、Basic client credentials 及 `Cache-Control: no-store`；补充 RFC 8414 `/.well-known/oauth-authorization-server` 与 RFC 6750 `Bearer realm` 挑战；公开 `oauthcli v0.1.0` 检查匿名 95 项、带凭据 97 项均 0 failed / 0 warnings（官方 OIDF 套件仍待执行）；
 - 本地从零启动与验证工具：`first-login.bat`、`dev-up.bat`、`setup-admin-client.bat`、`verify-local.bat`；
 - 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录/token/introspection/runtime authorize/soak 性能基线（登录 p95=1.382s、token p95=160.7ms、introspect p95=7.0ms；4×50 单条 authorize p95=7.61ms、principals/resolve p95=4.58ms；单个 batch-100 p95=125ms，2 个并发 batch p95=412ms 本机未达标；10 秒 token/introspection soak 3784 轮 0 错误，p95=14.92ms）；batch-100 混合 allow/deny 顺序回归、SMTP 拨号失败与取消路径已有测试；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功）通过真实数据库集成测试；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
