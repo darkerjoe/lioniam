@@ -595,6 +595,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if createdAppID == "" || createdAppSlug == "" || createdAppSecret == "" {
 		t.Fatalf("created application credentials missing: %+v", created)
 	}
+	createdPolicy, ok := createdApp["claim_policy"].(map[string]any)
+	if !ok {
+		t.Fatalf("created application missing default claim policy: %+v", createdApp)
+	}
+	if _, ok := createdPolicy["userinfo"]; !ok {
+		t.Fatalf("default claim policy missing userinfo claims: %+v", createdPolicy)
+	}
 	adminAppToken, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
 		GrantType: "client_credentials", ClientID: createdAppID, ClientSecret: createdAppSecret,
 		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
@@ -606,10 +613,16 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("verify admin-created app token: %v", err)
 	}
 	status, payload = apiJSON(t, http.MethodPatch, adminAppsURL+"/"+createdAppID, platformAdminAdminToken, map[string]any{
-		"name": "Admin Created Updated",
+		"name":         "Admin Created Updated",
+		"claim_policy": map[string]any{"id_token": []string{}, "userinfo": []string{"name"}},
 	})
-	if status != http.StatusOK || dataObject(t, payload)["name"] != "Admin Created Updated" {
+	updatedApp := dataObject(t, payload)
+	updatedPolicy, ok := updatedApp["claim_policy"].(map[string]any)
+	if status != http.StatusOK || updatedApp["name"] != "Admin Created Updated" || !ok {
 		t.Fatalf("admin patch application status = %d payload=%v", status, payload)
+	}
+	if idTokenClaims, ok := updatedPolicy["id_token"].([]any); !ok || len(idTokenClaims) != 0 {
+		t.Fatalf("patched application claim policy = %+v, want empty id_token claims", updatedPolicy)
 	}
 	status, payload = apiJSON(t, http.MethodPost, adminAppsURL+"/"+createdAppID+"/disable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {

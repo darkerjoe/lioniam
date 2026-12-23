@@ -82,6 +82,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		TokenEndpointAuthMethod: applicationdomain.AuthMethodBasic, RequirePKCE: &requirePKCE,
 		AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{redirectURI},
 		AllowedScopes: []string{"openid", "profile", "email"},
+		ClaimPolicy:   []byte(`{"id_token":["name"],"userinfo":["name"]}`),
 	})
 	if err != nil {
 		t.Fatalf("create no-PKCE app: %v", err)
@@ -670,6 +671,39 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	var noPKCEToken service.TokenResponse
 	if err := json.NewDecoder(noPKCETokenResponse.Body).Decode(&noPKCEToken); err != nil || noPKCEToken.AccessToken == "" {
 		t.Fatalf("no-PKCE token response invalid: %v %+v", err, noPKCEToken)
+	}
+	noPKCEID, err := jwt.Parse(noPKCEToken.IDToken, func(token *jwt.Token) (any, error) {
+		return testPublicKey(t, keyPath), nil
+	}, jwt.WithValidMethods([]string{"RS256"}))
+	if err != nil || !noPKCEID.Valid {
+		t.Fatalf("no-PKCE ID token validation: %v", err)
+	}
+	noPKCEClaims := noPKCEID.Claims.(jwt.MapClaims)
+	if noPKCEClaims["name"] != "OAuth Test" {
+		t.Fatalf("no-PKCE ID token missing policy name: %+v", noPKCEClaims)
+	}
+	if _, ok := noPKCEClaims["email"]; ok {
+		t.Fatalf("no-PKCE client policy must not release email in ID token: %+v", noPKCEClaims)
+	}
+	noPKCEUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build no-PKCE userinfo request: %v", err)
+	}
+	noPKCEUserInfoRequest.Header.Set("Authorization", "Bearer "+noPKCEToken.AccessToken)
+	noPKCEUserInfoResponse, err := clientHTTP.Do(noPKCEUserInfoRequest)
+	if err != nil || noPKCEUserInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("no-PKCE userinfo: %v status=%v", err, noPKCEUserInfoResponse.StatusCode)
+	}
+	var noPKCEUserInfo map[string]any
+	if err := json.NewDecoder(noPKCEUserInfoResponse.Body).Decode(&noPKCEUserInfo); err != nil {
+		t.Fatalf("decode no-PKCE userinfo: %v", err)
+	}
+	noPKCEUserInfoResponse.Body.Close()
+	if noPKCEUserInfo["sub"] != user.ID || noPKCEUserInfo["name"] != "OAuth Test" {
+		t.Fatalf("unexpected no-PKCE userinfo: %+v", noPKCEUserInfo)
+	}
+	if _, ok := noPKCEUserInfo["email"]; ok {
+		t.Fatalf("no-PKCE client policy must not release email in UserInfo: %+v", noPKCEUserInfo)
 	}
 
 	requestObjectParams := cloneValues(authParams)

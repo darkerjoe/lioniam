@@ -82,6 +82,7 @@ type CreateInput struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	ClaimPolicy             []byte
 	Branding                []byte
 	CreatedByUserID         string
 }
@@ -133,6 +134,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	if !json.Valid(branding) {
 		return domain.Application{}, "", fmt.Errorf("branding must be valid JSON")
 	}
+	claimPolicy := input.ClaimPolicy
+	if len(strings.TrimSpace(string(claimPolicy))) == 0 {
+		claimPolicy = []byte(domain.DefaultClaimPolicyJSON)
+	}
+	if _, err := domain.ParseClaimPolicy(claimPolicy); err != nil {
+		return domain.Application{}, "", err
+	}
 	input.AllowedGrantTypes = nonNilStrings(input.AllowedGrantTypes)
 	input.RedirectURIs = nonNilStrings(input.RedirectURIs)
 	input.PostLogoutRedirectURIs = nonNilStrings(input.PostLogoutRedirectURIs)
@@ -148,7 +156,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 		RequirePKCE:       requirePKCE,
 		AllowedGrantTypes: input.AllowedGrantTypes, RedirectURIs: input.RedirectURIs,
 		PostLogoutRedirectURIs: input.PostLogoutRedirectURIs, AllowedScopes: input.AllowedScopes,
-		Branding: branding, CreatedByUserID: input.CreatedByUserID, CreatedAt: now, UpdatedAt: now,
+		ClaimPolicy: claimPolicy, Branding: branding, CreatedByUserID: input.CreatedByUserID, CreatedAt: now, UpdatedAt: now,
 	}
 	var rawSecret string
 	if input.ClientType == domain.ClientConfidential {
@@ -218,6 +226,7 @@ type UpdateClientInput struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	ClaimPolicy             []byte
 	Branding                []byte
 	ActorUserID             string
 }
@@ -257,6 +266,12 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 	}
 	if !json.Valid(branding) {
 		return domain.Application{}, fmt.Errorf("branding must be valid JSON")
+	}
+	if len(input.ClaimPolicy) > 0 {
+		if _, err := domain.ParseClaimPolicy(input.ClaimPolicy); err != nil {
+			return domain.Application{}, err
+		}
+		app.ClaimPolicy = input.ClaimPolicy
 	}
 	app.Name = name
 	if input.RequirePKCE != nil {

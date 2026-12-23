@@ -260,6 +260,7 @@ func createApplication(args []string) error {
 	postLogoutURIs := fs.String("post-logout-uris", "", "comma-separated post logout redirect URIs")
 	grantTypes := fs.String("grant-types", "authorization_code,refresh_token", "comma-separated grant types")
 	scopes := fs.String("scopes", "openid,profile,email", "comma-separated allowed scopes")
+	claimPolicy := fs.String("claim-policy", "", "claim policy JSON, e.g. {\"id_token\":[\"name\"],\"userinfo\":[\"name\"]}")
 	branding := fs.String("branding", "", "branding JSON, e.g. {\"display_name\":\"Demo\"}")
 	createdBy := fs.String("created-by", "", "creator email")
 	if err := fs.Parse(args); err != nil {
@@ -293,7 +294,7 @@ func createApplication(args []string) error {
 			Name: *name, Slug: *slug, ClientType: ct, TokenEndpointAuthMethod: method, RequirePKCE: requirePKCE,
 			AllowedGrantTypes: splitCSV(*grantTypes), RedirectURIs: splitCSV(*redirectURIs),
 			PostLogoutRedirectURIs: splitCSV(*postLogoutURIs), AllowedScopes: splitCSV(*scopes),
-			Branding: []byte(*branding), CreatedByUserID: createdByID,
+			ClaimPolicy: []byte(*claimPolicy), Branding: []byte(*branding), CreatedByUserID: createdByID,
 		})
 		if err != nil {
 			return err
@@ -324,6 +325,7 @@ func ensureAdminClient(args []string) error {
 				AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
 				PostLogoutRedirectURIs: []string{*postLogoutURI},
 				AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
+				ClaimPolicy:            []byte(applicationdomain.AdminClaimPolicyJSON),
 				Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
 			}); err != nil {
 				return err
@@ -340,6 +342,7 @@ func ensureAdminClient(args []string) error {
 			AllowedGrantTypes:       []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
 			PostLogoutRedirectURIs: []string{*postLogoutURI},
 			AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
+			ClaimPolicy:            []byte(applicationdomain.AdminClaimPolicyJSON),
 			Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
 		})
 		if err != nil {
@@ -347,6 +350,38 @@ func ensureAdminClient(args []string) error {
 		}
 		fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", created.AppID, created.AppID)
 		fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", created.AppID)
+		return nil
+	})
+}
+
+func setClaimPolicy(args []string) error {
+	fs := flag.NewFlagSet("set-claim-policy", flag.ContinueOnError)
+	slug := fs.String("slug", "", "client slug (required)")
+	policy := fs.String("policy", "", "claim policy JSON (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*slug) == "" || strings.TrimSpace(*policy) == "" {
+		return fmt.Errorf("-slug and -policy are required")
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		if app.Apps == nil {
+			return fmt.Errorf("application service is unavailable")
+		}
+		existing, err := app.Apps.FindBySlug(ctx, strings.TrimSpace(*slug))
+		if err != nil {
+			return err
+		}
+		updated, err := app.Apps.UpdateClient(ctx, applicationservice.UpdateClientInput{
+			AppID: existing.AppID, Name: existing.Name, TokenEndpointAuthMethod: existing.TokenEndpointAuthMethod,
+			AllowedGrantTypes: existing.AllowedGrantTypes, RedirectURIs: existing.RedirectURIs,
+			PostLogoutRedirectURIs: existing.PostLogoutRedirectURIs, AllowedScopes: existing.AllowedScopes,
+			ClaimPolicy: []byte(*policy), Branding: existing.Branding,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("claim policy updated: slug=%s client_id=%s\n", updated.Slug, updated.AppID)
 		return nil
 	})
 }

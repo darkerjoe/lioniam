@@ -72,6 +72,7 @@ type Application struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	ClaimPolicy             []byte
 	Branding                []byte
 	CreatedByUserID         string
 	CreatedAt               time.Time

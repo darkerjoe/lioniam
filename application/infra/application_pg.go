@@ -35,11 +35,11 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO applications (
 		app_id, slug, name, status, is_system, client_type, token_endpoint_auth_method,
 		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-		require_pkce, branding, created_by_user_id, created_at, updated_at
-	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13::jsonb, NULLIF($14, '')::uuid, $15, $16)`,
+		require_pkce, claim_policy, branding, created_by_user_id, created_at, updated_at
+	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, NULLIF($15, '')::uuid, $16, $17)`,
 		app.AppID, app.Slug, app.Name, app.Status, app.IsSystem, string(app.ClientType), string(app.TokenEndpointAuthMethod),
 		app.AllowedGrantTypes, app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes,
-		app.RequirePKCE, string(app.Branding), app.CreatedByUserID, app.CreatedAt, app.UpdatedAt)
+		app.RequirePKCE, string(app.ClaimPolicy), string(app.Branding), app.CreatedByUserID, app.CreatedAt, app.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return domain.ErrAlreadyExists
@@ -53,11 +53,11 @@ func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) e
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE applications SET
 		name = $2, status = $3, token_endpoint_auth_method = NULLIF($4, ''),
 		allowed_grant_types = $5, redirect_uris = $6, post_logout_redirect_uris = $7,
-		allowed_scopes = $8, require_pkce = $9, branding = $10::jsonb, updated_at = $11
+		allowed_scopes = $8, require_pkce = $9, claim_policy = $10::jsonb, branding = $11::jsonb, updated_at = $12
 		WHERE app_id = $1::uuid`,
 		app.AppID, app.Name, app.Status, string(app.TokenEndpointAuthMethod), app.AllowedGrantTypes,
 		app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes, app.RequirePKCE,
-		string(app.Branding), app.UpdatedAt)
+		string(app.ClaimPolicy), string(app.Branding), app.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("application: update: %w", err)
 	}
@@ -71,7 +71,7 @@ func (s *ApplicationStore) FindByID(ctx context.Context, appID string) (domain.A
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
 		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-		require_pkce, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE app_id = $1::uuid`, appID)
 	return scanApplication(row)
 }
@@ -80,7 +80,7 @@ func (s *ApplicationStore) FindBySlug(ctx context.Context, slug string) (domain.
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
 		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-		require_pkce, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE slug = $1`, slug)
 	return scanApplication(row)
 }
@@ -89,7 +89,7 @@ func (s *ApplicationStore) List(ctx context.Context, status domain.Status, limit
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
 		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-		require_pkce, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
+		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE ($1 = '' OR status = $1)
 		ORDER BY created_at DESC, app_id DESC LIMIT $2 OFFSET $3`, string(status), limit, offset)
 	if err != nil {
@@ -121,12 +121,12 @@ func (s *ApplicationStore) Count(ctx context.Context, status domain.Status) (int
 
 func scanApplication(row pgx.Row) (domain.Application, error) {
 	var app domain.Application
-	var branding []byte
+	var claimPolicy, branding []byte
 	err := row.Scan(
 		&app.AppID, &app.Slug, &app.Name, &app.Status, &app.IsSystem,
 		&app.ClientType, &app.TokenEndpointAuthMethod,
 		&app.AllowedGrantTypes, &app.RedirectURIs, &app.PostLogoutRedirectURIs, &app.AllowedScopes,
-		&app.RequirePKCE, &branding, &app.CreatedByUserID, &app.CreatedAt, &app.UpdatedAt,
+		&app.RequirePKCE, &claimPolicy, &branding, &app.CreatedByUserID, &app.CreatedAt, &app.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -134,6 +134,7 @@ func scanApplication(row pgx.Row) (domain.Application, error) {
 		}
 		return domain.Application{}, fmt.Errorf("application: scan: %w", err)
 	}
+	app.ClaimPolicy = claimPolicy
 	app.Branding = branding
 	return app, nil
 }

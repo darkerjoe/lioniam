@@ -261,8 +261,13 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	if nonce != "" {
 		claims["nonce"] = nonce
 	}
-	if hasScope(scope, "profile") {
+	policy := app.ParsedClaimPolicy()
+	if hasScope(scope, "profile") && policy.AllowsIDToken(applicationdomain.ClaimPolicyName) {
 		claims["name"] = user.DisplayName
+	}
+	if hasScope(scope, "email") && policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail) && user.EmailVerifiedAt != nil {
+		claims["email"] = user.Email
+		claims["email_verified"] = true
 	}
 
 	return s.opts.Signer.Sign(ctx, claims)

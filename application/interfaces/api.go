@@ -51,6 +51,7 @@ type applicationCreateBody struct {
 	RedirectURIs            []string        `json:"redirect_uris"`
 	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
 	AllowedScopes           []string        `json:"allowed_scopes"`
+	ClaimPolicy             json.RawMessage `json:"claim_policy"`
 	Branding                json.RawMessage `json:"branding"`
 }
 
@@ -61,6 +62,7 @@ type applicationUpdateBody struct {
 	RedirectURIs            *[]string       `json:"redirect_uris"`
 	PostLogoutRedirectURIs  *[]string       `json:"post_logout_redirect_uris"`
 	AllowedScopes           *[]string       `json:"allowed_scopes"`
+	ClaimPolicy             json.RawMessage `json:"claim_policy"`
 	Branding                json.RawMessage `json:"branding"`
 }
 
@@ -155,7 +157,7 @@ func (a *API) AdminApplicationsCollection(ctx context.Context, invocation core.I
 			TokenEndpointAuthMethod: applicationdomain.AuthMethod(body.TokenEndpointAuthMethod),
 			AllowedGrantTypes:       body.AllowedGrantTypes, RedirectURIs: body.RedirectURIs,
 			PostLogoutRedirectURIs: body.PostLogoutRedirectURIs, AllowedScopes: body.AllowedScopes,
-			Branding: body.Branding, CreatedByUserID: access.SubjectID,
+			ClaimPolicy: body.ClaimPolicy, Branding: body.Branding, CreatedByUserID: access.SubjectID,
 		})
 		if err != nil {
 			return a.fail(err), nil
@@ -199,7 +201,7 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 			AppID: appID, Name: current.Name, TokenEndpointAuthMethod: current.TokenEndpointAuthMethod,
 			AllowedGrantTypes: current.AllowedGrantTypes, RedirectURIs: current.RedirectURIs,
 			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs, AllowedScopes: current.AllowedScopes,
-			Branding: current.Branding,
+			ClaimPolicy: current.ClaimPolicy, Branding: current.Branding,
 		}
 		if body.Name != nil {
 			input.Name = *body.Name
@@ -218,6 +220,9 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 		}
 		if body.AllowedScopes != nil {
 			input.AllowedScopes = *body.AllowedScopes
+		}
+		if len(body.ClaimPolicy) > 0 {
+			input.ClaimPolicy = body.ClaimPolicy
 		}
 		if len(body.Branding) > 0 {
 			input.Branding = body.Branding
@@ -625,12 +630,16 @@ func applicationResponse(app applicationdomain.Application) map[string]any {
 	if len(branding) == 0 {
 		branding = []byte(`{}`)
 	}
+	claimPolicy := app.ClaimPolicy
+	if len(claimPolicy) == 0 {
+		claimPolicy = []byte(applicationdomain.DefaultClaimPolicyJSON)
+	}
 	return map[string]any{
 		"app_id": app.AppID, "slug": app.Slug, "name": app.Name, "status": app.Status,
 		"is_system": app.IsSystem, "client_type": clientType, "token_endpoint_auth_method": authMethod,
 		"allowed_grant_types": app.AllowedGrantTypes, "redirect_uris": app.RedirectURIs,
 		"post_logout_redirect_uris": app.PostLogoutRedirectURIs, "allowed_scopes": app.AllowedScopes,
-		"branding": json.RawMessage(branding), "created_by_user_id": createdBy,
+		"claim_policy": json.RawMessage(claimPolicy), "branding": json.RawMessage(branding), "created_by_user_id": createdBy,
 		"created_at": app.CreatedAt, "updated_at": app.UpdatedAt,
 	}
 }

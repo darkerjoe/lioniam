@@ -148,11 +148,16 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 		return nil, &OAuthError{Code: "invalid_token", Description: "subject is not active", Status: http.StatusUnauthorized}
 	}
 	scope := claimString(claims, "scope")
+	app, err := s.opts.Apps.FindByID(ctx, claimString(claims, "client_id"))
+	if err != nil || app.Status != applicationdomain.StatusActive {
+		return nil, &OAuthError{Code: "invalid_token", Description: "access token client is not active", Status: http.StatusUnauthorized}
+	}
+	policy := app.ParsedClaimPolicy()
 	result := map[string]any{"sub": user.ID}
-	if hasScope(scope, "profile") {
+	if hasScope(scope, "profile") && policy.AllowsUserInfo(applicationdomain.ClaimPolicyName) {
 		result["name"] = user.DisplayName
 	}
-	if hasScope(scope, "email") && user.EmailVerifiedAt != nil {
+	if hasScope(scope, "email") && policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail) && user.EmailVerifiedAt != nil {
 		result["email"] = user.Email
 		result["email_verified"] = true
 	}
