@@ -170,6 +170,11 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 			return err
 		}
 		if err := s.opts.RefreshTokens.Rotate(txCtx, token.ID, record.ID, now); err != nil {
+			if errors.Is(err, domain.ErrRefreshTokenNotFound) {
+				// 并发刷新时另一个请求已先完成轮换；当前事务回滚并返回
+				// invalid_grant，而不是把竞态暴露为 500。
+				return invalidGrant()
+			}
 			return err
 		}
 		response = TokenResponse{
