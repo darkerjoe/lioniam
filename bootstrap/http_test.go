@@ -95,6 +95,15 @@ func TestOAuthHandlerIsExplicitAndUsesStandardShapes(t *testing.T) {
 	if _, ok := discoveryBody["code"]; ok {
 		t.Fatalf("discovery must not use Liongo envelope")
 	}
+	for _, field := range []string{"request_parameter_supported", "request_uri_parameter_supported", "claims_parameter_supported"} {
+		if enabled, ok := discoveryBody[field].(bool); !ok || enabled {
+			t.Fatalf("discovery %s = %v, want false", field, discoveryBody[field])
+		}
+	}
+	responseModes, ok := discoveryBody["response_modes_supported"].([]any)
+	if !ok || len(responseModes) != 1 || responseModes[0] != "query" {
+		t.Fatalf("discovery response_modes_supported = %v, want [query]", discoveryBody["response_modes_supported"])
+	}
 
 	oauthMetadata := httptest.NewRecorder()
 	app.Handler.ServeHTTP(oauthMetadata, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))

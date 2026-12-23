@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,6 +121,8 @@ type AuthorizeInput struct {
 	Nonce               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	Prompt              string
+	MaxAge              string
 }
 
 type AuthorizeResult struct {
@@ -159,6 +162,14 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	if err := validateScope(input.Scope, app); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_scope", err.Error())
 	}
+	forceLogin, promptNone, err := parsePrompt(input.Prompt)
+	if err != nil {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
+	}
+	maxAge, err := parseMaxAge(input.MaxAge)
+	if err != nil {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
+	}
 	requestID, err := ids.New()
 	if err != nil {
 		return AuthorizeResult{}, &OAuthError{Code: "server_error", Description: "cannot create authorization request", Status: 500}
@@ -170,6 +181,15 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 		CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthorizeRequestTTL),
 	}
 	session, sessionOK := s.currentSession(ctx, sessionToken)
+	if sessionOK && forceLogin {
+		sessionOK = false
+	}
+	if sessionOK && maxAge != nil && now.Sub(session.Session.AuthenticatedAt) > *maxAge {
+		sessionOK = false
+	}
+	if promptNone && !sessionOK {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "login_required", "user authentication is required")
+	}
 	if sessionOK {
 		request.UserID = session.User.ID
 		request.SessionID = session.Session.ID
@@ -296,6 +316,53 @@ func (s *OAuthService) currentSession(ctx context.Context, token string) (identi
 
 func (s *OAuthService) loginRedirect(requestID string) string {
 	return strings.TrimRight(s.opts.AuthUIBaseURL, "/") + "/login?request_id=" + url.QueryEscape(requestID)
+}
+
+func parsePrompt(value string) (forceLogin bool, promptNone bool, err error) {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false, false, nil
+	}
+	seen := map[string]bool{}
+	hasOther := false
+	for _, item := range fields {
+		if seen[item] {
+			continue
+		}
+		seen[item] = true
+		switch item {
+		case "none":
+			promptNone = true
+		case "login":
+			forceLogin = true
+			hasOther = true
+		default:
+			// Unknown prompt values are ignored per OIDC Core. We do not
+			// have a consent/account-selection UI yet, so those values are
+			// treated as a normal authorization interaction.
+			hasOther = true
+		}
+	}
+	if promptNone && hasOther {
+		return false, false, fmt.Errorf("prompt=none cannot be combined with other values")
+	}
+	return forceLogin, promptNone, nil
+}
+
+func parseMaxAge(value string) (*time.Duration, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil, nil
+	}
+	seconds, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || seconds < 0 {
+		return nil, fmt.Errorf("max_age must be a non-negative integer")
+	}
+	if seconds > 1<<62 {
+		seconds = 1 << 62
+	}
+	duration := time.Duration(seconds) * time.Second
+	return &duration, nil
 }
 
 func validatePKCE(challenge, method string) error {

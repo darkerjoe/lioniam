@@ -85,22 +85,27 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                issuer,
-		"authorization_endpoint":                issuer + "/oauth2/authorize",
-		"token_endpoint":                        issuer + "/oauth2/token",
-		"jwks_uri":                              issuer + "/oauth2/jwks",
-		"introspection_endpoint":                issuer + "/oauth2/introspect",
-		"revocation_endpoint":                   issuer + "/oauth2/revoke",
-		"userinfo_endpoint":                     issuer + "/oauth2/userinfo",
-		"end_session_endpoint":                  issuer + "/oauth2/logout",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token", "client_credentials"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
-		"scopes_supported":                      []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
-		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": algorithms,
-		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name"},
+		"issuer":                                         issuer,
+		"authorization_endpoint":                         issuer + "/oauth2/authorize",
+		"token_endpoint":                                 issuer + "/oauth2/token",
+		"jwks_uri":                                       issuer + "/oauth2/jwks",
+		"introspection_endpoint":                         issuer + "/oauth2/introspect",
+		"revocation_endpoint":                            issuer + "/oauth2/revoke",
+		"userinfo_endpoint":                              issuer + "/oauth2/userinfo",
+		"end_session_endpoint":                           issuer + "/oauth2/logout",
+		"response_types_supported":                       []string{"code"},
+		"response_modes_supported":                       []string{"query"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token", "client_credentials"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post", "none"},
+		"request_parameter_supported":                    false,
+		"request_uri_parameter_supported":                false,
+		"claims_parameter_supported":                     false,
+		"authorization_response_iss_parameter_supported": false,
+		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
+		"subject_types_supported":                        []string{"public"},
+		"id_token_signing_alg_values_supported":          algorithms,
+		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name"},
 	})
 }
 
@@ -151,6 +156,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		RedirectURI: query.Get("redirect_uri"), ResponseType: query.Get("response_type"),
 		Scope: query.Get("scope"), State: query.Get("state"), Nonce: query.Get("nonce"),
 		CodeChallenge: query.Get("code_challenge"), CodeChallengeMethod: query.Get("code_challenge_method"),
+		Prompt: query.Get("prompt"), MaxAge: query.Get("max_age"),
 	}, sessionToken)
 	if err != nil {
 		h.writeError(w, r, err)

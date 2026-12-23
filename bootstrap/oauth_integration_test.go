@@ -440,6 +440,67 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("hybrid response_type error = %q, want unsupported_response_type", code)
 	}
 
+	promptNoneNoSession := cloneValues(authParams)
+	promptNoneNoSession.Set("prompt", "none")
+	promptNoneNoSessionResponse, err := clientHTTP.Get(server.URL + "/oauth2/authorize?" + promptNoneNoSession.Encode())
+	if err != nil {
+		t.Fatalf("prompt=none request: %v", err)
+	}
+	if code, state := redirectError(t, promptNoneNoSessionResponse); code != "login_required" || state != "state-it" {
+		t.Fatalf("prompt=none without session = %q/%q, want login_required/state-it", code, state)
+	}
+
+	promptNoneWithSession := cloneValues(authParams)
+	promptNoneWithSession.Set("prompt", "none")
+	promptNoneWithSessionResponse := authorizeWithSession(t, clientHTTP, server.URL, promptNoneWithSession, login.SessionToken)
+	if code, _ := redirectCode(t, promptNoneWithSessionResponse); code == "" {
+		t.Fatal("prompt=none with session should issue an authorization code")
+	}
+
+	promptLogin := cloneValues(authParams)
+	promptLogin.Set("prompt", "login")
+	promptLoginResponse := authorizeWithSession(t, clientHTTP, server.URL, promptLogin, login.SessionToken)
+	loginLocation, err = url.Parse(promptLoginResponse.Header.Get("Location"))
+	if err != nil || promptLoginResponse.StatusCode != http.StatusFound || loginLocation.Path != "/auth/login" || loginLocation.Query().Get("request_id") == "" {
+		t.Fatalf("prompt=login status=%d location=%q", promptLoginResponse.StatusCode, promptLoginResponse.Header.Get("Location"))
+	}
+	promptLoginResponse.Body.Close()
+	resumeRequestID := loginLocation.Query().Get("request_id")
+	resumeResponse := authorizeWithSession(t, clientHTTP, server.URL, url.Values{"request_id": {resumeRequestID}}, login.SessionToken)
+	if code, _ := redirectCode(t, resumeResponse); code == "" {
+		t.Fatal("prompt=login resume should issue an authorization code")
+	}
+
+	maxAgeZero := cloneValues(authParams)
+	maxAgeZero.Set("max_age", "0")
+	maxAgeZeroResponse := authorizeWithSession(t, clientHTTP, server.URL, maxAgeZero, login.SessionToken)
+	maxAgeLocation, err := url.Parse(maxAgeZeroResponse.Header.Get("Location"))
+	if err != nil || maxAgeZeroResponse.StatusCode != http.StatusFound || maxAgeLocation.Path != "/auth/login" || maxAgeLocation.Query().Get("request_id") == "" {
+		t.Fatalf("max_age=0 status=%d location=%q", maxAgeZeroResponse.StatusCode, maxAgeZeroResponse.Header.Get("Location"))
+	}
+	maxAgeZeroResponse.Body.Close()
+
+	maxAgeLarge := cloneValues(authParams)
+	maxAgeLarge.Set("max_age", "3600")
+	maxAgeLargeResponse := authorizeWithSession(t, clientHTTP, server.URL, maxAgeLarge, login.SessionToken)
+	if code, _ := redirectCode(t, maxAgeLargeResponse); code == "" {
+		t.Fatal("max_age=3600 should issue an authorization code")
+	}
+
+	badMaxAge := cloneValues(authParams)
+	badMaxAge.Set("max_age", "not-a-number")
+	badMaxAgeResponse := authorizeWithSession(t, clientHTTP, server.URL, badMaxAge, login.SessionToken)
+	if code, _ := redirectError(t, badMaxAgeResponse); code != "invalid_request" {
+		t.Fatalf("bad max_age error = %q, want invalid_request", code)
+	}
+
+	promptConflict := cloneValues(authParams)
+	promptConflict.Set("prompt", "none login")
+	promptConflictResponse := authorizeWithSession(t, clientHTTP, server.URL, promptConflict, login.SessionToken)
+	if code, _ := redirectError(t, promptConflictResponse); code != "invalid_request" {
+		t.Fatalf("prompt=none+login error = %q, want invalid_request", code)
+	}
+
 	badVerifierCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
 	badVerifierForm := url.Values{
 		"grant_type": {"authorization_code"}, "code": {badVerifierCode}, "redirect_uri": {redirectURI},
@@ -590,6 +651,33 @@ func oauthJSONError(t *testing.T, resp *http.Response) string {
 		t.Fatalf("decode OAuth error: %v", err)
 	}
 	return body.Error
+}
+
+func authorizeWithSession(t *testing.T, client *http.Client, serverURL string, params url.Values, sessionToken string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, serverURL+"/oauth2/authorize?"+params.Encode(), nil)
+	if err != nil {
+		t.Fatalf("build authorize request: %v", err)
+	}
+	req.AddCookie(&http.Cookie{Name: "lioniam_session", Value: sessionToken})
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("authorize request: %v", err)
+	}
+	return resp
+}
+
+func redirectCode(t *testing.T, resp *http.Response) (string, string) {
+	t.Helper()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("redirect status = %d, want 302", resp.StatusCode)
+	}
+	location, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse redirect location: %v", err)
+	}
+	return location.Query().Get("code"), location.Query().Get("state")
 }
 
 func redirectError(t *testing.T, resp *http.Response) (string, string) {
