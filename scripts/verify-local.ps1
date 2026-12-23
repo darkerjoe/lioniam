@@ -20,7 +20,16 @@ function Write-Step([string]$Text) {
 
 function Invoke-Native([string]$Label, [scriptblock]$Command) {
     Write-Step $Label
-    & $Command
+    # PowerShell 5.1 turns native stderr into an error record under
+    # ErrorActionPreference=Stop. pnpm/Playwright emit benign warnings there;
+    # rely on the native exit code instead of treating stderr as failure.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $Command
+    } finally {
+        $ErrorActionPreference = $previous
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "$Label failed with exit code $LASTEXITCODE"
     }
@@ -208,6 +217,7 @@ try {
 
     Write-Host ""
     Write-Host "验证通过。" -ForegroundColor Green
+    exit 0
 } catch {
     Write-Host ""
     Write-Host "验证失败: $($_.Exception.Message)" -ForegroundColor Red
