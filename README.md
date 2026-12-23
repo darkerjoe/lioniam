@@ -328,6 +328,7 @@ CI 还包含：
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
 - 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（7 passed / 4 skipped）；`m5-nginx-smoke.bat` 在真实 Nginx 1.30.9 上验证了 HSTS/CSP/XFO/nosniff/Referrer-Policy、静态资源长缓存、根重定向与 SPA fallback，生产 TLS/域名仍待部署验证；
 - 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
+- 日志脱敏：access log 集成测试断言不含密码、session token、client secret、access token；
 - 待完成：公开一致性套件执行、独立渗透测试、真实网关 CSP 验证、扩展性能/稳定性与 Worker/SMTP/密钥轮换演练、首个试点应用验收；安全评审与试点清单见项目文档 `17`/`18`。
 
 **M4 远端 CI 待确认；M5 尚未进入发布门禁。**
