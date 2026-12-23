@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/smtp"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,20 @@ func TestSMTPSenderDialFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "mail: dial smtp") {
 		t.Fatalf("unexpected SMTP error: %v", err)
+	}
+}
+
+func TestPlainAuthForImplicitTLS(t *testing.T) {
+	auth := &plainAuth{username: "user@example.com", password: "test-auth-code"}
+	mechanism, payload, err := auth.Start(&smtp.ServerInfo{Name: "smtp.163.com", TLS: false})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if mechanism != "PLAIN" || string(payload) != "\x00user@example.com\x00test-auth-code" {
+		t.Fatalf("unexpected PLAIN payload: mechanism=%q payload=%q", mechanism, payload)
+	}
+	if _, err := auth.Next(nil, true); err == nil {
+		t.Fatal("expected error for unexpected auth challenge")
 	}
 }
 

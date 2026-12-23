@@ -12,6 +12,10 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	t.Setenv("LIONIAM_API_AUDIENCE", "lioniam-api-test")
 	t.Setenv("LIONIAM_DB_DSN", "")
 	t.Setenv("LIONIAM_SIGNING_KEY_FILE", "")
+	t.Setenv("LIONIAM_MAIL_BACKEND", "smtp")
+	t.Setenv("LIONIAM_SMTP_HOST", "smtp.163.com")
+	t.Setenv("LIONIAM_SMTP_PORT", "465")
+	t.Setenv("LIONIAM_SMTP_IMPLICIT_TLS", "true")
 
 	cfg, err := Load()
 	if err != nil {
@@ -25,6 +29,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	}
 	if cfg.AuthUIBaseURL != "http://localhost:9090/auth" {
 		t.Fatalf("AuthUIBaseURL = %q", cfg.AuthUIBaseURL)
+	}
+	if cfg.MailBackend != "smtp" || cfg.SMTPHost != "smtp.163.com" || cfg.SMTPPort != 465 || !cfg.SMTPImplicitTLS {
+		t.Fatalf("SMTP config = backend=%q host=%q port=%d implicitTLS=%v", cfg.MailBackend, cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPImplicitTLS)
 	}
 }
 

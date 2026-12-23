@@ -60,12 +60,13 @@ type Config struct {
 	AppSecretPepper    string
 	EmailPayloadKey    string
 
-	MailBackend  string
-	SMTPHost     string
-	SMTPPort     int
-	SMTPUser     string
-	SMTPPassword string
-	SMTPFrom     string
+	MailBackend     string
+	SMTPHost        string
+	SMTPPort        int
+	SMTPUser        string
+	SMTPPassword    string
+	SMTPFrom        string
+	SMTPImplicitTLS bool
 }
 
 // Load 从环境变量加载配置并校验基础安全约束。
@@ -103,6 +104,7 @@ func Load() (Config, error) {
 		SMTPUser:              getEnv("LIONIAM_SMTP_USER", ""),
 		SMTPPassword:          getSecret("LIONIAM_SMTP_PASSWORD"),
 		SMTPFrom:              getEnv("LIONIAM_SMTP_FROM", "no-reply@lioniam.local"),
+		SMTPImplicitTLS:       getBool("LIONIAM_SMTP_IMPLICIT_TLS", false),
 		DBMaxConns:            getInt32("LIONIAM_DB_MAX_OPEN_CONNS", 10),
 		DBMinConns:            getInt32("LIONIAM_DB_MIN_IDLE_CONNS", 0),
 		DBConnectTTL:          getDuration("LIONIAM_DB_CONNECT_TIMEOUT", 5*time.Second),

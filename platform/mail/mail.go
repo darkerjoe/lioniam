@@ -53,14 +53,15 @@ func (s LogSender) Send(ctx context.Context, message Message) error {
 
 // SMTPOptions 是 SMTP 发送器配置。
 type SMTPOptions struct {
-	Host     string
-	Port     int
-	User     string
-	Password string
-	From     string
+	Host        string
+	Port        int
+	User        string
+	Password    string
+	From        string
+	ImplicitTLS bool
 }
 
-// SMTPSender 使用 SMTP（STARTTLS + PLAIN AUTH）发送邮件。
+// SMTPSender 使用 SMTP（STARTTLS 或隐式 TLS，PLAIN AUTH）发送邮件。
 type SMTPSender struct {
 	opts SMTPOptions
 }
@@ -96,19 +97,38 @@ func (s *SMTPSender) Send(ctx context.Context, message Message) error {
 		}
 	}
 	address := net.JoinHostPort(s.opts.Host, strconv.Itoa(s.opts.Port))
-	client, err := smtp.Dial(address)
-	if err != nil {
-		return fmt.Errorf("mail: dial smtp: %w", err)
+	var client *smtp.Client
+	if s.opts.ImplicitTLS {
+		tlsConn, err := tls.Dial("tcp", address, &tls.Config{ServerName: s.opts.Host, MinVersion: tls.VersionTLS12})
+		if err != nil {
+			return fmt.Errorf("mail: dial smtp tls: %w", err)
+		}
+		client, err = smtp.NewClient(tlsConn, s.opts.Host)
+		if err != nil {
+			_ = tlsConn.Close()
+			return fmt.Errorf("mail: dial smtp: %w", err)
+		}
+	} else {
+		var err error
+		client, err = smtp.Dial(address)
+		if err != nil {
+			return fmt.Errorf("mail: dial smtp: %w", err)
+		}
 	}
 	defer client.Close()
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: s.opts.Host, MinVersion: tls.VersionTLS12}); err != nil {
-			return fmt.Errorf("mail: starttls: %w", err)
+	if !s.opts.ImplicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(&tls.Config{ServerName: s.opts.Host, MinVersion: tls.VersionTLS12}); err != nil {
+				return fmt.Errorf("mail: starttls: %w", err)
+			}
 		}
 	}
 	if s.opts.User != "" {
 		if ok, _ := client.Extension("AUTH"); ok {
-			auth := smtp.PlainAuth("", s.opts.User, s.opts.Password, s.opts.Host)
+			var auth smtp.Auth = smtp.PlainAuth("", s.opts.User, s.opts.Password, s.opts.Host)
+			if s.opts.ImplicitTLS {
+				auth = &plainAuth{username: s.opts.User, password: s.opts.Password}
+			}
 			if err := client.Auth(auth); err != nil {
 				return fmt.Errorf("mail: auth: %w", err)
 			}
@@ -137,6 +157,24 @@ func (s *SMTPSender) Send(ctx context.Context, message Message) error {
 		return fmt.Errorf("mail: quit: %w", err)
 	}
 	return nil
+}
+
+// plainAuth 用于已经由隐式 TLS 建立的连接。net/smtp 的 PlainAuth 依赖
+// Client 的 STARTTLS 状态，无法识别隐式 TLS，因此这里直接发送 PLAIN。
+type plainAuth struct {
+	username string
+	password string
+}
+
+func (a *plainAuth) Start(_ *smtp.ServerInfo) (string, []byte, error) {
+	return "PLAIN", []byte("\x00" + a.username + "\x00" + a.password), nil
+}
+
+func (a *plainAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return nil, fmt.Errorf("mail: unexpected SMTP auth challenge")
+	}
+	return nil, nil
 }
 
 func buildMessage(from string, to []string, message Message) []byte {

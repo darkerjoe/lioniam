@@ -62,7 +62,8 @@ func run() error {
 
 	sender, err := mail.New(mail.Options{
 		Backend: cfg.MailBackend, Host: cfg.SMTPHost, Port: cfg.SMTPPort,
-		User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom, Logger: logger,
+		User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom,
+		ImplicitTLS: cfg.SMTPImplicitTLS, Logger: logger,
 	})
 	if err != nil {
 		return err
