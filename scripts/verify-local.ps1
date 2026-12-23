@@ -128,7 +128,7 @@ function Run-IntegrationTests {
                 go run ./cmd/lioniam-migrate -dsn $dsn -action up -dir ops/migrations/postgres
             }
             Invoke-Native 'PostgreSQL integration tests' {
-                go test ./bootstrap -run 'TestOAuthIntegrationFlows|TestOAuthRefreshConcurrencyIntegration|TestApplicationRequestAndCatalogIntegration|TestSigningKeyRotationIntegration|TestRuntimeAuthorizationAndGrantsIntegration|TestOutboxWorkerRetryIntegration' -v
+                go test ./bootstrap -run 'TestOAuthIntegrationFlows|TestOAuthRefreshConcurrencyIntegration|TestApplicationRequestAndCatalogIntegration|TestSigningKeyRotationIntegration|TestRuntimeAuthorizationAndGrantsIntegration|TestOutboxWorkerRetryIntegration|TestAccessLogsDoNotLeakSecrets' -v
             }
         } finally {
             if ($null -eq $oldDsn) {
