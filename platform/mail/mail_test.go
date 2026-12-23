@@ -1,8 +1,10 @@
 package mail
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -26,6 +28,53 @@ func TestSMTPSenderDialFailure(t *testing.T) {
 		t.Fatal("expected SMTP dial failure")
 	}
 	if !strings.Contains(err.Error(), "mail: dial smtp") {
+		t.Fatalf("unexpected SMTP error: %v", err)
+	}
+}
+
+func TestSMTPSenderMailFromFailure(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		reader := bufio.NewReader(conn)
+		_, _ = fmt.Fprint(conn, "220 localhost ESMTP\r\n")
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			switch {
+			case strings.HasPrefix(line, "EHLO"):
+				_, _ = fmt.Fprint(conn, "250-localhost\r\n250 OK\r\n")
+			case strings.HasPrefix(line, "HELO"):
+				_, _ = fmt.Fprint(conn, "250 OK\r\n")
+			case strings.HasPrefix(line, "MAIL FROM"):
+				_, _ = fmt.Fprint(conn, "451 temporary failure\r\n")
+				return
+			default:
+				_, _ = fmt.Fprint(conn, "250 OK\r\n")
+			}
+		}
+	}()
+
+	port := listener.Addr().(*net.TCPAddr).Port
+	sender, err := NewSMTPSender(SMTPOptions{Host: "127.0.0.1", Port: port, From: "no-reply@example.com"})
+	if err != nil {
+		t.Fatalf("NewSMTPSender: %v", err)
+	}
+	err = sender.Send(context.Background(), Message{To: []string{"to@example.com"}, Subject: "SMTP protocol failure"})
+	if err == nil {
+		t.Fatal("expected SMTP MAIL FROM failure")
+	}
+	if !strings.Contains(err.Error(), "mail: mail from") {
 		t.Fatalf("unexpected SMTP error: %v", err)
 	}
 }
