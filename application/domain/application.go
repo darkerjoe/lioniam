@@ -67,6 +67,7 @@ type Application struct {
 	IsSystem                bool
 	ClientType              ClientType
 	TokenEndpointAuthMethod AuthMethod
+	RequirePKCE             bool
 	AllowedGrantTypes       []string
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string

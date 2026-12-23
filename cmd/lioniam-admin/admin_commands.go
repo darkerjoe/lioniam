@@ -255,6 +255,7 @@ func createApplication(args []string) error {
 	slug := fs.String("slug", "", "application slug (required)")
 	clientType := fs.String("client-type", "confidential", "confidential or public")
 	authMethod := fs.String("auth-method", "", "client_secret_basic, client_secret_post or none")
+	requirePKCE := fs.Bool("require-pkce", true, "require PKCE S256 for authorization code requests")
 	redirectURIs := fs.String("redirect-uris", "", "comma-separated redirect URIs")
 	postLogoutURIs := fs.String("post-logout-uris", "", "comma-separated post logout redirect URIs")
 	grantTypes := fs.String("grant-types", "authorization_code,refresh_token", "comma-separated grant types")
@@ -289,7 +290,7 @@ func createApplication(args []string) error {
 			createdByID = user.ID
 		}
 		created, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
-			Name: *name, Slug: *slug, ClientType: ct, TokenEndpointAuthMethod: method,
+			Name: *name, Slug: *slug, ClientType: ct, TokenEndpointAuthMethod: method, RequirePKCE: requirePKCE,
 			AllowedGrantTypes: splitCSV(*grantTypes), RedirectURIs: splitCSV(*redirectURIs),
 			PostLogoutRedirectURIs: splitCSV(*postLogoutURIs), AllowedScopes: splitCSV(*scopes),
 			Branding: []byte(*branding), CreatedByUserID: createdByID,

@@ -74,8 +74,8 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 	if !app.HasGrantType("authorization_code") {
 		return TokenResponse{}, &OAuthError{Code: "unauthorized_client", Description: "client is not allowed to use authorization_code", Status: http.StatusBadRequest}
 	}
-	if strings.TrimSpace(input.Code) == "" || strings.TrimSpace(input.RedirectURI) == "" || strings.TrimSpace(input.CodeVerifier) == "" {
-		return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "code, redirect_uri and code_verifier are required", Status: http.StatusBadRequest}
+	if strings.TrimSpace(input.Code) == "" || strings.TrimSpace(input.RedirectURI) == "" {
+		return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "code and redirect_uri are required", Status: http.StatusBadRequest}
 	}
 	now := s.opts.Clock.Now().UTC()
 	// 授权码一旦被出示就立即提交消费，即使后续 PKCE/客户端校验失败也不允许重放。
@@ -83,8 +83,17 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 	if err != nil {
 		return TokenResponse{}, invalidGrant()
 	}
-	if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI ||
-		code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
+	if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI {
+		return TokenResponse{}, invalidGrant()
+	}
+	if code.CodeChallenge != "" {
+		if strings.TrimSpace(input.CodeVerifier) == "" {
+			return TokenResponse{}, &OAuthError{Code: "invalid_request", Description: "code_verifier is required", Status: http.StatusBadRequest}
+		}
+		if code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
+			return TokenResponse{}, invalidGrant()
+		}
+	} else if app.RequirePKCE {
 		return TokenResponse{}, invalidGrant()
 	}
 	user, err := s.opts.Users.FindByID(ctx, code.UserID)

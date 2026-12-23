@@ -156,7 +156,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	if input.ResponseType != "code" {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "unsupported_response_type", "response_type must be code")
 	}
-	if err := validatePKCE(input.CodeChallenge, input.CodeChallengeMethod); err != nil {
+	if err := validatePKCE(input.CodeChallenge, input.CodeChallengeMethod, app.RequirePKCE); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
 	}
 	if err := validateScope(input.Scope, app); err != nil {
@@ -365,9 +365,17 @@ func parseMaxAge(value string) (*time.Duration, error) {
 	return &duration, nil
 }
 
-func validatePKCE(challenge, method string) error {
-	if strings.TrimSpace(challenge) == "" {
-		return fmt.Errorf("code_challenge is required")
+func validatePKCE(challenge, method string, required bool) error {
+	challenge = strings.TrimSpace(challenge)
+	method = strings.TrimSpace(method)
+	if challenge == "" && method == "" {
+		if required {
+			return fmt.Errorf("code_challenge is required")
+		}
+		return nil
+	}
+	if challenge == "" {
+		return fmt.Errorf("code_challenge is required when code_challenge_method is set")
 	}
 	if method != "S256" {
 		return fmt.Errorf("code_challenge_method must be S256")

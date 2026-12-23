@@ -77,6 +77,7 @@ type CreateInput struct {
 	Slug                    string
 	ClientType              domain.ClientType
 	TokenEndpointAuthMethod domain.AuthMethod
+	RequirePKCE             *bool
 	AllowedGrantTypes       []string
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
@@ -121,6 +122,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	if err := validateGrantTypes(input.AllowedGrantTypes); err != nil {
 		return domain.Application{}, "", err
 	}
+	requirePKCE := true
+	if input.RequirePKCE != nil {
+		requirePKCE = *input.RequirePKCE
+	}
 	branding := input.Branding
 	if len(branding) == 0 {
 		branding = []byte(`{}`)
@@ -140,6 +145,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	app := domain.Application{
 		AppID: appID, Slug: slug, Name: name, Status: domain.StatusActive,
 		ClientType: input.ClientType, TokenEndpointAuthMethod: input.TokenEndpointAuthMethod,
+		RequirePKCE:       requirePKCE,
 		AllowedGrantTypes: input.AllowedGrantTypes, RedirectURIs: input.RedirectURIs,
 		PostLogoutRedirectURIs: input.PostLogoutRedirectURIs, AllowedScopes: input.AllowedScopes,
 		Branding: branding, CreatedByUserID: input.CreatedByUserID, CreatedAt: now, UpdatedAt: now,
@@ -207,6 +213,7 @@ type UpdateClientInput struct {
 	AppID                   string
 	Name                    string
 	TokenEndpointAuthMethod domain.AuthMethod
+	RequirePKCE             *bool
 	AllowedGrantTypes       []string
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
@@ -252,6 +259,9 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 		return domain.Application{}, fmt.Errorf("branding must be valid JSON")
 	}
 	app.Name = name
+	if input.RequirePKCE != nil {
+		app.RequirePKCE = *input.RequirePKCE
+	}
 	app.AllowedGrantTypes = nonNilStrings(input.AllowedGrantTypes)
 	app.RedirectURIs = nonNilStrings(input.RedirectURIs)
 	app.PostLogoutRedirectURIs = nonNilStrings(input.PostLogoutRedirectURIs)

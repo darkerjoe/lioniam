@@ -75,6 +75,16 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create public app: %v", err)
 	}
+	requirePKCE := false
+	noPKCEClient, noPKCESecret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "OAuth IT No PKCE", Slug: "oauth-it-nopkce-" + suffix, ClientType: applicationdomain.ClientConfidential,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodBasic, RequirePKCE: &requirePKCE,
+		AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{redirectURI},
+		AllowedScopes: []string{"openid", "profile", "email"},
+	})
+	if err != nil {
+		t.Fatalf("create no-PKCE app: %v", err)
+	}
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
 	clientHTTP := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -499,6 +509,38 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	promptConflictResponse := authorizeWithSession(t, clientHTTP, server.URL, promptConflict, login.SessionToken)
 	if code, _ := redirectError(t, promptConflictResponse); code != "invalid_request" {
 		t.Fatalf("prompt=none+login error = %q, want invalid_request", code)
+	}
+
+	noPKCEParams := cloneValues(authParams)
+	noPKCEParams.Set("client_id", noPKCEClient.AppID)
+	noPKCEParams.Set("scope", "openid profile email")
+	noPKCEParams.Del("code_challenge")
+	noPKCEParams.Del("code_challenge_method")
+	noPKCEResponse := authorizeWithSession(t, clientHTTP, server.URL, noPKCEParams, login.SessionToken)
+	noPKCECode, _ := redirectCode(t, noPKCEResponse)
+	if noPKCECode == "" {
+		t.Fatal("client with require_pkce=false should authorize without PKCE")
+	}
+	noPKCEForm := url.Values{
+		"grant_type": {"authorization_code"}, "code": {noPKCECode}, "redirect_uri": {redirectURI},
+	}
+	noPKCERequest, err := http.NewRequest(http.MethodPost, server.URL+"/oauth2/token", strings.NewReader(noPKCEForm.Encode()))
+	if err != nil {
+		t.Fatalf("build no-PKCE token request: %v", err)
+	}
+	noPKCERequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	noPKCERequest.SetBasicAuth(noPKCEClient.AppID, noPKCESecret)
+	noPKCETokenResponse, err := clientHTTP.Do(noPKCERequest)
+	if err != nil {
+		t.Fatalf("no-PKCE token request: %v", err)
+	}
+	defer noPKCETokenResponse.Body.Close()
+	if noPKCETokenResponse.StatusCode != http.StatusOK {
+		t.Fatalf("no-PKCE token status = %d", noPKCETokenResponse.StatusCode)
+	}
+	var noPKCEToken service.TokenResponse
+	if err := json.NewDecoder(noPKCETokenResponse.Body).Decode(&noPKCEToken); err != nil || noPKCEToken.AccessToken == "" {
+		t.Fatalf("no-PKCE token response invalid: %v %+v", err, noPKCEToken)
 	}
 
 	badVerifierCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
