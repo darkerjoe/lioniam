@@ -20,6 +20,7 @@ import (
 
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	"github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/config"
@@ -183,8 +184,14 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("ID token validation: %v", err)
 	}
 	idClaims := parsedID.Claims.(jwt.MapClaims)
-	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["email"] != email || idClaims["acr"] != "urn:lioniam:acr:password" {
+	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["acr"] != "urn:lioniam:acr:password" {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
+	}
+	if _, ok := idClaims["email"]; ok {
+		t.Fatalf("ID token must not contain email by default: %+v", idClaims)
+	}
+	if _, ok := idClaims["email_verified"]; ok {
+		t.Fatalf("ID token must not contain email_verified by default: %+v", idClaims)
 	}
 	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
 		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
@@ -265,6 +272,43 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	postUserInfoResponse.Body.Close()
 	if postUserInfo["sub"] != user.ID {
 		t.Fatalf("unexpected userinfo POST body: %+v", postUserInfo)
+	}
+
+	userStore := identityinfra.NewUserStore(app.DB)
+	currentUser, err := userStore.FindByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("find user for verification test: %v", err)
+	}
+	verifiedAt := currentUser.EmailVerifiedAt
+	currentUser.EmailVerifiedAt = nil
+	currentUser.UpdatedAt = time.Now().UTC()
+	if err := userStore.Update(ctx, currentUser); err != nil {
+		t.Fatalf("unverify user email: %v", err)
+	}
+	unverifiedUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build unverified userinfo request: %v", err)
+	}
+	unverifiedUserInfoRequest.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	unverifiedUserInfoResponse, err := clientHTTP.Do(unverifiedUserInfoRequest)
+	if err != nil || unverifiedUserInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("unverified userinfo: %v status=%v", err, unverifiedUserInfoResponse.StatusCode)
+	}
+	var unverifiedUserInfo map[string]any
+	if err := json.NewDecoder(unverifiedUserInfoResponse.Body).Decode(&unverifiedUserInfo); err != nil {
+		t.Fatalf("decode unverified userinfo: %v", err)
+	}
+	unverifiedUserInfoResponse.Body.Close()
+	if _, ok := unverifiedUserInfo["email"]; ok {
+		t.Fatalf("unverified userinfo must omit email: %+v", unverifiedUserInfo)
+	}
+	if _, ok := unverifiedUserInfo["email_verified"]; ok {
+		t.Fatalf("unverified userinfo must omit email_verified: %+v", unverifiedUserInfo)
+	}
+	currentUser.EmailVerifiedAt = verifiedAt
+	currentUser.UpdatedAt = time.Now().UTC()
+	if err := userStore.Update(ctx, currentUser); err != nil {
+		t.Fatalf("restore user email verification: %v", err)
 	}
 
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}

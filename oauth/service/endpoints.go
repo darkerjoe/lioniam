@@ -152,9 +152,9 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 	if hasScope(scope, "profile") {
 		result["name"] = user.DisplayName
 	}
-	if hasScope(scope, "email") {
+	if hasScope(scope, "email") && user.EmailVerifiedAt != nil {
 		result["email"] = user.Email
-		result["email_verified"] = user.EmailVerifiedAt != nil
+		result["email_verified"] = true
 	}
 	return result, nil
 }

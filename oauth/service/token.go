@@ -264,10 +264,7 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	if hasScope(scope, "profile") {
 		claims["name"] = user.DisplayName
 	}
-	if hasScope(scope, "email") {
-		claims["email"] = user.Email
-		claims["email_verified"] = user.EmailVerifiedAt != nil
-	}
+
 	return s.opts.Signer.Sign(ctx, claims)
 }
 
