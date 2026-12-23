@@ -275,14 +275,29 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authHeader := r.Header.Get("Authorization")
-	if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+	token := ""
+	if authHeader != "" {
+		if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="lioniam"`)
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "access token is required")
+			return
+		}
+		token = strings.TrimSpace(authHeader[len("Bearer "):])
+	} else if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
+			return
+		}
+		token = strings.TrimSpace(r.PostForm.Get("access_token"))
+	}
+	if token == "" {
 		// RFC 6750 §3.1: when no authentication information is provided, the
 		// challenge should include a realm but no error code.
 		w.Header().Set("WWW-Authenticate", `Bearer realm="lioniam"`)
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "access token is required")
 		return
 	}
-	result, err := h.Service.UserInfo(r.Context(), strings.TrimSpace(authHeader[len("Bearer "):]))
+	result, err := h.Service.UserInfo(r.Context(), token)
 	if err != nil {
 		var oauthErr *oauthservice.OAuthError
 		if errors.As(err, &oauthErr) && (oauthErr.Code == "invalid_token" || oauthErr.Code == "insufficient_scope") {

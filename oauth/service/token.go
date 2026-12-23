@@ -81,6 +81,9 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 	// 授权码一旦被出示就立即提交消费，即使后续 PKCE/客户端校验失败也不允许重放。
 	code, err := s.opts.Codes.Consume(ctx, crypto.HashToken(input.Code), now)
 	if err != nil {
+		if errors.Is(err, domain.ErrCodeReused) && s.opts.RefreshTokens != nil && code.ID != "" {
+			_ = s.opts.RefreshTokens.RevokeByCodeID(ctx, code.ID, "code_reuse", now)
+		}
 		return TokenResponse{}, invalidGrant()
 	}
 	if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI {
@@ -100,7 +103,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 	if err != nil || user.Status != identitydomain.UserActive {
 		return TokenResponse{}, invalidGrant()
 	}
-	access, err := s.signAccessToken(ctx, app, user.ID, "user", code.Scope, code.AuthTime, now)
+	access, err := s.signAccessToken(ctx, app, user.ID, "user", code.Scope, code.AuthTime, code.ID, now)
 	if err != nil {
 		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 	}
@@ -111,7 +114,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		if s.opts.RefreshTokens == nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
 		}
-		raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, code.AuthTime, "", now)
+		raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, code.ID, code.AuthTime, "", now)
 		if err != nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 		}
@@ -167,11 +170,11 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 		if err != nil || user.Status != identitydomain.UserActive {
 			return invalidGrant()
 		}
-		access, err := s.signAccessToken(txCtx, app, user.ID, "user", token.Scope, token.AuthTime, now)
+		access, err := s.signAccessToken(txCtx, app, user.ID, "user", token.Scope, token.AuthTime, token.CodeID, now)
 		if err != nil {
 			return err
 		}
-		raw, record, err := s.newRefreshToken(app.AppID, user.ID, token.SessionID, token.Scope, token.AuthTime, token.FamilyID, now)
+		raw, record, err := s.newRefreshToken(app.AppID, user.ID, token.SessionID, token.Scope, token.CodeID, token.AuthTime, token.FamilyID, now)
 		if err != nil {
 			return err
 		}
@@ -220,7 +223,7 @@ func (s *OAuthService) grantClientCredentials(ctx context.Context, app applicati
 		}
 	}
 	now := s.opts.Clock.Now().UTC()
-	access, err := s.signAccessToken(ctx, app, app.AppID, "service", scope, time.Time{}, now)
+	access, err := s.signAccessToken(ctx, app, app.AppID, "service", scope, time.Time{}, "", now)
 	if err != nil {
 		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 	}
@@ -229,7 +232,7 @@ func (s *OAuthService) grantClientCredentials(ctx context.Context, app applicati
 	}, nil
 }
 
-func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomain.Application, subjectID, subjectType, scope string, authTime, now time.Time) (string, error) {
+func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomain.Application, subjectID, subjectType, scope string, authTime time.Time, codeID string, now time.Time) (string, error) {
 	jti, err := ids.New()
 	if err != nil {
 		return "", err
@@ -242,6 +245,9 @@ func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomai
 	if subjectType == "user" {
 		claims["auth_time"] = authTime.Unix()
 		claims["amr"] = []string{"password"}
+	}
+	if codeID != "" {
+		claims["code_id"] = codeID
 	}
 	return s.opts.Signer.Sign(ctx, claims)
 }
@@ -264,7 +270,7 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	return s.opts.Signer.Sign(ctx, claims)
 }
 
-func (s *OAuthService) newRefreshToken(appID, userID, sessionID, scope string, authTime time.Time, familyID string, now time.Time) (string, domain.RefreshToken, error) {
+func (s *OAuthService) newRefreshToken(appID, userID, sessionID, scope, codeID string, authTime time.Time, familyID string, now time.Time) (string, domain.RefreshToken, error) {
 	raw, err := crypto.RandomToken()
 	if err != nil {
 		return "", domain.RefreshToken{}, err
@@ -281,7 +287,7 @@ func (s *OAuthService) newRefreshToken(appID, userID, sessionID, scope string, a
 	}
 	return raw, domain.RefreshToken{
 		ID: id, TokenHash: crypto.HashToken(raw), FamilyID: familyID, AppID: appID, UserID: userID,
-		SessionID: sessionID, Scope: scope, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.RefreshTokenTTL),
+		SessionID: sessionID, Scope: scope, CodeID: codeID, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.RefreshTokenTTL),
 	}, nil
 }
 

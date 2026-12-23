@@ -20,6 +20,7 @@ import (
 var (
 	ErrAuthorizeRequestNotFound = errors.New("oauth: authorize request not found")
 	ErrCodeNotFound             = errors.New("oauth: authorization code not found")
+	ErrCodeReused               = errors.New("oauth: authorization code reused")
 	ErrRefreshTokenNotFound     = errors.New("oauth: refresh token not found")
 )
 
@@ -72,11 +73,13 @@ type AuthorizationCode struct {
 	CreatedAt           time.Time
 	ExpiresAt           time.Time
 	ConsumedAt          *time.Time
+	ReusedAt            *time.Time
 }
 
 type AuthorizationCodeRepository interface {
 	Create(ctx context.Context, code AuthorizationCode) error
 	Consume(ctx context.Context, codeHash string, now time.Time) (AuthorizationCode, error)
+	IsReused(ctx context.Context, codeID string) (bool, error)
 }
 
 type RefreshToken struct {
@@ -86,6 +89,7 @@ type RefreshToken struct {
 	AppID        string
 	UserID       string
 	SessionID    string
+	CodeID       string
 	Scope        string
 	AuthTime     time.Time
 	CreatedAt    time.Time
@@ -102,4 +106,5 @@ type RefreshTokenRepository interface {
 	Rotate(ctx context.Context, oldID, newID string, now time.Time) error
 	RevokeFamily(ctx context.Context, familyID, reason string, now time.Time) error
 	RevokeBySessionID(ctx context.Context, sessionID, reason string, now time.Time) error
+	RevokeByCodeID(ctx context.Context, codeID, reason string, now time.Time) error
 }

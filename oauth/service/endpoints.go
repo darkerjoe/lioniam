@@ -265,6 +265,15 @@ func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.Ma
 			return nil, fmt.Errorf("access token subject is not active")
 		}
 	}
+	if codeID := claimString(claims, "code_id"); codeID != "" {
+		reused, err := s.opts.Codes.IsReused(ctx, codeID)
+		if err != nil {
+			return nil, fmt.Errorf("access token revocation check failed")
+		}
+		if reused {
+			return nil, fmt.Errorf("access token has been revoked")
+		}
+	}
 	return claims, nil
 }
 

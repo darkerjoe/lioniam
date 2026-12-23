@@ -186,15 +186,6 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["email"] != email {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
-	reusedCode, err := clientHTTP.PostForm(server.URL+"/oauth2/token", form)
-	if err != nil {
-		t.Fatalf("authorization code reuse request: %v", err)
-	}
-	defer reusedCode.Body.Close()
-	if reusedCode.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, reusedCode, "invalid_grant") {
-		t.Fatalf("authorization code reuse should return invalid_grant, status=%d", reusedCode.StatusCode)
-	}
-
 	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
 		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
 	})
@@ -255,6 +246,26 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("userinfo missing-token challenge = %q, want Bearer realm", got)
 	}
 	missingUserInfo.Body.Close()
+
+	postUserInfoRequest, err := http.NewRequest(http.MethodPost, server.URL+"/oauth2/userinfo", strings.NewReader(url.Values{
+		"access_token": {tokens.AccessToken},
+	}.Encode()))
+	if err != nil {
+		t.Fatalf("build userinfo POST body request: %v", err)
+	}
+	postUserInfoRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postUserInfoResponse, err := clientHTTP.Do(postUserInfoRequest)
+	if err != nil || postUserInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("userinfo POST body: %v status=%v", err, postUserInfoResponse.StatusCode)
+	}
+	var postUserInfo map[string]any
+	if err := json.NewDecoder(postUserInfoResponse.Body).Decode(&postUserInfo); err != nil {
+		t.Fatalf("decode userinfo POST body: %v", err)
+	}
+	postUserInfoResponse.Body.Close()
+	if postUserInfo["sub"] != user.ID {
+		t.Fatalf("unexpected userinfo POST body: %+v", postUserInfo)
+	}
 
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}
 	refreshed := postToken(t, clientHTTP, server.URL, refreshForm)
@@ -322,6 +333,65 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	defer secondRefresh.Body.Close()
 	if secondRefresh.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, secondRefresh, "invalid_grant") {
 		t.Fatalf("refresh after revoke should return invalid_grant")
+	}
+
+	reuseCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
+	if reuseCode == "" {
+		t.Fatal("code reuse setup should issue an authorization code")
+	}
+	reuseTokens := postToken(t, clientHTTP, server.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {reuseCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	if reuseTokens.AccessToken == "" || reuseTokens.RefreshToken == "" {
+		t.Fatalf("code reuse setup tokens invalid: %+v", reuseTokens)
+	}
+	reuseTokenResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"authorization_code"}, "code": {reuseCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	if err != nil {
+		t.Fatalf("authorization code reuse request: %v", err)
+	}
+	defer reuseTokenResponse.Body.Close()
+	if reuseTokenResponse.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, reuseTokenResponse, "invalid_grant") {
+		t.Fatalf("authorization code reuse should return invalid_grant, status=%d", reuseTokenResponse.StatusCode)
+	}
+	reuseIntrospection, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
+		"token": {reuseTokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
+	})
+	if err != nil || reuseIntrospection.StatusCode != http.StatusOK {
+		t.Fatalf("introspect reused-code access token: %v status=%v", err, reuseIntrospection.StatusCode)
+	}
+	var reuseAccessInfo struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(reuseIntrospection.Body).Decode(&reuseAccessInfo); err != nil {
+		t.Fatalf("decode reused-code introspection: %v", err)
+	}
+	reuseIntrospection.Body.Close()
+	if reuseAccessInfo.Active {
+		t.Fatal("access token should be revoked after authorization code reuse")
+	}
+	reuseUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build reused-code userinfo request: %v", err)
+	}
+	reuseUserInfoRequest.Header.Set("Authorization", "Bearer "+reuseTokens.AccessToken)
+	reuseUserInfoResponse, err := clientHTTP.Do(reuseUserInfoRequest)
+	if err != nil || reuseUserInfoResponse.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("userinfo after code reuse: %v status=%v", err, reuseUserInfoResponse.StatusCode)
+	}
+	reuseUserInfoResponse.Body.Close()
+	reuseRefreshResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {reuseTokens.RefreshToken}, "client_id": {client.AppID},
+	})
+	if err != nil {
+		t.Fatalf("refresh after code reuse: %v", err)
+	}
+	defer reuseRefreshResponse.Body.Close()
+	if reuseRefreshResponse.StatusCode != http.StatusBadRequest || !tokenErrorIs(t, reuseRefreshResponse, "invalid_grant") {
+		t.Fatalf("refresh after code reuse should return invalid_grant, status=%d", reuseRefreshResponse.StatusCode)
 	}
 
 	confidential, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
