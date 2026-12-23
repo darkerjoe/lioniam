@@ -241,6 +241,9 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if err != nil || missingUserInfo.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("userinfo without token: %v status=%v", err, missingUserInfo.StatusCode)
 	}
+	if got := missingUserInfo.Header.Get("WWW-Authenticate"); got != `Bearer realm="lioniam"` {
+		t.Fatalf("userinfo missing-token challenge = %q, want Bearer realm", got)
+	}
 	missingUserInfo.Body.Close()
 
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}

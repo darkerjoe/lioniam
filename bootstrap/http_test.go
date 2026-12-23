@@ -96,6 +96,19 @@ func TestOAuthHandlerIsExplicitAndUsesStandardShapes(t *testing.T) {
 		t.Fatalf("discovery must not use Liongo envelope")
 	}
 
+	oauthMetadata := httptest.NewRecorder()
+	app.Handler.ServeHTTP(oauthMetadata, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))
+	if oauthMetadata.Code != http.StatusOK {
+		t.Fatalf("oauth authorization server metadata status = %d, want 200", oauthMetadata.Code)
+	}
+	var metadataBody map[string]any
+	if err := json.Unmarshal(oauthMetadata.Body.Bytes(), &metadataBody); err != nil {
+		t.Fatalf("oauth metadata decode: %v", err)
+	}
+	if metadataBody["issuer"] != discoveryBody["issuer"] || metadataBody["token_endpoint"] != discoveryBody["token_endpoint"] {
+		t.Fatalf("oauth metadata mismatch: %s", oauthMetadata.Body.String())
+	}
+
 	token := httptest.NewRecorder()
 	app.Handler.ServeHTTP(token, httptest.NewRequest(http.MethodGet, "/oauth2/token", nil))
 	if token.Code != http.StatusMethodNotAllowed {

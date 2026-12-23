@@ -43,7 +43,7 @@ func NewHandler(issuer string, service *oauthservice.OAuthService, keys crypto.K
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case "/.well-known/openid-configuration":
+	case "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server":
 		h.discovery(w, r)
 	case "/oauth2/jwks":
 		h.jwks(w, r)
@@ -269,7 +269,9 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	authHeader := r.Header.Get("Authorization")
 	if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		// RFC 6750 §3.1: when no authentication information is provided, the
+		// challenge should include a realm but no error code.
+		w.Header().Set("WWW-Authenticate", `Bearer realm="lioniam"`)
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token", "access token is required")
 		return
 	}
