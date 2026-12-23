@@ -354,6 +354,30 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 		return nil
 	})
 	logLatency(t, "authorize:batch-100", batch, batchWorkers, iterations)
+
+	heterogeneousRequests := make([]authzservice.AuthorizeRequest, 100)
+	for i := range heterogeneousRequests {
+		heterogeneousRequests[i] = authzservice.AuthorizeRequest{
+			TenantID: tenant.ID, ResourceType: "iam.member",
+			ResourceID: fmt.Sprintf("member-%d", i+1), Action: "iam.member.manage",
+		}
+	}
+	heterogeneous := measureConcurrent(batchWorkers, iterations, func() error {
+		decisions, err := app.Authz.AuthorizeBatch(ctx, member.ID, heterogeneousRequests)
+		if err != nil {
+			return err
+		}
+		if len(decisions) != 100 {
+			return fmt.Errorf("heterogeneous batch returned %d decisions", len(decisions))
+		}
+		for _, decision := range decisions {
+			if decision.Allow {
+				return fmt.Errorf("heterogeneous batch unexpectedly allowed: %s", decision.Reason)
+			}
+		}
+		return nil
+	})
+	logLatency(t, "authorize:batch-100-heterogeneous", heterogeneous, batchWorkers, iterations)
 	resolve := measureConcurrent(workers, iterations, func() error {
 		_, err := app.Authz.ResolvePrincipal(ctx, member.ID, tenant.ID)
 		return err
