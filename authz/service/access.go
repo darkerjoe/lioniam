@@ -22,6 +22,7 @@ import (
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/authz/domain"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
+	"github.com/darkerjoe/lioniam/platform/clock"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -175,6 +176,26 @@ func (s *Service) AuthorizeBatch(ctx context.Context, userID string, requests []
 	if len(requests) == 0 {
 		return decisions, nil
 	}
+	if s.opts.Access == nil || s.opts.Users == nil || s.opts.Catalog == nil || s.opts.PlatformAdmins == nil {
+		return nil, fmt.Errorf("authz service: access dependencies are not configured")
+	}
+	// 单个 batch 内缓存重复的用户/租户/权限查询结果；缓存只在本次 batch 生命周期内
+	// 有效，不跨请求复用，避免牺牲权限变更的可见性。
+	batch := *s
+	batch.opts.Users = &batchUserReader{base: s.opts.Users, cache: newBatchCache[identitydomain.User]()}
+	batch.opts.PlatformAdmins = &batchPlatformAdminChecker{
+		PlatformAdminChecker: s.opts.PlatformAdmins, cache: newBatchCache[bool](),
+	}
+	batch.opts.Catalog = &batchCatalogReader{CatalogReader: s.opts.Catalog, cache: newBatchCache[applicationdomain.Permission]()}
+	batch.opts.Access = &batchAccessRepository{
+		AccessRepository: s.opts.Access,
+		tenants:          newBatchCache[batchTenantList](),
+		tenantActive:     newBatchCache[bool](),
+		revisions:        newBatchCache[string](),
+		rolePermission:   newBatchCache[bool](),
+		resourceGrant:    newBatchCache[bool](),
+	}
+	batch.opts.Clock = clock.Fixed{At: s.now()}
 	// 批量判定保持返回顺序不变，但限制并发度，避免 100 条请求串行执行审计写入
 	// 放慢 batch p95，同时避免单次 batch 占满数据库连接池。
 	const batchConcurrency = 2
@@ -189,7 +210,7 @@ func (s *Service) AuthorizeBatch(ctx context.Context, userID string, requests []
 			case <-groupCtx.Done():
 				return groupCtx.Err()
 			}
-			decision, err := s.Authorize(groupCtx, userID, request)
+			decision, err := batch.Authorize(groupCtx, userID, request)
 			if err != nil {
 				return err
 			}

@@ -324,14 +324,14 @@ CI 还包含：
 
 - OAuth2/OIDC 一致性补充：HTTP Basic 客户端认证失败返回 `WWW-Authenticate`；覆盖 `unsupported_grant_type`、混合 `response_type`、S256 强制、错误 `code_verifier` 与授权码不可重放、redirect URI 不匹配、Basic client credentials 及 `Cache-Control: no-store`；补充 RFC 8414 `/.well-known/oauth-authorization-server` 与 RFC 6750 `Bearer realm` 挑战；公开 `oauthcli v0.1.0` 检查匿名 95 项、带凭据 97 项均 0 failed / 0 warnings（官方 OIDF 套件仍待执行）；
 - 本地从零启动与验证工具：`first-login.bat`、`dev-up.bat`、`setup-admin-client.bat`、`verify-local.bat`；
-- 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录/token/introspection/runtime authorize/soak 性能基线（登录 p95=1.382s、token p95=160.7ms、introspect p95=7.0ms；4×50 单条 authorize p95=7.61ms、principals/resolve p95=4.58ms；单个 batch-100 p95=125ms，2 个并发 batch p95=412ms 本机未达标；5 分钟 token/introspection soak 95456 轮 0 错误，p95=20.15ms）；batch-100 混合 allow/deny 顺序回归、SMTP 拨号失败/MAIL FROM 451/取消路径已有测试；真实 163 SMTP 465 隐式 TLS 发送成功、错误授权码认证失败已验证；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功，CI 竞态已修复）通过真实数据库集成测试；
+- 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录/token/introspection/runtime authorize/soak 性能基线（登录 p95=1.382s、token p95=160.7ms、introspect p95=7.0ms；4×50 单条 authorize p95=10.52ms、principals/resolve p95=5.95ms；单个 batch-100 p95=133.73ms，2 个并发 batch p95=82.85ms；5 分钟 token/introspection soak 95456 轮 0 错误，p95=20.15ms）；batch-100 混合 allow/deny 顺序回归、SMTP 拨号失败/MAIL FROM 451/取消路径已有测试；真实 163 SMTP 465 隐式 TLS 发送成功、错误授权码认证失败已验证；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功，CI 竞态已修复）通过真实数据库集成测试；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
 - 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（7 passed / 4 skipped）；`m5-nginx-smoke.bat` 在真实 Nginx 1.30.9 上验证了 HSTS/CSP/XFO/nosniff/Referrer-Policy、静态资源长缓存、根重定向与 SPA fallback，生产 TLS/域名仍待部署验证；
 - 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
 - 日志脱敏：access log 集成测试断言不含密码、session token、client secret、access token；
-- 待完成：官方 OpenID Foundation 套件（如需要）、独立第三方渗透测试、生产 TLS/域名/密钥恢复与完整灾备、2 个并发 batch 的 p95 优化、首个试点应用验收；安全评审、内部授权测试与试点清单见项目文档 `17`/`18`/`20`。
+- 待完成：官方 OpenID Foundation 套件（如需要）、独立第三方渗透测试、生产 TLS/域名/密钥恢复与完整灾备、目标硬件与 100 条异构 batch 压测、首个试点应用验收；安全评审、内部授权测试与试点清单见项目文档 `17`/`18`/`20`。
 
-**远端 CI 已全绿（`ddfb20c`，用户确认）；M5 正式发布门禁仍受外部环境、独立第三方渗透测试与试点应用验收阻塞。**
+**远端 CI 已于 `ddfb20c` 全绿（用户确认）；batch 级查询缓存提交尚需重跑 CI 确认。M5 正式发布门禁仍受外部环境、独立第三方渗透测试与试点应用验收阻塞。**
 
 ## 验证记录
 
