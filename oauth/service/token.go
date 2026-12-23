@@ -256,6 +256,7 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	claims := jwt.MapClaims{
 		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID,
 		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
+		"acr": SupportedACR,
 	}
 	if nonce != "" {
 		claims["nonce"] = nonce

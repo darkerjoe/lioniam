@@ -103,9 +103,10 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"claims_parameter_supported":                     false,
 		"authorization_response_iss_parameter_supported": false,
 		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
+		"acr_values_supported":                           []string{oauthservice.SupportedACR},
 		"subject_types_supported":                        []string{"public"},
 		"id_token_signing_alg_values_supported":          algorithms,
-		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name"},
+		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "acr"},
 	})
 }
 

@@ -183,7 +183,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("ID token validation: %v", err)
 	}
 	idClaims := parsedID.Claims.(jwt.MapClaims)
-	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["email"] != email {
+	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["email"] != email || idClaims["acr"] != "urn:lioniam:acr:password" {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
 	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{

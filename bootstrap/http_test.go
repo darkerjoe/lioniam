@@ -104,6 +104,23 @@ func TestOAuthHandlerIsExplicitAndUsesStandardShapes(t *testing.T) {
 	if !ok || len(responseModes) != 1 || responseModes[0] != "query" {
 		t.Fatalf("discovery response_modes_supported = %v, want [query]", discoveryBody["response_modes_supported"])
 	}
+	acrValues, ok := discoveryBody["acr_values_supported"].([]any)
+	if !ok || len(acrValues) != 1 || acrValues[0] != "urn:lioniam:acr:password" {
+		t.Fatalf("discovery acr_values_supported = %v, want [urn:lioniam:acr:password]", discoveryBody["acr_values_supported"])
+	}
+	claimsSupported, ok := discoveryBody["claims_supported"].([]any)
+	if !ok {
+		t.Fatalf("discovery claims_supported = %v, want array", discoveryBody["claims_supported"])
+	}
+	foundACRClaim := false
+	for _, claim := range claimsSupported {
+		if claim == "acr" {
+			foundACRClaim = true
+		}
+	}
+	if !foundACRClaim {
+		t.Fatalf("discovery claims_supported missing acr: %v", discoveryBody["claims_supported"])
+	}
 
 	oauthMetadata := httptest.NewRecorder()
 	app.Handler.ServeHTTP(oauthMetadata, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))

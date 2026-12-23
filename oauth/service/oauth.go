@@ -46,6 +46,10 @@ type ApplicationResolver interface {
 	AuthenticateClient(ctx context.Context, clientID, clientSecret, method string) (applicationdomain.Application, error)
 }
 
+// SupportedACR is the authentication context class fulfilled by the current
+// password-based login flow.
+const SupportedACR = "urn:lioniam:acr:password"
+
 type SessionReader interface {
 	CurrentSession(ctx context.Context, sessionToken string) (identityservice.SessionUser, error)
 	Logout(ctx context.Context, sessionToken string) error
