@@ -123,6 +123,7 @@ type AuthorizeInput struct {
 	Scope               string
 	State               string
 	Nonce               string
+	Claims              string
 	Request             string
 	RequestURI          string
 	CodeChallenge       string
@@ -174,6 +175,10 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	if err := validateScope(input.Scope, app); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_scope", err.Error())
 	}
+	claimsRequest := strings.TrimSpace(input.Claims)
+	if err := validateClaimsRequest(claimsRequest, app); err != nil {
+		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
+	}
 	forceLogin, promptNone, err := parsePrompt(input.Prompt)
 	if err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
@@ -188,7 +193,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	}
 	request := domain.AuthorizeRequest{
 		ID: requestID, AppID: app.AppID, RedirectURI: input.RedirectURI, Scope: normalizeScope(input.Scope),
-		State: input.State, Nonce: input.Nonce, CodeChallenge: input.CodeChallenge,
+		State: input.State, Nonce: input.Nonce, Claims: claimsRequest, CodeChallenge: input.CodeChallenge,
 		CodeChallengeMethod: input.CodeChallengeMethod, Status: domain.AuthorizePendingLogin,
 		CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthorizeRequestTTL),
 	}
@@ -298,7 +303,7 @@ func (s *OAuthService) issueCode(ctx context.Context, request domain.AuthorizeRe
 		ID: codeID, CodeHash: crypto.HashToken(rawCode), AppID: request.AppID, UserID: user.ID,
 		SessionID: request.SessionID, RedirectURI: request.RedirectURI, Scope: request.Scope,
 		CodeChallenge: request.CodeChallenge, CodeChallengeMethod: request.CodeChallengeMethod,
-		Nonce: request.Nonce, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthCodeTTL),
+		Nonce: request.Nonce, Claims: request.Claims, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthCodeTTL),
 	}
 	if err := s.opts.Codes.Create(ctx, code); err != nil {
 		return codeIssueResult{}, err

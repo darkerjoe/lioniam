@@ -706,6 +706,52 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("no-PKCE client policy must not release email in UserInfo: %+v", noPKCEUserInfo)
 	}
 
+	claimsAuthParams := cloneValues(authParams)
+	claimsAuthParams.Set("scope", "openid")
+	claimsAuthParams.Set("claims", `{"userinfo":{"name":{"essential":true}},"id_token":{"name":{"essential":true}}}`)
+	claimsCode, _ := authorizeCode(t, server.URL, clientHTTP, claimsAuthParams, login.SessionToken)
+	claimsTokens := postToken(t, clientHTTP, server.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {claimsCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	if claimsTokens.IDToken == "" {
+		t.Fatal("claims request flow should issue an ID token")
+	}
+	claimsID, err := jwt.Parse(claimsTokens.IDToken, func(token *jwt.Token) (any, error) {
+		return testPublicKey(t, keyPath), nil
+	}, jwt.WithValidMethods([]string{"RS256"}))
+	if err != nil || !claimsID.Valid {
+		t.Fatalf("claims request ID token validation: %v", err)
+	}
+	claimsIDClaims := claimsID.Claims.(jwt.MapClaims)
+	if claimsIDClaims["name"] != "OAuth Test" {
+		t.Fatalf("essential id_token name claim missing: %+v", claimsIDClaims)
+	}
+	claimsUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build claims userinfo request: %v", err)
+	}
+	claimsUserInfoRequest.Header.Set("Authorization", "Bearer "+claimsTokens.AccessToken)
+	claimsUserInfoResponse, err := clientHTTP.Do(claimsUserInfoRequest)
+	if err != nil || claimsUserInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("claims userinfo: %v status=%v", err, claimsUserInfoResponse.StatusCode)
+	}
+	var claimsUserInfo map[string]any
+	if err := json.NewDecoder(claimsUserInfoResponse.Body).Decode(&claimsUserInfo); err != nil {
+		t.Fatalf("decode claims userinfo: %v", err)
+	}
+	claimsUserInfoResponse.Body.Close()
+	if claimsUserInfo["name"] != "OAuth Test" {
+		t.Fatalf("essential userinfo name claim missing: %+v", claimsUserInfo)
+	}
+	unsupportedClaimsParams := cloneValues(authParams)
+	unsupportedClaimsParams.Set("scope", "openid")
+	unsupportedClaimsParams.Set("claims", `{"id_token":{"email":{"essential":true}}}`)
+	unsupportedClaimsResponse := authorizeWithSession(t, clientHTTP, server.URL, unsupportedClaimsParams, login.SessionToken)
+	if code, _ := redirectError(t, unsupportedClaimsResponse); code != "invalid_request" {
+		t.Fatalf("unauthorized essential claims error = %q, want invalid_request", code)
+	}
+
 	requestObjectParams := cloneValues(authParams)
 	requestObjectParams.Set("request", "eyJhbGciOiJub25lIn0.eyJpc3MiOiJ0ZXN0In0.")
 	requestObjectResponse := authorizeWithSession(t, clientHTTP, server.URL, requestObjectParams, login.SessionToken)

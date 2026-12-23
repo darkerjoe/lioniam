@@ -100,7 +100,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post", "none"},
 		"request_parameter_supported":                    false,
 		"request_uri_parameter_supported":                false,
-		"claims_parameter_supported":                     false,
+		"claims_parameter_supported":                     true,
 		"authorization_response_iss_parameter_supported": false,
 		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
 		"acr_values_supported":                           []string{oauthservice.SupportedACR},
@@ -157,7 +157,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		RedirectURI: query.Get("redirect_uri"), ResponseType: query.Get("response_type"),
 		Scope: query.Get("scope"), State: query.Get("state"), Nonce: query.Get("nonce"),
 		CodeChallenge: query.Get("code_challenge"), CodeChallengeMethod: query.Get("code_challenge_method"),
-		Prompt: query.Get("prompt"), MaxAge: query.Get("max_age"),
+		Prompt: query.Get("prompt"), MaxAge: query.Get("max_age"), Claims: query.Get("claims"),
 		Request: query.Get("request"), RequestURI: query.Get("request_uri"),
 	}, sessionToken)
 	if err != nil {

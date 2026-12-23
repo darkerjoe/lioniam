@@ -95,10 +95,13 @@ func TestOAuthHandlerIsExplicitAndUsesStandardShapes(t *testing.T) {
 	if _, ok := discoveryBody["code"]; ok {
 		t.Fatalf("discovery must not use Liongo envelope")
 	}
-	for _, field := range []string{"request_parameter_supported", "request_uri_parameter_supported", "claims_parameter_supported"} {
+	for _, field := range []string{"request_parameter_supported", "request_uri_parameter_supported"} {
 		if enabled, ok := discoveryBody[field].(bool); !ok || enabled {
 			t.Fatalf("discovery %s = %v, want false", field, discoveryBody[field])
 		}
+	}
+	if enabled, ok := discoveryBody["claims_parameter_supported"].(bool); !ok || !enabled {
+		t.Fatalf("discovery claims_parameter_supported = %v, want true", discoveryBody["claims_parameter_supported"])
 	}
 	responseModes, ok := discoveryBody["response_modes_supported"].([]any)
 	if !ok || len(responseModes) != 1 || responseModes[0] != "query" {

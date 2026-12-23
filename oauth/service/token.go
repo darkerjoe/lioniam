@@ -126,8 +126,12 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		response.RefreshToken = raw
 	}
 	if hasScope(code.Scope, "openid") {
-		idToken, err := s.signIDToken(ctx, app, user, code.Scope, code.Nonce, code.AuthTime, now)
+		idToken, err := s.signIDToken(ctx, app, user, code.Scope, code.Nonce, code.AuthTime, code.Claims, now)
 		if err != nil {
+			var oauthErr *OAuthError
+			if errors.As(err, &oauthErr) {
+				return TokenResponse{}, oauthErr
+			}
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 		}
 		response.IDToken = idToken
@@ -189,7 +193,14 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 			RefreshToken: raw, Scope: token.Scope,
 		}
 		if hasScope(token.Scope, "openid") {
-			idToken, err := s.signIDToken(txCtx, app, user, token.Scope, "", token.AuthTime, now)
+			claimsRequest := ""
+			if token.CodeID != "" {
+				claimsRequest, err = s.opts.Codes.Claims(txCtx, token.CodeID)
+				if err != nil {
+					return err
+				}
+			}
+			idToken, err := s.signIDToken(txCtx, app, user, token.Scope, "", token.AuthTime, claimsRequest, now)
 			if err != nil {
 				return err
 			}
@@ -252,7 +263,7 @@ func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomai
 	return s.opts.Signer.Sign(ctx, claims)
 }
 
-func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Application, user identitydomain.User, scope, nonce string, authTime, now time.Time) (string, error) {
+func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Application, user identitydomain.User, scope, nonce string, authTime time.Time, claimsRequestRaw string, now time.Time) (string, error) {
 	claims := jwt.MapClaims{
 		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID,
 		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
@@ -261,15 +272,28 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	if nonce != "" {
 		claims["nonce"] = nonce
 	}
+	claimRequest, err := parseClaimsRequest(claimsRequestRaw)
+	if err != nil {
+		return "", &OAuthError{Code: "invalid_request", Description: "invalid claims request", Status: http.StatusBadRequest}
+	}
 	policy := app.ParsedClaimPolicy()
-	if hasScope(scope, "profile") && policy.AllowsIDToken(applicationdomain.ClaimPolicyName) {
-		claims["name"] = user.DisplayName
+	nameRequirement, nameRequested := claimRequest.IDToken[applicationdomain.ClaimPolicyName]
+	if policy.AllowsIDToken(applicationdomain.ClaimPolicyName) && (hasScope(scope, "profile") || nameRequested) {
+		if user.DisplayName != "" {
+			claims["name"] = user.DisplayName
+		} else if nameRequested && nameRequirement.Essential {
+			return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim name is unavailable", Status: http.StatusBadRequest}
+		}
 	}
-	if hasScope(scope, "email") && policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail) && user.EmailVerifiedAt != nil {
-		claims["email"] = user.Email
-		claims["email_verified"] = true
+	emailRequirement, emailRequested := claimRequest.IDToken[applicationdomain.ClaimPolicyEmail]
+	if policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail) && (hasScope(scope, "email") || emailRequested) {
+		if user.EmailVerifiedAt != nil && user.Email != "" {
+			claims["email"] = user.Email
+			claims["email_verified"] = true
+		} else if emailRequested && emailRequirement.Essential {
+			return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim email is unavailable", Status: http.StatusBadRequest}
+		}
 	}
-
 	return s.opts.Signer.Sign(ctx, claims)
 }
 

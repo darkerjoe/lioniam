@@ -152,14 +152,35 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 	if err != nil || app.Status != applicationdomain.StatusActive {
 		return nil, &OAuthError{Code: "invalid_token", Description: "access token client is not active", Status: http.StatusUnauthorized}
 	}
+	claimsRequestRaw := ""
+	if codeID := claimString(claims, "code_id"); codeID != "" {
+		claimsRequestRaw, err = s.opts.Codes.Claims(ctx, codeID)
+		if err != nil {
+			return nil, &OAuthError{Code: "invalid_token", Description: "access token claims request is unavailable", Status: http.StatusUnauthorized}
+		}
+	}
+	claimRequest, err := parseClaimsRequest(claimsRequestRaw)
+	if err != nil {
+		return nil, &OAuthError{Code: "invalid_token", Description: "access token claims request is invalid", Status: http.StatusUnauthorized}
+	}
 	policy := app.ParsedClaimPolicy()
 	result := map[string]any{"sub": user.ID}
-	if hasScope(scope, "profile") && policy.AllowsUserInfo(applicationdomain.ClaimPolicyName) {
-		result["name"] = user.DisplayName
+	nameRequirement, nameRequested := claimRequest.UserInfo[applicationdomain.ClaimPolicyName]
+	if policy.AllowsUserInfo(applicationdomain.ClaimPolicyName) && (hasScope(scope, "profile") || nameRequested) {
+		if user.DisplayName != "" {
+			result["name"] = user.DisplayName
+		} else if nameRequested && nameRequirement.Essential {
+			return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim name is unavailable", Status: http.StatusBadRequest}
+		}
 	}
-	if hasScope(scope, "email") && policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail) && user.EmailVerifiedAt != nil {
-		result["email"] = user.Email
-		result["email_verified"] = true
+	emailRequirement, emailRequested := claimRequest.UserInfo[applicationdomain.ClaimPolicyEmail]
+	if policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail) && (hasScope(scope, "email") || emailRequested) {
+		if user.EmailVerifiedAt != nil && user.Email != "" {
+			result["email"] = user.Email
+			result["email_verified"] = true
+		} else if emailRequested && emailRequirement.Essential {
+			return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim email is unavailable", Status: http.StatusBadRequest}
+		}
 	}
 	return result, nil
 }

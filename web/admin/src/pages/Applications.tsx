@@ -50,6 +50,7 @@ type AppForm = {
   redirect_uris: string;
   post_logout_redirect_uris: string;
   allowed_scopes: string;
+  claim_policy: string;
   branding: string;
 };
 
@@ -138,7 +139,9 @@ export function Applications() {
     appForm.setFieldsValue({
       name: '', slug: '', client_type: 'confidential', token_endpoint_auth_method: 'client_secret_post',
       allowed_grant_types: ['authorization_code', 'refresh_token'], redirect_uris: '',
-      post_logout_redirect_uris: '', allowed_scopes: 'openid\nprofile', branding: '{}',
+      post_logout_redirect_uris: '', allowed_scopes: 'openid\nprofile',
+      claim_policy: '{\n  "id_token": ["name"],\n  "userinfo": ["name", "email"]\n}',
+      branding: '{}',
     });
     setAppModal({ mode: 'create' });
   };
@@ -153,6 +156,7 @@ export function Applications() {
       redirect_uris: app.redirect_uris.join('\n'),
       post_logout_redirect_uris: app.post_logout_redirect_uris.join('\n'),
       allowed_scopes: app.allowed_scopes.join('\n'),
+      claim_policy: JSON.stringify(app.claim_policy ?? {}, null, 2),
       branding: JSON.stringify(app.branding ?? {}, null, 2),
     });
     setAppModal({ mode: 'edit', app });
@@ -174,6 +178,17 @@ export function Applications() {
       appForm.setFields([{ name: 'branding', errors: ['branding 必须是 JSON 对象'] }]);
       return;
     }
+    let claimPolicy: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(values.claim_policy || '{}');
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('claim policy must be an object');
+      }
+      claimPolicy = parsed as Record<string, unknown>;
+    } catch {
+      appForm.setFields([{ name: 'claim_policy', errors: ['claim_policy 必须是 JSON 对象'] }]);
+      return;
+    }
     setSubmitting(true);
     try {
       if (appModal.mode === 'create') {
@@ -186,6 +201,7 @@ export function Applications() {
           redirect_uris: lines(values.redirect_uris),
           post_logout_redirect_uris: lines(values.post_logout_redirect_uris),
           allowed_scopes: scopes(values.allowed_scopes),
+          claim_policy: claimPolicy,
           branding,
         });
         message.success('应用已创建');
@@ -202,6 +218,7 @@ export function Applications() {
           redirect_uris: lines(values.redirect_uris),
           post_logout_redirect_uris: lines(values.post_logout_redirect_uris),
           allowed_scopes: scopes(values.allowed_scopes),
+          claim_policy: claimPolicy,
           branding,
         });
         message.success('应用已更新');
@@ -625,6 +642,11 @@ export function Applications() {
               <Descriptions.Item label="Token 认证方式">{detailApp.token_endpoint_auth_method || '—'}</Descriptions.Item>
               <Descriptions.Item label="Grant Types">{detailApp.allowed_grant_types.join(', ') || '—'}</Descriptions.Item>
               <Descriptions.Item label="Scopes">{detailApp.allowed_scopes.join(', ') || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Claim 策略">
+                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {JSON.stringify(detailApp.claim_policy ?? {}, null, 2)}
+                </pre>
+              </Descriptions.Item>
               <Descriptions.Item label="Redirect URIs">{detailApp.redirect_uris.join(', ') || '—'}</Descriptions.Item>
               <Descriptions.Item label="Post Logout URIs">{detailApp.post_logout_redirect_uris.join(', ') || '—'}</Descriptions.Item>
             </Descriptions>
@@ -869,6 +891,13 @@ export function Applications() {
           </Form.Item>
           <Form.Item name="allowed_scopes" label="Allowed Scopes（换行或逗号分隔）">
             <Input.TextArea rows={2} />
+          </Form.Item>
+          <Form.Item
+            name="claim_policy"
+            label="Claim Policy（JSON 对象）"
+            extra="当前仅支持 name、email；email 仅在已验证时释放。未知 claim 会被后端拒绝。"
+          >
+            <Input.TextArea rows={4} />
           </Form.Item>
           <Form.Item name="branding" label="Branding（JSON 对象）">
             <Input.TextArea rows={4} />

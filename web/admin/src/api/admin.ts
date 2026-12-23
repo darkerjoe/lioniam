@@ -255,6 +255,7 @@ export function createApplication(body: {
   redirect_uris?: string[];
   post_logout_redirect_uris?: string[];
   allowed_scopes?: string[];
+  claim_policy?: Record<string, unknown>;
   branding?: Record<string, unknown>;
 }) {
   return apiRequest<{ application: Application; app_secret: string | null }>('/v1/admin/applications', {
@@ -275,6 +276,7 @@ export function updateApplication(
     redirect_uris?: string[];
     post_logout_redirect_uris?: string[];
     allowed_scopes?: string[];
+    claim_policy?: Record<string, unknown>;
     branding?: Record<string, unknown>;
   },
 ) {

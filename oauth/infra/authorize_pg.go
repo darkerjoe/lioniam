@@ -33,12 +33,12 @@ func NewAuthorizeStore(pool *pgxpool.Pool) *AuthorizeStore {
 func (s *AuthorizeStore) Create(ctx context.Context, request domain.AuthorizeRequest) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO oauth_authorize_requests (
 		id, app_id, redirect_uri, scope, state, nonce, code_challenge, code_challenge_method,
-		user_id, session_id, status, error_code, created_at, expires_at, completed_at
+		user_id, session_id, status, error_code, created_at, expires_at, completed_at, claims
 	) VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, $8,
-		NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, $11, NULLIF($12, ''), $13, $14, $15)`,
+		NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, $11, NULLIF($12, ''), $13, $14, $15, $16)`,
 		request.ID, request.AppID, request.RedirectURI, request.Scope, request.State, request.Nonce,
 		request.CodeChallenge, request.CodeChallengeMethod, request.UserID, request.SessionID,
-		request.Status, request.ErrorCode, request.CreatedAt, request.ExpiresAt, request.CompletedAt)
+		request.Status, request.ErrorCode, request.CreatedAt, request.ExpiresAt, request.CompletedAt, request.Claims)
 	if err != nil {
 		return fmt.Errorf("oauth authorize: create: %w", err)
 	}
@@ -50,12 +50,12 @@ func (s *AuthorizeStore) FindByID(ctx context.Context, id string) (domain.Author
 	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, app_id::text, redirect_uri, scope,
 		COALESCE(state, ''), COALESCE(nonce, ''), code_challenge, code_challenge_method,
 		COALESCE(user_id::text, ''), COALESCE(session_id::text, ''), status, COALESCE(error_code, ''),
-		created_at, expires_at, completed_at
+		created_at, expires_at, completed_at, COALESCE(claims, '')
 		FROM oauth_authorize_requests WHERE id = $1::uuid`, id).Scan(
 		&request.ID, &request.AppID, &request.RedirectURI, &request.Scope,
 		&request.State, &request.Nonce, &request.CodeChallenge, &request.CodeChallengeMethod,
 		&request.UserID, &request.SessionID, &request.Status, &request.ErrorCode,
-		&request.CreatedAt, &request.ExpiresAt, &request.CompletedAt,
+		&request.CreatedAt, &request.ExpiresAt, &request.CompletedAt, &request.Claims,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -41,6 +41,7 @@ type AuthorizeRequest struct {
 	Scope               string
 	State               string
 	Nonce               string
+	Claims              string
 	CodeChallenge       string
 	CodeChallengeMethod string
 	UserID              string
@@ -69,6 +70,7 @@ type AuthorizationCode struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Nonce               string
+	Claims              string
 	AuthTime            time.Time
 	CreatedAt           time.Time
 	ExpiresAt           time.Time
@@ -80,6 +82,7 @@ type AuthorizationCodeRepository interface {
 	Create(ctx context.Context, code AuthorizationCode) error
 	Consume(ctx context.Context, codeHash string, now time.Time) (AuthorizationCode, error)
 	IsReused(ctx context.Context, codeID string) (bool, error)
+	Claims(ctx context.Context, codeID string) (string, error)
 }
 
 type RefreshToken struct {
