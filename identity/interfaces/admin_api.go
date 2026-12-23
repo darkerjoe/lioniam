@@ -52,6 +52,13 @@ type registrationRejectBody struct {
 	Reason string `json:"reason"`
 }
 
+type userProfileBody struct {
+	DisplayName   *string         `json:"display_name"`
+	Locale        *string         `json:"locale"`
+	Timezone      *string         `json:"timezone"`
+	ProfileClaims json.RawMessage `json:"profile_claims"`
+}
+
 func (a *API) AdminUsersCollection(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
 	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
 		return response.Fail(http.StatusServiceUnavailable, 50300, "identity service unavailable"), nil
@@ -100,7 +107,22 @@ func (a *API) AdminUserItem(ctx context.Context, invocation core.Invocation) (co
 	if err := a.Authz.CheckPlatformAdmin(ctx, access.SubjectID); err != nil {
 		return a.fail(err), nil
 	}
-	user, err := a.Service.GetUser(ctx, pathParam(invocation, "user_id"))
+	userID := pathParam(invocation, "user_id")
+	if r.Method == http.MethodPatch {
+		var body userProfileBody
+		if err := decodeRequiredJSON(r, &body); err != nil {
+			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
+		}
+		user, err := a.Service.UpdateUserProfile(ctx, userID, access.SubjectID, identityservice.UpdateUserProfileInput{
+			DisplayName: body.DisplayName, Locale: body.Locale, Timezone: body.Timezone,
+			ProfileClaims: body.ProfileClaims,
+		})
+		if err != nil {
+			return a.fail(err), nil
+		}
+		return response.OK(userResponse(user)), nil
+	}
+	user, err := a.Service.GetUser(ctx, userID)
 	if err != nil {
 		return a.fail(err), nil
 	}
@@ -404,10 +426,18 @@ func userResponse(user identitydomain.User) map[string]any {
 	return map[string]any{
 		"id": user.ID, "email": user.Email, "email_verified": user.EmailVerifiedAt != nil,
 		"email_verified_at": user.EmailVerifiedAt, "display_name": user.DisplayName,
-		"locale": nullable(user.Locale), "timezone": nullable(user.Timezone), "status": user.Status,
+		"profile_claims": json.RawMessage(profileClaimsJSON(user.ProfileClaims)),
+		"locale":         nullable(user.Locale), "timezone": nullable(user.Timezone), "status": user.Status,
 		"last_login_at": user.LastLoginAt, "created_at": user.CreatedAt, "updated_at": user.UpdatedAt,
 		"disabled_at": user.DisabledAt, "deleted_at": user.DeletedAt,
 	}
+}
+
+func profileClaimsJSON(value []byte) []byte {
+	if len(value) == 0 {
+		return []byte(`{}`)
+	}
+	return value
 }
 
 func registrationResponse(request identitydomain.RegistrationRequest) map[string]any {

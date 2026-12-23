@@ -39,7 +39,7 @@ func registerIdentityAdminRoutes(app *liongo.App, api *identityinterfaces.API) e
 	}
 	routes := []*core.RouteSpec{
 		{RouteName: "admin.users.collection", ActionName: "admin.users.collection", Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/users"},
-		{RouteName: "admin.users.item", ActionName: "admin.users.item", Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/users/{user_id}"},
+		{RouteName: "admin.users.item", ActionName: "admin.users.item", Protocols: []string{"http"}, Operations: []string{"GET", "PATCH"}, Target: "/v1/admin/users/{user_id}"},
 		{RouteName: "admin.users.disable", ActionName: "admin.users.disable", Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/users/{user_id}/disable"},
 		{RouteName: "admin.users.enable", ActionName: "admin.users.enable", Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/users/{user_id}/enable"},
 		{RouteName: "admin.users.delete", ActionName: "admin.users.delete", Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/users/{user_id}/delete"},

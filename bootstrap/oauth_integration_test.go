@@ -801,6 +801,51 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("token redirect mismatch should return invalid_grant, status=%d", badRedirectToken.StatusCode)
 	}
 
+	profileDisplayName := "OAuth Profile"
+	profileLocale := "en-US"
+	profileTimezone := "UTC"
+	if _, err := app.Auth.UpdateUserProfile(ctx, user.ID, login.User.ID, identityservice.UpdateUserProfileInput{
+		DisplayName: &profileDisplayName, Locale: &profileLocale, Timezone: &profileTimezone,
+		ProfileClaims: []byte(`{"given_name":"OAuth","family_name":"Profile","middle_name":"M","nickname":"oauth","preferred_username":"oauth-profile","profile":"https://example.com/profile","picture":"https://example.com/picture.png","website":"https://example.com","gender":"other","birthdate":"2000-01-01"}`),
+	}); err != nil {
+		t.Fatalf("update profile for OIDC claims: %v", err)
+	}
+	profileParams := cloneValues(authParams)
+	profileParams.Set("scope", "openid profile")
+	profileCode, _ := authorizeCode(t, server.URL, clientHTTP, profileParams, login.SessionToken)
+	profileTokens := postToken(t, clientHTTP, server.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {profileCode}, "redirect_uri": {redirectURI},
+		"client_id": {client.AppID}, "code_verifier": {verifier},
+	})
+	profileUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
+	if err != nil {
+		t.Fatalf("build profile userinfo request: %v", err)
+	}
+	profileUserInfoRequest.Header.Set("Authorization", "Bearer "+profileTokens.AccessToken)
+	profileUserInfoResponse, err := clientHTTP.Do(profileUserInfoRequest)
+	if err != nil || profileUserInfoResponse.StatusCode != http.StatusOK {
+		t.Fatalf("profile userinfo: %v status=%v", err, profileUserInfoResponse.StatusCode)
+	}
+	var profileUserInfo map[string]any
+	if err := json.NewDecoder(profileUserInfoResponse.Body).Decode(&profileUserInfo); err != nil {
+		t.Fatalf("decode profile userinfo: %v", err)
+	}
+	profileUserInfoResponse.Body.Close()
+	expectedProfileClaims := map[string]any{
+		"name": "OAuth Profile", "given_name": "OAuth", "family_name": "Profile", "middle_name": "M",
+		"nickname": "oauth", "preferred_username": "oauth-profile", "profile": "https://example.com/profile",
+		"picture": "https://example.com/picture.png", "website": "https://example.com", "gender": "other",
+		"birthdate": "2000-01-01", "zoneinfo": "UTC", "locale": "en-US",
+	}
+	for claim, expected := range expectedProfileClaims {
+		if profileUserInfo[claim] != expected {
+			t.Fatalf("profile userinfo claim %s = %v, want %v", claim, profileUserInfo[claim], expected)
+		}
+	}
+	if updatedAt, ok := profileUserInfo["updated_at"].(float64); !ok || updatedAt <= 0 {
+		t.Fatalf("profile userinfo missing numeric updated_at: %+v", profileUserInfo)
+	}
+
 	logoutURL := server.URL + "/oauth2/logout?" + url.Values{
 		"client_id": {client.AppID}, "post_logout_redirect_uri": {"https://client.example.com/logout"}, "state": {"logout-it"},
 	}.Encode()

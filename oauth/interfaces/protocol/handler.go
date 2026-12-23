@@ -106,7 +106,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"acr_values_supported":                           []string{oauthservice.SupportedACR},
 		"subject_types_supported":                        []string{"public"},
 		"id_token_signing_alg_values_supported":          algorithms,
-		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "acr"},
+		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "given_name", "family_name", "middle_name", "nickname", "preferred_username", "profile", "picture", "website", "gender", "birthdate", "zoneinfo", "locale", "updated_at", "acr"},
 	})
 }
 

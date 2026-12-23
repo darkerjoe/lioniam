@@ -165,16 +165,15 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 	}
 	policy := app.ParsedClaimPolicy()
 	result := map[string]any{"sub": user.ID}
-	nameRequirement, nameRequested := claimRequest.UserInfo[applicationdomain.ClaimPolicyName]
-	if policy.AllowsUserInfo(applicationdomain.ClaimPolicyName) && (hasScope(scope, "profile") || nameRequested) {
-		if user.DisplayName != "" {
-			result["name"] = user.DisplayName
-		} else if nameRequested && nameRequirement.Essential {
-			return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim name is unavailable", Status: http.StatusBadRequest}
-		}
+	if err := applyProfileClaims("userinfo", policy, scope, claimRequest.UserInfo, user, result); err != nil {
+		return nil, err
 	}
 	emailRequirement, emailRequested := claimRequest.UserInfo[applicationdomain.ClaimPolicyEmail]
-	if policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail) && (hasScope(scope, "email") || emailRequested) {
+	emailAllowed := policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail)
+	if !emailAllowed && emailRequested && emailRequirement.Essential {
+		return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim email is not authorized", Status: http.StatusBadRequest}
+	}
+	if emailAllowed && (hasScope(scope, "email") || emailRequested) {
 		if user.EmailVerifiedAt != nil && user.Email != "" {
 			result["email"] = user.Email
 			result["email_verified"] = true

@@ -41,4 +41,8 @@ func TestValidateClaimsRequestAgainstPolicy(t *testing.T) {
 	if err := validateClaimsRequest(`{"userinfo":{"email":{"essential":false}}}`, app); err != nil {
 		t.Fatalf("unauthorized non-essential email should be ignored: %v", err)
 	}
+	profileApp := applicationdomain.Application{ClaimPolicy: []byte(`{"id_token":["name"],"userinfo":["given_name"]}`)}
+	if err := validateClaimsRequest(`{"userinfo":{"given_name":{"essential":true}}}`, profileApp); err != nil {
+		t.Fatalf("authorized standard profile claim should be accepted: %v", err)
+	}
 }

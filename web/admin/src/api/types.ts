@@ -31,6 +31,7 @@ export type AdminUser = {
   email_verified: boolean;
   email_verified_at: string | null;
   display_name: string;
+  profile_claims: Record<string, string>;
   locale: string | null;
   timezone: string | null;
   status: UserStatus;

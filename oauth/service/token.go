@@ -277,16 +277,15 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 		return "", &OAuthError{Code: "invalid_request", Description: "invalid claims request", Status: http.StatusBadRequest}
 	}
 	policy := app.ParsedClaimPolicy()
-	nameRequirement, nameRequested := claimRequest.IDToken[applicationdomain.ClaimPolicyName]
-	if policy.AllowsIDToken(applicationdomain.ClaimPolicyName) && (hasScope(scope, "profile") || nameRequested) {
-		if user.DisplayName != "" {
-			claims["name"] = user.DisplayName
-		} else if nameRequested && nameRequirement.Essential {
-			return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim name is unavailable", Status: http.StatusBadRequest}
-		}
+	if err := applyProfileClaims("id_token", policy, scope, claimRequest.IDToken, user, claims); err != nil {
+		return "", err
 	}
 	emailRequirement, emailRequested := claimRequest.IDToken[applicationdomain.ClaimPolicyEmail]
-	if policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail) && (hasScope(scope, "email") || emailRequested) {
+	emailAllowed := policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail)
+	if !emailAllowed && emailRequested && emailRequirement.Essential {
+		return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim email is not authorized", Status: http.StatusBadRequest}
+	}
+	if emailAllowed && (hasScope(scope, "email") || emailRequested) {
 		if user.EmailVerifiedAt != nil && user.Email != "" {
 			claims["email"] = user.Email
 			claims["email_verified"] = true

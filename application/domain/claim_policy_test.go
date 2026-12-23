@@ -4,8 +4,12 @@ import "testing"
 
 func TestParseClaimPolicy(t *testing.T) {
 	defaultPolicy, err := ParseClaimPolicy(nil)
-	if err != nil || !defaultPolicy.AllowsIDToken(ClaimPolicyName) || defaultPolicy.AllowsIDToken(ClaimPolicyEmail) || !defaultPolicy.AllowsUserInfo(ClaimPolicyEmail) {
+	if err != nil || !defaultPolicy.AllowsIDToken(ClaimPolicyName) || defaultPolicy.AllowsIDToken(ClaimPolicyEmail) || !defaultPolicy.AllowsUserInfo(ClaimPolicyEmail) || !defaultPolicy.AllowsUserInfo("given_name") {
 		t.Fatalf("unexpected default policy: %+v err=%v", defaultPolicy, err)
+	}
+	adminPolicy, err := ParseClaimPolicy([]byte(AdminClaimPolicyJSON))
+	if err != nil || !adminPolicy.AllowsUserInfo("given_name") || adminPolicy.AllowsUserInfo(ClaimPolicyEmail) {
+		t.Fatalf("unexpected admin policy: %+v err=%v", adminPolicy, err)
 	}
 	emptyPolicy, err := ParseClaimPolicy([]byte(`{}`))
 	if err != nil || len(emptyPolicy.IDToken) != 0 || len(emptyPolicy.UserInfo) != 0 {

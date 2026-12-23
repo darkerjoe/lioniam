@@ -354,6 +354,62 @@ func ensureAdminClient(args []string) error {
 	})
 }
 
+func setUserProfile(args []string) error {
+	fs := flag.NewFlagSet("set-user-profile", flag.ContinueOnError)
+	email := fs.String("email", "", "user email (required)")
+	displayName := fs.String("display-name", "", "display name")
+	locale := fs.String("locale", "", "BCP 47 locale, e.g. en-US")
+	timezone := fs.String("timezone", "", "IANA timezone, e.g. UTC")
+	profileClaims := fs.String("profile-claims", "", "profile claims JSON object")
+	profileFile := fs.String("profile-file", "", "path to profile claims JSON file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*email) == "" {
+		return fmt.Errorf("-email is required")
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["display-name"] && !set["locale"] && !set["timezone"] && !set["profile-claims"] && !set["profile-file"] {
+		return fmt.Errorf("at least one profile field is required")
+	}
+	if set["profile-claims"] && set["profile-file"] {
+		return fmt.Errorf("-profile-claims and -profile-file cannot be combined")
+	}
+	input := identityservice.UpdateUserProfileInput{}
+	if set["display-name"] {
+		input.DisplayName = displayName
+	}
+	if set["locale"] {
+		input.Locale = locale
+	}
+	if set["timezone"] {
+		input.Timezone = timezone
+	}
+	if set["profile-claims"] {
+		input.ProfileClaims = []byte(*profileClaims)
+	}
+	if set["profile-file"] {
+		contents, err := os.ReadFile(*profileFile)
+		if err != nil {
+			return err
+		}
+		input.ProfileClaims = contents
+	}
+	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
+		user, err := identityinfra.NewUserStore(app.DB).FindByEmail(ctx, normalizeCLIEmail(*email))
+		if err != nil {
+			return err
+		}
+		updated, err := app.Auth.UpdateUserProfile(ctx, user.ID, "", input)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("user profile updated: user_id=%s email=%s\n", updated.ID, updated.Email)
+		return nil
+	})
+}
+
 func setClaimPolicy(args []string) error {
 	fs := flag.NewFlagSet("set-claim-policy", flag.ContinueOnError)
 	slug := fs.String("slug", "", "client slug (required)")

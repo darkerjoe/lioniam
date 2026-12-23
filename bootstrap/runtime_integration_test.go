@@ -884,6 +884,21 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || dataObject(t, payload)["email"] != member.Email {
 		t.Fatalf("user detail status = %d payload=%v", status, payload)
 	}
+	status, payload = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID, platformAdminAdminToken, map[string]any{
+		"display_name": "Member Updated", "locale": "en-US", "timezone": "UTC",
+		"profile_claims": map[string]any{"given_name": "Member", "preferred_username": "member-" + suffix},
+	})
+	updatedMember := dataObject(t, payload)
+	updatedProfile, ok := updatedMember["profile_claims"].(map[string]any)
+	if status != http.StatusOK || updatedMember["display_name"] != "Member Updated" || updatedMember["locale"] != "en-US" || !ok || updatedProfile["given_name"] != "Member" {
+		t.Fatalf("update user profile status = %d payload=%v", status, payload)
+	}
+	status, _ = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID, platformAdminAdminToken, map[string]any{
+		"profile_claims": map[string]any{"roles": []string{"admin"}},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("unsupported profile claim status = %d, want 400", status)
+	}
 	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+member.ID+"/disable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
 		t.Fatalf("disable user status = %d payload=%v", status, payload)

@@ -33,13 +33,13 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore {
 	return &UserStore{pool: pool}
 }
 
-const userColumns = `id::text, email, email_verified_at, display_name, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
+const userColumns = `id::text, email, email_verified_at, display_name, COALESCE(profile_claims, '{}'::jsonb)::text, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var user domain.User
 	err := row.Scan(
 		&user.ID, &user.Email, &user.EmailVerifiedAt, &user.DisplayName,
-		&user.Locale, &user.Timezone, &user.Status, &user.LastLoginAt,
+		&user.ProfileClaims, &user.Locale, &user.Timezone, &user.Status, &user.LastLoginAt,
 		&user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &user.DeletedAt,
 	)
 	if err != nil {
@@ -94,10 +94,11 @@ func (s *UserStore) List(ctx context.Context, query, status string, limit, offse
 func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO users (
 		id, email, email_verified_at, display_name, locale, timezone, status,
-		last_login_at, created_at, updated_at, disabled_at, deleted_at
-	) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		last_login_at, created_at, updated_at, disabled_at, deleted_at, profile_claims
+	) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)`,
 		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
-		user.Status, user.LastLoginAt, user.CreatedAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt)
+		user.Status, user.LastLoginAt, user.CreatedAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt,
+		string(profileClaimsJSON(user.ProfileClaims)))
 	if err != nil {
 		return fmt.Errorf("identity user: create: %w", err)
 	}
@@ -108,10 +109,12 @@ func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 func (s *UserStore) Update(ctx context.Context, user domain.User) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE users SET
 		email = $2, email_verified_at = $3, display_name = $4, locale = $5, timezone = $6,
-		status = $7, last_login_at = $8, updated_at = $9, disabled_at = $10, deleted_at = $11
+		status = $7, last_login_at = $8, updated_at = $9, disabled_at = $10, deleted_at = $11,
+		profile_claims = $12::jsonb
 		WHERE id = $1::uuid`,
 		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
-		user.Status, user.LastLoginAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt)
+		user.Status, user.LastLoginAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt,
+		string(profileClaimsJSON(user.ProfileClaims)))
 	if err != nil {
 		return fmt.Errorf("identity user: update: %w", err)
 	}
@@ -130,6 +133,13 @@ func (s *UserStore) UpdateLastLogin(ctx context.Context, id string, at time.Time
 func nullString(value string) any {
 	if value == "" {
 		return nil
+	}
+	return value
+}
+
+func profileClaimsJSON(value []byte) []byte {
+	if len(value) == 0 {
+		return []byte(`{}`)
 	}
 	return value
 }

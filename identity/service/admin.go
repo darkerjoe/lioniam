@@ -14,11 +14,106 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/identity/domain"
 	"github.com/google/uuid"
 )
+
+type UpdateUserProfileInput struct {
+	DisplayName   *string
+	Locale        *string
+	Timezone      *string
+	ProfileClaims []byte
+}
+
+func (s *AuthService) UpdateUserProfile(ctx context.Context, userID, actorUserID string, input UpdateUserProfileInput) (domain.User, error) {
+	if _, err := uuid.Parse(userID); err != nil {
+		return domain.User{}, domain.ErrNotFound
+	}
+	var displayName, locale, timezone string
+	if input.DisplayName != nil {
+		displayName = strings.TrimSpace(*input.DisplayName)
+		if count := utf8.RuneCountInString(displayName); count < 1 || count > 100 {
+			return domain.User{}, domain.ErrBadRequest("display name must be 1-100 characters")
+		}
+	}
+	if input.Locale != nil {
+		locale = strings.TrimSpace(*input.Locale)
+		if !validLocale(locale) {
+			return domain.User{}, domain.ErrBadRequest("locale must be a BCP 47 language tag")
+		}
+	}
+	if input.Timezone != nil {
+		timezone = strings.TrimSpace(*input.Timezone)
+		if timezone != "" {
+			if _, err := time.LoadLocation(timezone); err != nil {
+				return domain.User{}, domain.ErrBadRequest("timezone must be a valid IANA timezone")
+			}
+		}
+	}
+	var profileClaims []byte
+	if input.ProfileClaims != nil {
+		normalized, err := domain.ValidateProfileClaims(input.ProfileClaims)
+		if err != nil {
+			return domain.User{}, domain.ErrBadRequest(err.Error())
+		}
+		profileClaims = normalized
+	}
+	now := s.now()
+	var updated domain.User
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		user, err := s.opts.Users.FindByID(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		if input.DisplayName != nil {
+			user.DisplayName = displayName
+		}
+		if input.Locale != nil {
+			user.Locale = locale
+		}
+		if input.Timezone != nil {
+			user.Timezone = timezone
+		}
+		if input.ProfileClaims != nil {
+			user.ProfileClaims = profileClaims
+		}
+		user.UpdatedAt = now
+		if err := s.opts.Users.Update(txCtx, user); err != nil {
+			return err
+		}
+		updated = user
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			ActorType: "user", ActorID: actorUserID, Action: "user.profile.updated",
+			TargetType: "user", TargetID: user.ID, Result: "success",
+		})
+	}); err != nil {
+		return domain.User{}, err
+	}
+	return updated, nil
+}
+
+func validLocale(locale string) bool {
+	if locale == "" {
+		return true
+	}
+	if len(locale) > 35 {
+		return false
+	}
+	for i, r := range locale {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			continue
+		}
+		if i > 0 && ((r >= '0' && r <= '9') || r == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
 func (s *AuthService) ListUsers(ctx context.Context, query, status string, limit, offset int) ([]domain.User, int64, error) {
 	query = strings.TrimSpace(query)

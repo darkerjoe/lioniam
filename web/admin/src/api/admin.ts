@@ -33,6 +33,17 @@ export function getUser(userId: string) {
   return apiRequest<AdminUser>(`/v1/admin/users/${encodeURIComponent(userId)}`);
 }
 
+export function updateUserProfile(userId: string, body: {
+  display_name?: string;
+  locale?: string;
+  timezone?: string;
+  profile_claims?: Record<string, string>;
+}) {
+  return apiRequest<AdminUser>(`/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH', body: JSON.stringify(body),
+  });
+}
+
 export function disableUser(userId: string) {
   return apiRequest<AdminUser>(`/v1/admin/users/${encodeURIComponent(userId)}/disable`, { method: 'POST' });
 }

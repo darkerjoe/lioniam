@@ -34,7 +34,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client|set-claim-policy|create-app-secret|list-app-secrets|retire-app-secret|revoke-app-secret|create-app-request|list-app-requests|approve-app-request|reject-app-request|register-resource-type|register-permission|register-signing-key|activate-signing-key|retire-signing-key|list-signing-keys> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client|set-claim-policy|set-user-profile|create-app-secret|list-app-secrets|retire-app-secret|revoke-app-secret|create-app-request|list-app-requests|approve-app-request|reject-app-request|register-resource-type|register-permission|register-signing-key|activate-signing-key|retire-signing-key|list-signing-keys> [flags]")
 		return nil
 	}
 	switch os.Args[1] {
@@ -59,6 +59,8 @@ func run() error {
 		return ensureAdminClient(os.Args[2:])
 	case "set-claim-policy":
 		return setClaimPolicy(os.Args[2:])
+	case "set-user-profile":
+		return setUserProfile(os.Args[2:])
 	case "create-app-secret":
 		return createAppSecret(os.Args[2:])
 	case "list-app-secrets":

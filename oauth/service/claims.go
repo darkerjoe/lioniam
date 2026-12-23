@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 )
 
 const maxClaimsRequestSize = 8192
@@ -100,18 +101,86 @@ func validateClaimsRequest(raw string, app applicationdomain.Application) error 
 }
 
 func claimAllowed(policy applicationdomain.ClaimPolicy, target, claim string) bool {
-	switch claim {
-	case applicationdomain.ClaimPolicyName:
-		if target == "id_token" {
-			return policy.AllowsIDToken(applicationdomain.ClaimPolicyName)
-		}
-		return policy.AllowsUserInfo(applicationdomain.ClaimPolicyName)
-	case applicationdomain.ClaimPolicyEmail:
+	if claim == applicationdomain.ClaimPolicyEmail {
 		if target == "id_token" {
 			return policy.AllowsIDToken(applicationdomain.ClaimPolicyEmail)
 		}
 		return policy.AllowsUserInfo(applicationdomain.ClaimPolicyEmail)
-	default:
+	}
+	if !applicationdomain.IsStandardProfileClaim(claim) {
 		return false
 	}
+	if target == "id_token" {
+		return policy.AllowsIDToken(claim)
+	}
+	return policy.AllowsUserInfo(claim)
+}
+
+func applyProfileClaims(target string, policy applicationdomain.ClaimPolicy, scope string, request map[string]claimRequirement, user identitydomain.User, result map[string]any) error {
+	for _, claim := range applicationdomain.StandardProfileClaims {
+		requirement, requested := request[claim]
+		allowed := false
+		if target == "id_token" {
+			allowed = policy.AllowsIDToken(claim)
+		} else {
+			allowed = policy.AllowsUserInfo(claim)
+		}
+		if !allowed {
+			if requested && requirement.Essential {
+				return essentialProfileClaimError(target, claim)
+			}
+			continue
+		}
+		if !hasScope(scope, "profile") && !requested {
+			continue
+		}
+		value, ok := profileClaimValue(user, claim)
+		if !ok {
+			if requested && requirement.Essential {
+				return essentialProfileClaimError(target, claim)
+			}
+			continue
+		}
+		result[claim] = value
+	}
+	return nil
+}
+
+func essentialProfileClaimError(target, claim string) error {
+	return &OAuthError{
+		Code: "invalid_request", Description: fmt.Sprintf("essential %s claim %s is unavailable", target, claim),
+		Status: 400,
+	}
+}
+
+func profileClaimValue(user identitydomain.User, claim string) (any, bool) {
+	switch claim {
+	case "name":
+		if user.DisplayName == "" {
+			return nil, false
+		}
+		return user.DisplayName, true
+	case "locale":
+		if user.Locale == "" {
+			return nil, false
+		}
+		return user.Locale, true
+	case "zoneinfo":
+		if user.Timezone == "" {
+			return nil, false
+		}
+		return user.Timezone, true
+	case "updated_at":
+		if user.UpdatedAt.IsZero() {
+			return nil, false
+		}
+		return user.UpdatedAt.Unix(), true
+	}
+	var values map[string]string
+	if len(user.ProfileClaims) > 0 && json.Unmarshal(user.ProfileClaims, &values) == nil {
+		if value := values[claim]; value != "" {
+			return value, true
+		}
+	}
+	return nil, false
 }

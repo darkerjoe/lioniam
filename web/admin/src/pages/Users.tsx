@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Button, Descriptions, Drawer, Input, Popconfirm, Select, Space, Table, Tag, Typography, message,
+  Alert, Button, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import { LionPageHeader } from '@dmt/lionui-react';
 import { errorMessage } from '../api/client';
-import { deleteUser, disableUser, enableUser, listUsers } from '../api/admin';
+import { deleteUser, disableUser, enableUser, listUsers, updateUserProfile } from '../api/admin';
 import type { AdminUser, UserStatus } from '../api/types';
 import { useAdmin } from '../auth/AdminContext';
 import { formatDateTime } from '../utils/format';
@@ -38,6 +38,13 @@ const statusLabel: Record<UserStatus, string> = {
   deleted: '已注销',
 };
 
+type ProfileForm = {
+  display_name: string;
+  locale: string;
+  timezone: string;
+  profile_claims: string;
+};
+
 export function Users() {
   const { me } = useAdmin();
   const [query, setQuery] = useState('');
@@ -50,6 +57,9 @@ export function Users() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<AdminUser | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileForm] = Form.useForm<ProfileForm>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,6 +98,51 @@ export function Users() {
       await refresh();
     } catch (cause) {
       message.error(errorMessage(cause));
+    }
+  };
+
+  const openProfile = (user: AdminUser) => {
+    profileForm.setFieldsValue({
+      display_name: user.display_name,
+      locale: user.locale ?? '',
+      timezone: user.timezone ?? '',
+      profile_claims: JSON.stringify(user.profile_claims ?? {}, null, 2),
+    });
+    setProfileOpen(true);
+  };
+
+  const submitProfile = async () => {
+    if (!selected) {
+      return;
+    }
+    const values = await profileForm.validateFields();
+    let profileClaims: Record<string, string>;
+    try {
+      const parsed: unknown = JSON.parse(values.profile_claims || '{}');
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('profile_claims must be an object');
+      }
+      profileClaims = parsed as Record<string, string>;
+    } catch {
+      profileForm.setFields([{ name: 'profile_claims', errors: ['profile_claims 必须是 JSON 对象'] }]);
+      return;
+    }
+    setProfileSaving(true);
+    try {
+      const updated = await updateUserProfile(selected.id, {
+        display_name: values.display_name,
+        locale: values.locale ?? '',
+        timezone: values.timezone ?? '',
+        profile_claims: profileClaims,
+      });
+      message.success('用户资料已更新');
+      setProfileOpen(false);
+      setSelected(updated);
+      await load();
+    } catch (cause) {
+      message.error(errorMessage(cause));
+    } finally {
+      setProfileSaving(false);
     }
   };
 
@@ -264,24 +319,61 @@ export function Users() {
         onClose={() => setSelected(null)}
       >
         {selected ? (
-          <Descriptions column={1} size="small" bordered>
-            <Descriptions.Item label="用户 ID">
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Button type="primary" onClick={() => openProfile(selected)}>编辑用户资料</Button>
+            <Descriptions column={1} size="small" bordered>
+              <Descriptions.Item label="用户 ID">
               <Text copyable>{selected.id}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="显示名">{selected.display_name}</Descriptions.Item>
-            <Descriptions.Item label="邮箱">{selected.email}</Descriptions.Item>
-            <Descriptions.Item label="状态">
-              <Tag color={statusColor[selected.status]}>{statusLabel[selected.status]}</Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="邮箱已验证">{selected.email_verified ? '是' : '否'}</Descriptions.Item>
-            <Descriptions.Item label="最近登录">{formatDateTime(selected.last_login_at)}</Descriptions.Item>
-            <Descriptions.Item label="创建时间">{formatDateTime(selected.created_at)}</Descriptions.Item>
-            <Descriptions.Item label="更新时间">{formatDateTime(selected.updated_at)}</Descriptions.Item>
-            <Descriptions.Item label="禁用时间">{formatDateTime(selected.disabled_at)}</Descriptions.Item>
-            <Descriptions.Item label="注销时间">{formatDateTime(selected.deleted_at)}</Descriptions.Item>
-          </Descriptions>
+              <Descriptions.Item label="显示名">{selected.display_name}</Descriptions.Item>
+              <Descriptions.Item label="邮箱">{selected.email}</Descriptions.Item>
+              <Descriptions.Item label="Locale">{selected.locale || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Timezone">{selected.timezone || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Profile Claims">
+                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {JSON.stringify(selected.profile_claims ?? {}, null, 2)}
+                </pre>
+              </Descriptions.Item>
+              <Descriptions.Item label="状态">
+                <Tag color={statusColor[selected.status]}>{statusLabel[selected.status]}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="邮箱已验证">{selected.email_verified ? '是' : '否'}</Descriptions.Item>
+              <Descriptions.Item label="最近登录">{formatDateTime(selected.last_login_at)}</Descriptions.Item>
+              <Descriptions.Item label="创建时间">{formatDateTime(selected.created_at)}</Descriptions.Item>
+              <Descriptions.Item label="更新时间">{formatDateTime(selected.updated_at)}</Descriptions.Item>
+              <Descriptions.Item label="禁用时间">{formatDateTime(selected.disabled_at)}</Descriptions.Item>
+              <Descriptions.Item label="注销时间">{formatDateTime(selected.deleted_at)}</Descriptions.Item>
+            </Descriptions>
+          </Space>
         ) : null}
       </Drawer>
+      <Modal
+        title="编辑用户资料"
+        open={profileOpen}
+        onCancel={() => setProfileOpen(false)}
+        onOk={() => void submitProfile()}
+        confirmLoading={profileSaving}
+        destroyOnClose
+      >
+        <Form form={profileForm} layout="vertical">
+          <Form.Item name="display_name" label="显示名" rules={[{ required: true, message: '请输入显示名' }]}>
+            <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item name="locale" label="Locale" extra="BCP 47，例如 en-US；可留空">
+            <Input maxLength={35} />
+          </Form.Item>
+          <Form.Item name="timezone" label="Timezone" extra="IANA，例如 UTC 或 Asia/Shanghai；可留空">
+            <Input maxLength={64} />
+          </Form.Item>
+          <Form.Item
+            name="profile_claims"
+            label="Profile Claims（JSON 对象）"
+            extra="仅支持 given_name、family_name、middle_name、nickname、preferred_username、profile、picture、website、gender、birthdate；值必须为字符串。"
+          >
+            <Input.TextArea rows={8} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </>
   );
 }
