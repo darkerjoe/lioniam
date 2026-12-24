@@ -39,10 +39,14 @@ func TestTenantAdminRoleProvisioningAndInvitationBinding(t *testing.T) {
 		t.Fatalf("create tenant: %v", err)
 	}
 	userID := ids.MustNew()
-	if err := identityinfra.NewUserStore(pool).Create(ctx, identitydomain.User{
+	user, err := identitydomain.NewUser(identitydomain.NewUserParams{
 		ID: userID, Email: "role-test-" + userID + "@example.com", DisplayName: "Role User",
 		Status: identitydomain.UserActive, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
+		t.Fatalf("new user: %v", err)
+	}
+	if err := identityinfra.NewUserStore(pool).Create(ctx, user); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 

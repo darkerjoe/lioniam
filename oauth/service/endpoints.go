@@ -64,7 +64,7 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 			switch subjectType {
 			case "user":
 				user, err := s.opts.Users.FindByID(ctx, claimString(claims, "sub"))
-				if err != nil || user.Status != identitydomain.UserActive {
+				if err != nil || user.Status() != identitydomain.UserActive {
 					return map[string]any{"active": false}, nil
 				}
 			case "service":
@@ -91,7 +91,7 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 				return map[string]any{"active": false}, nil
 			}
 			user, err := s.opts.Users.FindByID(ctx, token.UserID)
-			if err != nil || user.Status != identitydomain.UserActive {
+			if err != nil || user.Status() != identitydomain.UserActive {
 				return map[string]any{"active": false}, nil
 			}
 			return map[string]any{
@@ -144,7 +144,7 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 		return nil, &OAuthError{Code: "insufficient_scope", Description: "openid scope is required", Status: http.StatusForbidden}
 	}
 	user, err := s.opts.Users.FindByID(ctx, claimString(claims, "sub"))
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return nil, &OAuthError{Code: "invalid_token", Description: "subject is not active", Status: http.StatusUnauthorized}
 	}
 	scope := claimString(claims, "scope")
@@ -164,7 +164,7 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 		return nil, &OAuthError{Code: "invalid_token", Description: "access token claims request is invalid", Status: http.StatusUnauthorized}
 	}
 	policy := app.ClaimPolicy()
-	result := map[string]any{"sub": user.ID}
+	result := map[string]any{"sub": user.ID()}
 	if err := applyProfileClaims("userinfo", policy, scope, claimRequest.UserInfo, user, result); err != nil {
 		return nil, err
 	}
@@ -174,8 +174,8 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 		return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim email is not authorized", Status: http.StatusBadRequest}
 	}
 	if emailAllowed && (hasScope(scope, "email") || emailRequested) {
-		if user.EmailVerifiedAt != nil && user.Email != "" {
-			result["email"] = user.Email
+		if user.EmailVerifiedAt() != nil && user.Email() != "" {
+			result["email"] = user.Email()
 			result["email_verified"] = true
 		} else if emailRequested && emailRequirement.Essential {
 			return nil, &OAuthError{Code: "invalid_request", Description: "essential userinfo claim email is unavailable", Status: http.StatusBadRequest}
@@ -286,7 +286,7 @@ func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.Ma
 	}
 	if claimString(claims, "subject_type") == "user" {
 		user, err := s.opts.Users.FindByID(ctx, claimString(claims, "sub"))
-		if err != nil || user.Status != identitydomain.UserActive {
+		if err != nil || user.Status() != identitydomain.UserActive {
 			return nil, fmt.Errorf("access token subject is not active")
 		}
 	}

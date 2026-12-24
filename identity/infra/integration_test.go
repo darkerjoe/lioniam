@@ -31,9 +31,12 @@ func TestRepositoryRoundTrip(t *testing.T) {
 	requestID := ids.MustNew()
 
 	users := NewUserStore(pool)
-	user := domain.User{
+	user, err := domain.NewUser(domain.NewUserParams{
 		ID: userID, Email: email, DisplayName: "Repo Test", Status: domain.UserPending,
 		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new user: %v", err)
 	}
 	if err := users.Create(ctx, user); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -42,11 +45,11 @@ func TestRepositoryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find user: %v", err)
 	}
-	if got.ID != userID || got.Status != domain.UserPending {
+	if got.ID() != userID || got.Status() != domain.UserPending {
 		t.Fatalf("unexpected user: %+v", got)
 	}
-	if got.EmailVerifiedAt != nil {
-		t.Fatalf("expected nil email_verified_at, got %v", got.EmailVerifiedAt)
+	if got.EmailVerifiedAt() != nil {
+		t.Fatalf("expected nil email_verified_at, got %v", got.EmailVerifiedAt())
 	}
 
 	registrations := NewRegistrationStore(pool)

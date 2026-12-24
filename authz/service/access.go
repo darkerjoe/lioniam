@@ -52,7 +52,7 @@ func (s *Service) ResolvePrincipal(ctx context.Context, userID, requestedTenantI
 		return domain.Principal{}, fmt.Errorf("authz service: access dependencies are not configured")
 	}
 	user, err := s.opts.Users.FindByID(ctx, userID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return domain.Principal{}, domain.ErrUserInactive
 	}
 	tenantIDs, homeTenantID, err := s.opts.Access.ListActiveTenants(ctx, userID)
@@ -79,8 +79,8 @@ func (s *Service) ResolvePrincipal(ctx context.Context, userID, requestedTenantI
 		}
 	}
 	return domain.Principal{
-		UserID: user.ID, SubjectID: user.ID, SubjectType: "user", DisplayName: user.DisplayName,
-		Email: user.Email, EmailVerified: user.EmailVerifiedAt != nil, TenantIDs: tenantIDs,
+		UserID: user.ID(), SubjectID: user.ID(), SubjectType: "user", DisplayName: user.DisplayName(),
+		Email: user.Email(), EmailVerified: user.EmailVerifiedAt() != nil, TenantIDs: tenantIDs,
 		HomeTenantID: homeTenantID, PlatformAdmin: platformAdmin, Attributes: map[string]any{},
 	}, nil
 }
@@ -111,7 +111,7 @@ func (s *Service) Authorize(ctx context.Context, userID string, request Authoriz
 		return decision, nil
 	}
 	user, err := s.opts.Users.FindByID(ctx, userID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return domain.Decision{}, domain.ErrUserInactive
 	}
 	tenantIDs, _, err := s.opts.Access.ListActiveTenants(ctx, userID)
@@ -278,7 +278,7 @@ func (s *Service) CreateGrant(ctx context.Context, serviceAppID string, input Gr
 		return domain.ResourceGrant{}, domain.ErrTenantUnavailable
 	}
 	subject, err := s.opts.Users.FindByID(ctx, input.SubjectID)
-	if err != nil || subject.Status != identitydomain.UserActive {
+	if err != nil || subject.Status() != identitydomain.UserActive {
 		return domain.ResourceGrant{}, fmt.Errorf("grant subject is not active")
 	}
 	now := s.now()

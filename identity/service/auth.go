@@ -191,9 +191,12 @@ func (s *AuthService) BootstrapActiveUser(ctx context.Context, email, displayNam
 	if err != nil {
 		return domain.User{}, domain.ErrInternal(err)
 	}
-	user := domain.User{
+	user, err := domain.NewUser(domain.NewUserParams{
 		ID: userID, Email: normalized, EmailVerifiedAt: &now, DisplayName: displayName,
 		Status: domain.UserActive, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.User{}, domain.ErrBadRequest(err.Error())
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Users.Create(txCtx, user); err != nil {
@@ -423,14 +426,17 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			if idErr != nil {
 				return idErr
 			}
-			user = domain.User{
+			user, err = domain.NewUser(domain.NewUserParams{
 				ID: userID, Email: request.Email, EmailVerifiedAt: request.EmailVerifiedAt,
 				DisplayName: request.DisplayName, Status: domain.UserPending, CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				return err
 			}
 			if err := s.opts.Users.Create(txCtx, user); err != nil {
 				return err
 			}
-		} else if user.Status != domain.UserPending {
+		} else if user.Status() != domain.UserPending {
 			return &domain.Error{Code: 41005, HTTPStatus: 409, Message: "email is already registered"}
 		}
 		tenantID := strings.TrimSpace(input.TenantID)
@@ -441,14 +447,14 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			if s.opts.Memberships == nil {
 				return domain.ErrInternal(errors.New("membership service unavailable"))
 			}
-			if err := s.opts.Memberships.JoinTenant(txCtx, tenantID, user.ID, now); err != nil {
+			if err := s.opts.Memberships.JoinTenant(txCtx, tenantID, user.ID(), now); err != nil {
 				return err
 			}
 			if len(input.RoleIDs) > 0 {
 				if s.opts.Roles == nil {
 					return domain.ErrInternal(errors.New("role assignment service unavailable"))
 				}
-				if err := s.opts.Roles.AssignRoles(txCtx, tenantID, user.ID, input.RoleIDs, input.ReviewerUserID); err != nil {
+				if err := s.opts.Roles.AssignRoles(txCtx, tenantID, user.ID(), input.RoleIDs, input.ReviewerUserID); err != nil {
 					return err
 				}
 			}
@@ -466,7 +472,7 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 		metadata, _ := json.Marshal(map[string]string{"registration_request_id": request.ID})
 		activation := domain.OneTimeToken{
 			ID: activationID, Purpose: domain.TokenRegistrationActivation, TokenHash: tokenHash,
-			SubjectType: domain.SubjectUser, SubjectID: user.ID, CreatedByUserID: input.ReviewerUserID,
+			SubjectType: domain.SubjectUser, SubjectID: user.ID(), CreatedByUserID: input.ReviewerUserID,
 			CreatedAt: now, ExpiresAt: now.Add(s.opts.ActivationTTL), Metadata: metadata,
 		}
 		if err := s.opts.Tokens.Create(txCtx, activation); err != nil {
@@ -475,7 +481,7 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 		request.Status = domain.RegistrationApprovedPendingActivation
 		request.ReviewedByUserID = input.ReviewerUserID
 		request.ReviewedAt = &now
-		request.CreatedUserID = user.ID
+		request.CreatedUserID = user.ID()
 		request.UpdatedAt = now
 		if err := s.opts.Registrations.Update(txCtx, request); err != nil {
 			return err
@@ -492,7 +498,7 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 		}); err != nil {
 			return err
 		}
-		result = ApproveRegistrationResult{RequestID: request.ID, UserID: user.ID, ActivationToken: token}
+		result = ApproveRegistrationResult{RequestID: request.ID, UserID: user.ID(), ActivationToken: token}
 		return nil
 	})
 	if err != nil {
@@ -556,7 +562,7 @@ func (s *AuthService) ensureNotSelfReview(ctx context.Context, applicantEmail, r
 		}
 		return err
 	}
-	if strings.EqualFold(reviewer.Email, applicantEmail) {
+	if strings.EqualFold(reviewer.Email(), applicantEmail) {
 		return errSelfReview
 	}
 	return nil
@@ -587,7 +593,7 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 			}
 			return err
 		}
-		if user.Status != domain.UserPending {
+		if user.Status() != domain.UserPending {
 			return domain.ErrTokenInvalid()
 		}
 		passwordHash, err := crypto.HashPassword(password)
@@ -599,17 +605,16 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 			return idErr
 		}
 		credential := domain.Credential{
-			ID: credentialID, UserID: user.ID, Type: "password", SecretHash: passwordHash,
+			ID: credentialID, UserID: user.ID(), Type: "password", SecretHash: passwordHash,
 			Status: "active", CreatedAt: now, UpdatedAt: now,
 		}
 		if err := s.opts.Credentials.Upsert(txCtx, credential); err != nil {
 			return err
 		}
-		user.Status = domain.UserActive
-		if user.EmailVerifiedAt == nil {
-			user.EmailVerifiedAt = &now
+		user, err = user.Activate(now)
+		if err != nil {
+			return err
 		}
-		user.UpdatedAt = now
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
@@ -620,7 +625,7 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 			if json.Unmarshal(token.Metadata, &metadata) == nil && metadata.RegistrationRequestID != "" {
 				if request, findErr := s.opts.Registrations.FindByID(txCtx, metadata.RegistrationRequestID); findErr == nil {
 					if request.RequestedTenantID != "" && s.opts.Memberships != nil {
-						if err := s.opts.Memberships.JoinTenant(txCtx, request.RequestedTenantID, user.ID, now); err != nil {
+						if err := s.opts.Memberships.JoinTenant(txCtx, request.RequestedTenantID, user.ID(), now); err != nil {
 							return err
 						}
 					}
@@ -633,8 +638,8 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 			}
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID, Action: "account.activated",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			ActorType: "user", ActorID: user.ID(), Action: "account.activated",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		}); err != nil {
 			return err
 		}
@@ -668,10 +673,13 @@ func (s *AuthService) activateInvitation(ctx context.Context, tokenHash, passwor
 	if err != nil {
 		return err
 	}
-	user := domain.User{
+	user, err := domain.NewUser(domain.NewUserParams{
 		ID: userID, Email: invitation.Email, EmailVerifiedAt: &now,
 		DisplayName: displayNameFromEmail(invitation.Email), Status: domain.UserActive,
 		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return err
 	}
 	if err := s.opts.Users.Create(ctx, user); err != nil {
 		return err
@@ -740,7 +748,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 	var credential domain.Credential
 	credentialErr := domain.ErrNotFound
 	if userErr == nil {
-		credential, credentialErr = s.opts.Credentials.FindByUserID(ctx, user.ID, "password")
+		credential, credentialErr = s.opts.Credentials.FindByUserID(ctx, user.ID(), "password")
 	}
 	passwordHash := crypto.DummyPasswordHash
 	if credentialErr == nil && credential.Status == "active" {
@@ -753,7 +761,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		}
 		actorType, actorID := "anonymous", ""
 		if userErr == nil {
-			actorType, actorID = "user", user.ID
+			actorType, actorID = "user", user.ID()
 		}
 		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
 			ActorType: actorType, ActorID: actorID, ActorIP: input.IP, Action: "login.failed",
@@ -763,13 +771,13 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		}
 		return LoginResult{}, domain.ErrInvalidCredentials()
 	}
-	if user.Status != domain.UserActive {
+	if user.Status() != domain.UserActive {
 		if err := s.recordThrottle(ctx, throttleKeys, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
 			return LoginResult{}, err
 		}
 		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID, ActorIP: input.IP, Action: "login.failed",
-			TargetType: "user", TargetID: user.ID, Result: "denied", Reason: "user_disabled",
+			ActorType: "user", ActorID: user.ID(), ActorIP: input.IP, Action: "login.failed",
+			TargetType: "user", TargetID: user.ID(), Result: "denied", Reason: "user_disabled",
 		}); err != nil {
 			return LoginResult{}, domain.ErrInternal(err)
 		}
@@ -787,7 +795,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		return LoginResult{}, domain.ErrInternal(err)
 	}
 	session := domain.Session{
-		ID: sessionID, TokenHash: tokenHash, UserID: user.ID,
+		ID: sessionID, TokenHash: tokenHash, UserID: user.ID(),
 		AuthenticatedAt: now, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt: now.Add(s.opts.SessionIdleTTL), AbsoluteExpiresAt: now.Add(s.opts.SessionAbsoluteTTL),
 		IP: truncate(input.IP, 64), UserAgent: truncate(input.UserAgent, 512),
@@ -796,18 +804,21 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		if err := s.opts.Sessions.Create(txCtx, session); err != nil {
 			return err
 		}
-		if err := s.opts.Users.UpdateLastLogin(txCtx, user.ID, now); err != nil {
+		if err := s.opts.Users.UpdateLastLogin(txCtx, user.ID(), now); err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID, ActorIP: input.IP, Action: "login.succeeded",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			ActorType: "user", ActorID: user.ID(), ActorIP: input.IP, Action: "login.succeeded",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	})
 	if err != nil {
 		return LoginResult{}, domain.ErrInternal(err)
 	}
-	user.LastLoginAt = &now
+	user, err = user.RecordLogin(now)
+	if err != nil {
+		return LoginResult{}, domain.ErrInternal(err)
+	}
 	return LoginResult{User: user, SessionToken: sessionToken}, nil
 }
 
@@ -878,7 +889,7 @@ func (s *AuthService) CurrentSession(ctx context.Context, sessionToken string) (
 		}
 		return SessionUser{}, domain.ErrInternal(err)
 	}
-	if user.Status != domain.UserActive {
+	if user.Status() != domain.UserActive {
 		return SessionUser{}, domain.ErrSessionInvalid()
 	}
 	idle := now.Add(s.opts.SessionIdleTTL)
@@ -930,7 +941,7 @@ func (s *AuthService) RequestPasswordReset(ctx context.Context, email, ip string
 		return err
 	}
 	user, err := s.opts.Users.FindByEmail(ctx, normalized)
-	if err != nil || user.Status != domain.UserActive {
+	if err != nil || user.Status() != domain.UserActive {
 		return s.recordThrottle(ctx, throttleKeys, now, s.opts.ResetWindow, s.opts.ResetMaxAttempts)
 	}
 	token, tokenHash, err := newToken()
@@ -943,24 +954,24 @@ func (s *AuthService) RequestPasswordReset(ctx context.Context, email, ip string
 	}
 	reset := domain.OneTimeToken{
 		ID: tokenID, Purpose: domain.TokenPasswordReset, TokenHash: tokenHash,
-		SubjectType: domain.SubjectUser, SubjectID: user.ID,
+		SubjectType: domain.SubjectUser, SubjectID: user.ID(),
 		CreatedAt: now, ExpiresAt: now.Add(s.opts.PasswordResetTTL),
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		if err := s.opts.Tokens.InvalidateBySubject(txCtx, domain.SubjectUser, user.ID, domain.TokenPasswordReset, now); err != nil {
+		if err := s.opts.Tokens.InvalidateBySubject(txCtx, domain.SubjectUser, user.ID(), domain.TokenPasswordReset, now); err != nil {
 			return err
 		}
 		if err := s.opts.Tokens.Create(txCtx, reset); err != nil {
 			return err
 		}
 		link := s.link("/reset-password", token)
-		if err := s.enqueueEmail(txCtx, user.Email, "重置你的 LionIAM 密码",
-			fmt.Sprintf("请在 %s 内打开链接重置密码：%s", s.opts.PasswordResetTTL, link), user.ID); err != nil {
+		if err := s.enqueueEmail(txCtx, user.Email(), "重置你的 LionIAM 密码",
+			fmt.Sprintf("请在 %s 内打开链接重置密码：%s", s.opts.PasswordResetTTL, link), user.ID()); err != nil {
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "anonymous", Action: "password.reset_requested",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		}); err != nil {
 			return err
 		}
@@ -1001,21 +1012,24 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, password stri
 			return idErr
 		}
 		if err := s.opts.Credentials.Upsert(txCtx, domain.Credential{
-			ID: credentialID, UserID: user.ID, Type: "password", SecretHash: passwordHash,
+			ID: credentialID, UserID: user.ID(), Type: "password", SecretHash: passwordHash,
 			Status: "active", CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			return err
 		}
-		user.UpdatedAt = now
+		user, err = user.MarkPasswordChanged(now)
+		if err != nil {
+			return err
+		}
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
-		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID, "password_reset", now); err != nil {
+		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "password_reset", now); err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID, Action: "password.reset_succeeded",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			ActorType: "user", ActorID: user.ID(), Action: "password.reset_succeeded",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	})
 }

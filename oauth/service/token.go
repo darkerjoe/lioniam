@@ -100,10 +100,10 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		return TokenResponse{}, invalidGrant()
 	}
 	user, err := s.opts.Users.FindByID(ctx, code.UserID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return TokenResponse{}, invalidGrant()
 	}
-	access, err := s.signAccessToken(ctx, app, user.ID, "user", code.Scope, code.AuthTime, code.ID, now)
+	access, err := s.signAccessToken(ctx, app, user.ID(), "user", code.Scope, code.AuthTime, code.ID, now)
 	if err != nil {
 		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 	}
@@ -114,7 +114,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		if s.opts.RefreshTokens == nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
 		}
-		raw, record, err := s.newRefreshToken(app.AppID(), user.ID, code.SessionID, code.Scope, code.ID, code.AuthTime, "", now)
+		raw, record, err := s.newRefreshToken(app.AppID(), user.ID(), code.SessionID, code.Scope, code.ID, code.AuthTime, "", now)
 		if err != nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 		}
@@ -171,14 +171,14 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 			return invalidGrant()
 		}
 		user, err := s.opts.Users.FindByID(txCtx, token.UserID)
-		if err != nil || user.Status != identitydomain.UserActive {
+		if err != nil || user.Status() != identitydomain.UserActive {
 			return invalidGrant()
 		}
-		access, err := s.signAccessToken(txCtx, app, user.ID, "user", token.Scope, token.AuthTime, token.CodeID, now)
+		access, err := s.signAccessToken(txCtx, app, user.ID(), "user", token.Scope, token.AuthTime, token.CodeID, now)
 		if err != nil {
 			return err
 		}
-		raw, record, err := s.newRefreshToken(app.AppID(), user.ID, token.SessionID, token.Scope, token.CodeID, token.AuthTime, token.FamilyID, now)
+		raw, record, err := s.newRefreshToken(app.AppID(), user.ID(), token.SessionID, token.Scope, token.CodeID, token.AuthTime, token.FamilyID, now)
 		if err != nil {
 			return err
 		}
@@ -265,7 +265,7 @@ func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomai
 
 func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Application, user identitydomain.User, scope, nonce string, authTime time.Time, claimsRequestRaw string, now time.Time) (string, error) {
 	claims := jwt.MapClaims{
-		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID(),
+		"iss": s.opts.Issuer, "sub": user.ID(), "aud": app.AppID(),
 		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
 		"acr": SupportedACR,
 	}
@@ -286,8 +286,8 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 		return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim email is not authorized", Status: http.StatusBadRequest}
 	}
 	if emailAllowed && (hasScope(scope, "email") || emailRequested) {
-		if user.EmailVerifiedAt != nil && user.Email != "" {
-			claims["email"] = user.Email
+		if user.EmailVerifiedAt() != nil && user.Email() != "" {
+			claims["email"] = user.Email()
 			claims["email_verified"] = true
 		} else if emailRequested && emailRequirement.Essential {
 			return "", &OAuthError{Code: "invalid_request", Description: "essential id_token claim email is unavailable", Status: http.StatusBadRequest}

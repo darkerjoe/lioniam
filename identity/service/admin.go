@@ -71,26 +71,30 @@ func (s *AuthService) UpdateUserProfile(ctx context.Context, userID, actorUserID
 		if err != nil {
 			return err
 		}
+		update := domain.UserProfileUpdate{UpdatedAt: now}
 		if input.DisplayName != nil {
-			user.DisplayName = displayName
+			update.DisplayName = &displayName
 		}
 		if input.Locale != nil {
-			user.Locale = locale
+			update.Locale = &locale
 		}
 		if input.Timezone != nil {
-			user.Timezone = timezone
+			update.Timezone = &timezone
 		}
 		if profileClaimsSet {
-			user.ProfileClaims = profileClaims
+			update.ProfileClaims = &profileClaims
 		}
-		user.UpdatedAt = now
-		if err := s.opts.Users.Update(txCtx, user); err != nil {
+		updatedUser, err := user.UpdateProfile(update)
+		if err != nil {
 			return err
 		}
-		updated = user
+		if err := s.opts.Users.Update(txCtx, updatedUser); err != nil {
+			return err
+		}
+		updated = updatedUser
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.profile.updated",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			TargetType: "user", TargetID: updatedUser.ID(), Result: "success",
 		})
 	}); err != nil {
 		return domain.User{}, err
@@ -152,29 +156,30 @@ func (s *AuthService) DisableUser(ctx context.Context, targetUserID, actorUserID
 		if err != nil {
 			return err
 		}
-		if user.Status == domain.UserPendingDeletion || user.Status == domain.UserDeleted {
+		if user.Status() == domain.UserPendingDeletion || user.Status() == domain.UserDeleted {
 			return domain.ErrForbidden("user cannot be disabled in the current status")
 		}
-		if user.Status == domain.UserDisabled {
+		if user.Status() == domain.UserDisabled {
 			return nil
 		}
-		user.Status = domain.UserDisabled
-		user.DisabledAt = &now
-		user.UpdatedAt = now
+		user, err = user.Disable(now)
+		if err != nil {
+			return err
+		}
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
-		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID, "user_disabled", now); err != nil {
+		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "user_disabled", now); err != nil {
 			return err
 		}
 		if s.opts.RefreshTokens != nil {
-			if err := s.opts.RefreshTokens.RevokeByUserID(txCtx, user.ID, "user_disabled", now); err != nil {
+			if err := s.opts.RefreshTokens.RevokeByUserID(txCtx, user.ID(), "user_disabled", now); err != nil {
 				return err
 			}
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.disabled",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	})
 }
@@ -186,24 +191,25 @@ func (s *AuthService) EnableUser(ctx context.Context, targetUserID, actorUserID 
 		if err != nil {
 			return err
 		}
-		if user.Status == domain.UserPendingDeletion || user.Status == domain.UserDeleted {
+		if user.Status() == domain.UserPendingDeletion || user.Status() == domain.UserDeleted {
 			return domain.ErrForbidden("user cannot be enabled in the current status")
 		}
-		if user.Status == domain.UserActive {
+		if user.Status() == domain.UserActive {
 			return nil
 		}
-		if user.Status != domain.UserDisabled {
+		if user.Status() != domain.UserDisabled {
 			return domain.ErrForbidden("user is not disabled")
 		}
-		user.Status = domain.UserActive
-		user.DisabledAt = nil
-		user.UpdatedAt = now
+		user, err = user.Enable(now)
+		if err != nil {
+			return err
+		}
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.enabled",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	})
 }
@@ -215,26 +221,27 @@ func (s *AuthService) RequestUserDeletion(ctx context.Context, targetUserID, act
 		if err != nil {
 			return err
 		}
-		if user.Status == domain.UserPendingDeletion || user.Status == domain.UserDeleted {
+		if user.Status() == domain.UserPendingDeletion || user.Status() == domain.UserDeleted {
 			return nil
 		}
-		user.Status = domain.UserPendingDeletion
-		user.DisabledAt = &now
-		user.UpdatedAt = now
+		user, err = user.RequestDeletion(now)
+		if err != nil {
+			return err
+		}
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
-		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID, "user_deletion_requested", now); err != nil {
+		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "user_deletion_requested", now); err != nil {
 			return err
 		}
 		if s.opts.RefreshTokens != nil {
-			if err := s.opts.RefreshTokens.RevokeByUserID(txCtx, user.ID, "user_deletion_requested", now); err != nil {
+			if err := s.opts.RefreshTokens.RevokeByUserID(txCtx, user.ID(), "user_deletion_requested", now); err != nil {
 				return err
 			}
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.deletion_requested",
-			TargetType: "user", TargetID: user.ID, Result: "success",
+			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	})
 }

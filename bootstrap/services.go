@@ -213,6 +213,6 @@ func (d *userDirectory) FindByEmail(ctx context.Context, email string) (tenancyd
 
 func userSummary(user identitydomain.User) tenancydomain.UserSummary {
 	return tenancydomain.UserSummary{
-		ID: user.ID, Email: user.Email, DisplayName: user.DisplayName, Status: string(user.Status),
+		ID: user.ID(), Email: user.Email(), DisplayName: user.DisplayName(), Status: string(user.Status()),
 	}
 }

@@ -82,7 +82,7 @@ func (s *Service) CheckPlatformAdmin(ctx context.Context, userID string) error {
 		return fmt.Errorf("authz service: admin dependencies are not configured")
 	}
 	user, err := s.opts.Users.FindByID(ctx, userID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return domain.ErrUserInactive
 	}
 	platformAdmin, err := s.opts.PlatformAdmins.IsPlatformAdmin(ctx, userID)
@@ -103,7 +103,7 @@ func (s *Service) CheckTenantPermission(ctx context.Context, userID, tenantID, p
 		return domain.ErrTenantUnavailable
 	}
 	user, err := s.opts.Users.FindByID(ctx, userID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return domain.ErrUserInactive
 	}
 	active, err := s.opts.Access.TenantActive(ctx, tenantID)
@@ -142,7 +142,7 @@ func (s *Service) AdminContext(ctx context.Context, userID string) (AdminContext
 		return AdminContext{}, fmt.Errorf("authz service: admin dependencies are not configured")
 	}
 	user, err := s.opts.Users.FindByID(ctx, userID)
-	if err != nil || user.Status != identitydomain.UserActive {
+	if err != nil || user.Status() != identitydomain.UserActive {
 		return AdminContext{}, domain.ErrUserInactive
 	}
 	platformAdmin, err := s.opts.PlatformAdmins.IsPlatformAdmin(ctx, userID)
@@ -163,7 +163,7 @@ func (s *Service) AdminContext(ctx context.Context, userID string) (AdminContext
 	if !platformAdmin && len(tenants) == 0 {
 		return AdminContext{}, domain.ErrForbidden
 	}
-	return AdminContext{UserID: user.ID, DisplayName: user.DisplayName, PlatformAdmin: platformAdmin, Tenants: tenants}, nil
+	return AdminContext{UserID: user.ID(), DisplayName: user.DisplayName(), PlatformAdmin: platformAdmin, Tenants: tenants}, nil
 }
 
 func (s *Service) ListPermissionCatalog(ctx context.Context, actorUserID, tenantID, appID string) ([]applicationdomain.Permission, error) {
@@ -212,7 +212,7 @@ func (s *Service) GrantPlatformAdmin(ctx context.Context, actorUserID, targetUse
 		return domain.PlatformAdmin{}, domain.ErrNotFound
 	}
 	target, err := s.opts.Users.FindByID(ctx, targetUserID)
-	if err != nil || target.Status != identitydomain.UserActive {
+	if err != nil || target.Status() != identitydomain.UserActive {
 		return domain.PlatformAdmin{}, domain.ErrNotFound
 	}
 	already, err := s.opts.PlatformAdmins.IsPlatformAdmin(ctx, targetUserID)
@@ -221,7 +221,7 @@ func (s *Service) GrantPlatformAdmin(ctx context.Context, actorUserID, targetUse
 	}
 	if already {
 		return domain.PlatformAdmin{
-			UserID: targetUserID, GrantedByUserID: actorUserID, DisplayName: target.DisplayName, Email: target.Email,
+			UserID: targetUserID, GrantedByUserID: actorUserID, DisplayName: target.DisplayName(), Email: target.Email(),
 		}, nil
 	}
 	now := s.now()
@@ -241,7 +241,7 @@ func (s *Service) GrantPlatformAdmin(ctx context.Context, actorUserID, targetUse
 	}
 	return domain.PlatformAdmin{
 		UserID: targetUserID, GrantedByUserID: actorUserID, CreatedAt: now,
-		DisplayName: target.DisplayName, Email: target.Email,
+		DisplayName: target.DisplayName(), Email: target.Email(),
 	}, nil
 }
 
@@ -529,7 +529,7 @@ func (s *Service) CreateBinding(ctx context.Context, input BindingCreateInput) (
 		return domain.RoleBinding{}, domain.ErrNotFound
 	}
 	subject, err := s.opts.Users.FindByID(ctx, input.SubjectID)
-	if err != nil || subject.Status != identitydomain.UserActive {
+	if err != nil || subject.Status() != identitydomain.UserActive {
 		return domain.RoleBinding{}, domain.ErrNotFound
 	}
 	if _, err := s.roles.FindRoleByID(ctx, input.TenantID, input.RoleID); err != nil {
@@ -615,7 +615,7 @@ func (s *Service) CreateAdminGrant(ctx context.Context, actorUserID string, inpu
 		return domain.ResourceGrant{}, fmt.Errorf("invalid subject_id")
 	}
 	subject, err := s.opts.Users.FindByID(ctx, input.SubjectID)
-	if err != nil || subject.Status != identitydomain.UserActive {
+	if err != nil || subject.Status() != identitydomain.UserActive {
 		return domain.ResourceGrant{}, fmt.Errorf("grant subject is not active")
 	}
 	now := s.now()

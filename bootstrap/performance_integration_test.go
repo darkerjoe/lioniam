@@ -309,13 +309,13 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 		t.Fatalf("create tenant: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := app.Tenancy.JoinTenant(ctx, tenant.ID(), member.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenant.ID(), member.ID(), now); err != nil {
 		t.Fatalf("join member: %v", err)
 	}
-	if err := app.Tenancy.JoinTenant(ctx, tenant.ID(), tenantAdmin.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenant.ID(), tenantAdmin.ID(), now); err != nil {
 		t.Fatalf("join tenant admin: %v", err)
 	}
-	if err := app.Authz.AssignRoleByCode(ctx, tenant.ID(), tenantAdmin.ID, "tenant_admin", ""); err != nil {
+	if err := app.Authz.AssignRoleByCode(ctx, tenant.ID(), tenantAdmin.ID(), "tenant_admin", ""); err != nil {
 		t.Fatalf("assign tenant admin role: %v", err)
 	}
 
@@ -323,7 +323,7 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 		TenantID: tenant.ID(), ResourceType: "iam.member", ResourceID: "member-1", Action: "iam.member.manage",
 	}
 	single := measureConcurrent(workers, iterations, func() error {
-		decision, err := app.Authz.Authorize(ctx, tenantAdmin.ID, request)
+		decision, err := app.Authz.Authorize(ctx, tenantAdmin.ID(), request)
 		if err != nil {
 			return err
 		}
@@ -339,7 +339,7 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 	}
 	batchWorkers := max(1, workers/2)
 	batch := measureConcurrent(batchWorkers, iterations, func() error {
-		decisions, err := app.Authz.AuthorizeBatch(ctx, tenantAdmin.ID, batchRequests)
+		decisions, err := app.Authz.AuthorizeBatch(ctx, tenantAdmin.ID(), batchRequests)
 		if err != nil {
 			return err
 		}
@@ -363,7 +363,7 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 		}
 	}
 	heterogeneous := measureConcurrent(batchWorkers, iterations, func() error {
-		decisions, err := app.Authz.AuthorizeBatch(ctx, member.ID, heterogeneousRequests)
+		decisions, err := app.Authz.AuthorizeBatch(ctx, member.ID(), heterogeneousRequests)
 		if err != nil {
 			return err
 		}
@@ -379,7 +379,7 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 	})
 	logLatency(t, "authorize:batch-100-heterogeneous", heterogeneous, batchWorkers, iterations)
 	resolve := measureConcurrent(workers, iterations, func() error {
-		_, err := app.Authz.ResolvePrincipal(ctx, member.ID, tenant.ID())
+		_, err := app.Authz.ResolvePrincipal(ctx, member.ID(), tenant.ID())
 		return err
 	})
 	logLatency(t, "principals/resolve", resolve, workers, iterations)

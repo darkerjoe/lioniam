@@ -59,20 +59,23 @@ func (f *fakeUsers) FindByEmail(_ context.Context, email string) (domain.User, e
 }
 
 func (f *fakeUsers) Create(_ context.Context, user domain.User) error {
-	f.byID[user.ID] = user
-	f.byEmail[user.Email] = user.ID
+	f.byID[user.ID()] = user
+	f.byEmail[user.Email()] = user.ID()
 	return nil
 }
 
 func (f *fakeUsers) Update(_ context.Context, user domain.User) error {
-	f.byID[user.ID] = user
+	f.byID[user.ID()] = user
 	return nil
 }
 
 func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) error {
 	user := f.byID[id]
-	user.LastLoginAt = &at
-	f.byID[id] = user
+	updated, err := user.RecordLogin(at)
+	if err != nil {
+		return err
+	}
+	f.byID[id] = updated
 	return nil
 }
 
@@ -328,8 +331,8 @@ func TestRegistrationToLoginFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentSession: %v", err)
 	}
-	if session.User.ID != login.User.ID {
-		t.Fatalf("session user = %s, want %s", session.User.ID, login.User.ID)
+	if session.User.ID() != login.User.ID() {
+		t.Fatalf("session user = %s, want %s", session.User.ID(), login.User.ID())
 	}
 	if err := svc.Logout(ctx, login.SessionToken); err != nil {
 		t.Fatalf("Logout: %v", err)
@@ -394,14 +397,14 @@ func TestActivateWithInvitationToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find invited user: %v", err)
 	}
-	if user.Status != domain.UserActive || user.DisplayName != "invited" {
+	if user.Status() != domain.UserActive || user.DisplayName() != "invited" {
 		t.Fatalf("unexpected invited user: %+v", user)
 	}
 	if len(credentials.byUser) != 1 {
 		t.Fatalf("credentials created = %d, want 1", len(credentials.byUser))
 	}
-	if invitations.acceptedUserID != user.ID {
-		t.Fatalf("accepted user = %q, want %q", invitations.acceptedUserID, user.ID)
+	if invitations.acceptedUserID != user.ID() {
+		t.Fatalf("accepted user = %q, want %q", invitations.acceptedUserID, user.ID())
 	}
 }
 
@@ -417,9 +420,17 @@ func (f *fakeAudit) Record(_ context.Context, event auditdomain.AuditEvent) erro
 func TestSelfReviewDeniedIsAudited(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	reviewerID := "019b0000-0000-7000-8000-000000000099"
+	reviewer, err := domain.NewUser(domain.NewUserParams{
+		ID: reviewerID, Email: "self@example.com", DisplayName: "Self", Status: domain.UserActive,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new reviewer: %v", err)
+	}
 	users := &fakeUsers{byID: map[string]domain.User{
-		"reviewer-1": {ID: "reviewer-1", Email: "self@example.com", DisplayName: "Self", Status: domain.UserActive},
-	}, byEmail: map[string]string{"self@example.com": "reviewer-1"}}
+		reviewerID: reviewer,
+	}, byEmail: map[string]string{"self@example.com": reviewerID}}
 	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{
 		"req-1": {ID: "req-1", Email: "self@example.com", DisplayName: "Self", Status: domain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now},
 	}}
@@ -434,7 +445,7 @@ func TestSelfReviewDeniedIsAudited(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	_, err = svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "req-1", ReviewerUserID: "reviewer-1"})
+	_, err = svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "req-1", ReviewerUserID: reviewerID})
 	appErr, ok := err.(*domain.Error)
 	if !ok || appErr.Code != 40300 {
 		t.Fatalf("expected forbidden self-review, got %T %v", err, err)

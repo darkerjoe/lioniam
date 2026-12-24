@@ -208,7 +208,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "login_required", "user authentication is required")
 	}
 	if sessionOK {
-		request.UserID = session.User.ID
+		request.UserID = session.User.ID()
 		request.SessionID = session.Session.ID
 		request.Status = domain.AuthorizePendingAuthorization
 	}
@@ -264,13 +264,13 @@ func (s *OAuthService) resumeAuthorization(ctx context.Context, requestID, sessi
 		})
 		return AuthorizeResult{RedirectURL: s.loginRedirect(request.ID)}, nil
 	}
-	if request.UserID != "" && request.UserID != session.User.ID {
+	if request.UserID != "" && request.UserID != session.User.ID() {
 		return AuthorizeResult{}, redirectError(request.RedirectURI, request.State, "invalid_request", "session user does not match authorization request")
 	}
 	if err := validateScope(request.Scope, app); err != nil {
 		return AuthorizeResult{}, redirectError(request.RedirectURI, request.State, "invalid_scope", err.Error())
 	}
-	request.UserID = session.User.ID
+	request.UserID = session.User.ID()
 	request.SessionID = session.Session.ID
 	request.Status = domain.AuthorizePendingAuthorization
 	var issued codeIssueResult
@@ -300,7 +300,7 @@ func (s *OAuthService) issueCode(ctx context.Context, request domain.AuthorizeRe
 		return codeIssueResult{}, err
 	}
 	code := domain.AuthorizationCode{
-		ID: codeID, CodeHash: crypto.HashToken(rawCode), AppID: request.AppID, UserID: user.ID,
+		ID: codeID, CodeHash: crypto.HashToken(rawCode), AppID: request.AppID, UserID: user.ID(),
 		SessionID: request.SessionID, RedirectURI: request.RedirectURI, Scope: request.Scope,
 		CodeChallenge: request.CodeChallenge, CodeChallengeMethod: request.CodeChallengeMethod,
 		Nonce: request.Nonce, Claims: request.Claims, AuthTime: authTime, CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthCodeTTL),

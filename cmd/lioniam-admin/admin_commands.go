@@ -72,10 +72,10 @@ func bootstrapAdmin(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, user.ID, ""); err != nil {
+		if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, user.ID(), ""); err != nil {
 			return err
 		}
-		fmt.Printf("platform admin ready: user_id=%s email=%s\n", user.ID, user.Email)
+		fmt.Printf("platform admin ready: user_id=%s email=%s\n", user.ID(), user.Email())
 		return nil
 	})
 }
@@ -121,7 +121,7 @@ func approveRegistration(args []string) error {
 		if err != nil {
 			return fmt.Errorf("reviewer not found: %w", err)
 		}
-		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID)
+		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID())
 		if err != nil {
 			return err
 		}
@@ -140,7 +140,7 @@ func approveRegistration(args []string) error {
 			id = request.ID
 		}
 		result, err := app.Auth.ApproveRegistration(ctx, identityservice.ApproveRegistrationInput{
-			RequestID: id, ReviewerUserID: reviewer.ID,
+			RequestID: id, ReviewerUserID: reviewer.ID(),
 		})
 		if err != nil {
 			return err
@@ -173,7 +173,7 @@ func rejectRegistration(args []string) error {
 		if err != nil {
 			return fmt.Errorf("reviewer not found: %w", err)
 		}
-		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID)
+		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID())
 		if err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func rejectRegistration(args []string) error {
 			}
 			id = request.ID
 		}
-		if err := app.Auth.RejectRegistration(ctx, id, reviewer.ID, *reason); err != nil {
+		if err := app.Auth.RejectRegistration(ctx, id, reviewer.ID(), *reason); err != nil {
 			return err
 		}
 		fmt.Printf("registration rejected: request_id=%s\n", id)
@@ -219,7 +219,7 @@ func inviteUser(args []string) error {
 			if err != nil {
 				return fmt.Errorf("inviter not found: %w", err)
 			}
-			invitedByID = user.ID
+			invitedByID = user.ID()
 		}
 		var roleIDs []string
 		for _, code := range strings.Split(*roleCodes, ",") {
@@ -288,7 +288,7 @@ func createApplication(args []string) error {
 			if err != nil {
 				return fmt.Errorf("creator not found: %w", err)
 			}
-			createdByID = user.ID
+			createdByID = user.ID()
 		}
 		var policy *applicationdomain.ClaimPolicy
 		if strings.TrimSpace(*claimPolicy) != "" {
@@ -421,11 +421,11 @@ func setUserProfile(args []string) error {
 		if err != nil {
 			return err
 		}
-		updated, err := app.Auth.UpdateUserProfile(ctx, user.ID, "", input)
+		updated, err := app.Auth.UpdateUserProfile(ctx, user.ID(), "", input)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("user profile updated: user_id=%s email=%s\n", updated.ID, updated.Email)
+		fmt.Printf("user profile updated: user_id=%s email=%s\n", updated.ID(), updated.Email())
 		return nil
 	})
 }
@@ -495,7 +495,7 @@ func createApplicationRequest(args []string) error {
 			}
 		}
 		request, err := app.Apps.CreateRequest(ctx, applicationservice.CreateRequestInput{
-			ApplicantUserID: applicant.ID, Name: *name, Slug: *slug,
+			ApplicantUserID: applicant.ID(), Name: *name, Slug: *slug,
 			RedirectURIs: splitCSV(*redirectURIs), PostLogoutRedirectURIs: splitCSV(*postLogoutURIs),
 			AllowedGrantTypes: splitCSV(*grantTypes), AllowedScopes: splitCSV(*scopes), PermissionCatalog: catalog,
 		})
@@ -543,7 +543,7 @@ func approveApplicationRequest(args []string) error {
 			return fmt.Errorf("reviewer not found: %w", err)
 		}
 		result, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{
-			RequestID: *requestID, ReviewerUserID: reviewer.ID,
+			RequestID: *requestID, ReviewerUserID: reviewer.ID(),
 		})
 		if err != nil {
 			return err
@@ -575,7 +575,7 @@ func rejectApplicationRequest(args []string) error {
 			return fmt.Errorf("reviewer not found: %w", err)
 		}
 		if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{
-			RequestID: *requestID, ReviewerUserID: reviewer.ID, Reason: *reason,
+			RequestID: *requestID, ReviewerUserID: reviewer.ID(), Reason: *reason,
 		}); err != nil {
 			return err
 		}
@@ -603,7 +603,7 @@ func registerResourceType(args []string) error {
 			if err != nil {
 				return fmt.Errorf("actor not found: %w", err)
 			}
-			actorID = actor.ID
+			actorID = actor.ID()
 		}
 		resourceType, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{
 			AppID: *appID, Key: *key, Description: *description, ActorUserID: actorID,
@@ -640,7 +640,7 @@ func registerPermission(args []string) error {
 			if err != nil {
 				return fmt.Errorf("actor not found: %w", err)
 			}
-			actorID = actor.ID
+			actorID = actor.ID()
 		}
 		permission, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{
 			AppID: *appID, ResourceKey: *resourceKey, Action: *action, Description: *description, ActorUserID: actorID,
@@ -764,7 +764,7 @@ func createAppSecret(args []string) error {
 			if err != nil {
 				return fmt.Errorf("actor not found: %w", err)
 			}
-			actorID = actor.ID
+			actorID = actor.ID()
 		}
 		created, err := app.Apps.CreateSecret(ctx, *appID, actorID)
 		if err != nil {
@@ -817,7 +817,7 @@ func retireAppSecret(args []string) error {
 			if err != nil {
 				return fmt.Errorf("actor not found: %w", err)
 			}
-			actorID = actor.ID
+			actorID = actor.ID()
 		}
 		if err := app.Apps.RetireSecret(ctx, *appID, *secretID, actorID); err != nil {
 			return err
@@ -845,7 +845,7 @@ func revokeAppSecret(args []string) error {
 			if err != nil {
 				return fmt.Errorf("actor not found: %w", err)
 			}
-			actorID = actor.ID
+			actorID = actor.ID()
 		}
 		if err := app.Apps.RevokeSecret(ctx, *appID, *secretID, actorID); err != nil {
 			return err

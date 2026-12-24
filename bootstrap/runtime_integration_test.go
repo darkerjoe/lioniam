@@ -75,16 +75,16 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("create tenant B: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), member.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), member.ID(), now); err != nil {
 		t.Fatalf("join member: %v", err)
 	}
-	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), tenantAdmin.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), tenantAdmin.ID(), now); err != nil {
 		t.Fatalf("join tenant admin: %v", err)
 	}
-	if err := app.Authz.AssignRoleByCode(ctx, tenantA.ID(), tenantAdmin.ID, "tenant_admin", ""); err != nil {
+	if err := app.Authz.AssignRoleByCode(ctx, tenantA.ID(), tenantAdmin.ID(), "tenant_admin", ""); err != nil {
 		t.Fatalf("assign tenant admin role: %v", err)
 	}
-	if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, platformAdmin.ID, ""); err != nil {
+	if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, platformAdmin.ID(), ""); err != nil {
 		t.Fatalf("grant platform admin: %v", err)
 	}
 
@@ -120,9 +120,9 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 
 	verifier := "runtime-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
-	memberToken := issueUserAccessToken(t, app, member.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
-	adminToken := issueUserAccessToken(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
-	platformToken := issueUserAccessToken(t, app, platformAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
+	memberToken := issueUserAccessToken(t, app, member.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier)
+	adminToken := issueUserAccessToken(t, app, tenantAdmin.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier)
+	platformToken := issueUserAccessToken(t, app, platformAdmin.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier)
 	serviceToken, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
 		GrantType: "client_credentials", ClientID: serviceApp.AppID(), ClientSecret: serviceSecret,
 		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
@@ -131,9 +131,9 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("issue service token: %v", err)
 	}
 	serviceAccessToken := serviceToken.AccessToken
-	memberAdminToken := issueUserAccessTokenWithScope(t, app, member.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
-	tenantAdminAdminToken := issueUserAccessTokenWithScope(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
-	platformAdminAdminToken := issueUserAccessTokenWithScope(t, app, platformAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
+	memberAdminToken := issueUserAccessTokenWithScope(t, app, member.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
+	tenantAdminAdminToken := issueUserAccessTokenWithScope(t, app, tenantAdmin.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
+	platformAdminAdminToken := issueUserAccessTokenWithScope(t, app, platformAdmin.Email(), "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
 
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
@@ -319,7 +319,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	bindingsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID() + "/role-bindings"
 	status, payload = apiJSON(t, http.MethodPost, bindingsURL, tenantAdminAdminToken, map[string]any{
-		"subject_type": "user", "subject_id": member.ID, "role_id": customRoleID,
+		"subject_type": "user", "subject_id": member.ID(), "role_id": customRoleID,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create role binding status = %d payload=%v", status, payload)
@@ -335,7 +335,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != true || dataObject(t, payload)["reason"] != "role_permission" {
 		t.Fatalf("custom role permission should allow: status=%d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodGet, bindingsURL+"?subject_id="+url.QueryEscape(member.ID), tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, bindingsURL+"?subject_id="+url.QueryEscape(member.ID()), tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list role bindings status = %d payload=%v", status, payload)
 	}
@@ -380,7 +380,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
 		"tenant_id": tenantA.ID(), "resource_type": resourceType, "resource_id": "widget-1",
-		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+		"subject_type": "user", "subject_id": member.ID(), "permission_key": permissionKey,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create grant status = %d payload=%v", status, payload)
@@ -418,7 +418,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
 		"tenant_id": tenantA.ID(), "resource_type": resourceType, "resource_id": "widget-1",
-		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+		"subject_type": "user", "subject_id": member.ID(), "permission_key": permissionKey,
 	})
 	if status != http.StatusConflict {
 		t.Fatalf("duplicate grant status = %d payload=%v", status, payload)
@@ -440,14 +440,14 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	adminGrantsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID() + "/grants"
 	status, payload = apiJSON(t, http.MethodPost, adminGrantsURL, tenantAdminAdminToken, map[string]any{
 		"resource_type": resourceType, "resource_id": "widget-2", "subject_type": "user",
-		"subject_id": member.ID, "permission_key": permissionKey,
+		"subject_id": member.ID(), "permission_key": permissionKey,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("admin create grant status = %d payload=%v", status, payload)
 	}
 	adminGrant := dataObject(t, payload)
 	adminGrantID, _ := adminGrant["id"].(string)
-	if adminGrantID == "" || adminGrant["granted_by_user_id"] != tenantAdmin.ID {
+	if adminGrantID == "" || adminGrant["granted_by_user_id"] != tenantAdmin.ID() {
 		t.Fatalf("unexpected admin grant: %+v", adminGrant)
 	}
 	status, payload = apiJSON(t, http.MethodGet, adminGrantsURL, tenantAdminAdminToken, nil)
@@ -459,7 +459,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	status, _ = apiJSON(t, http.MethodPost, adminGrantsURL, memberAdminToken, map[string]any{
 		"resource_type": resourceType, "resource_id": "widget-3", "subject_type": "user",
-		"subject_id": member.ID, "permission_key": permissionKey,
+		"subject_id": member.ID(), "permission_key": permissionKey,
 	})
 	if status != http.StatusForbidden {
 		t.Fatalf("non-admin create grant status = %d, want 403", status)
@@ -481,13 +481,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	status, _ = apiJSON(t, http.MethodPost, tenantBBase+"/grants", tenantAdminAdminToken, map[string]any{
 		"resource_type": resourceType, "resource_id": "cross-tenant", "subject_type": "user",
-		"subject_id": member.ID, "permission_key": permissionKey,
+		"subject_id": member.ID(), "permission_key": permissionKey,
 	})
 	if status != http.StatusForbidden {
 		t.Fatalf("cross-tenant grant create status = %d, want 403", status)
 	}
 	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/platform-admins", tenantAdminAdminToken, map[string]any{
-		"user_id": member.ID,
+		"user_id": member.ID(),
 	})
 	if status != http.StatusForbidden {
 		t.Fatalf("tenant admin grant platform admin status = %d, want 403", status)
@@ -513,7 +513,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 			defer wg.Done()
 			body, err := json.Marshal(map[string]any{
 				"resource_type": resourceType, "resource_id": fmt.Sprintf("concurrent-%d", index),
-				"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
+				"subject_type": "user", "subject_id": member.ID(), "permission_key": permissionKey,
 			})
 			if err != nil {
 				failureMu.Lock()
@@ -783,15 +783,15 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("tenant admin platform admin list status = %d, want 403", status)
 	}
-	status, payload = apiJSON(t, http.MethodPost, platformAdminsURL, platformAdminAdminToken, map[string]any{"user_id": member.ID})
-	if status != http.StatusOK || dataObject(t, payload)["user_id"] != member.ID {
+	status, payload = apiJSON(t, http.MethodPost, platformAdminsURL, platformAdminAdminToken, map[string]any{"user_id": member.ID()})
+	if status != http.StatusOK || dataObject(t, payload)["user_id"] != member.ID() {
 		t.Fatalf("grant platform admin status = %d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/me", memberAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["platform_admin"] != true {
 		t.Fatalf("new platform admin me status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodDelete, platformAdminsURL+"/"+member.ID, platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodDelete, platformAdminsURL+"/"+member.ID(), platformAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revoke platform admin status = %d payload=%v", status, payload)
 	}
@@ -872,7 +872,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 
 	// User administration.
 	usersURL := server.URL + "/v1/admin/users"
-	status, payload = apiJSON(t, http.MethodGet, usersURL+"?query="+url.QueryEscape(member.Email), platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, usersURL+"?query="+url.QueryEscape(member.Email()), platformAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("user list status = %d payload=%v", status, payload)
 	}
@@ -883,11 +883,11 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("tenant admin user list status = %d, want 403", status)
 	}
-	status, payload = apiJSON(t, http.MethodGet, usersURL+"/"+member.ID, platformAdminAdminToken, nil)
-	if status != http.StatusOK || dataObject(t, payload)["email"] != member.Email {
+	status, payload = apiJSON(t, http.MethodGet, usersURL+"/"+member.ID(), platformAdminAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["email"] != member.Email() {
 		t.Fatalf("user detail status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID, platformAdminAdminToken, map[string]any{
+	status, payload = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID(), platformAdminAdminToken, map[string]any{
 		"display_name": "Member Updated", "locale": "en-US", "timezone": "UTC",
 		"profile_claims": map[string]any{"given_name": "Member", "preferred_username": "member-" + suffix},
 	})
@@ -896,20 +896,20 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || updatedMember["display_name"] != "Member Updated" || updatedMember["locale"] != "en-US" || !ok || updatedProfile["given_name"] != "Member" {
 		t.Fatalf("update user profile status = %d payload=%v", status, payload)
 	}
-	status, _ = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID, platformAdminAdminToken, map[string]any{
+	status, _ = apiJSON(t, http.MethodPatch, usersURL+"/"+member.ID(), platformAdminAdminToken, map[string]any{
 		"profile_claims": map[string]any{"roles": []string{"admin"}},
 	})
 	if status != http.StatusBadRequest {
 		t.Fatalf("unsupported profile claim status = %d, want 400", status)
 	}
-	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+member.ID+"/disable", platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+member.ID()+"/disable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
 		t.Fatalf("disable user status = %d payload=%v", status, payload)
 	}
 	if _, err := app.OAuthSvc.VerifyAccessToken(ctx, memberToken); err == nil {
 		t.Fatal("disabled user's access token should be invalid")
 	}
-	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+member.ID+"/enable", platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+member.ID()+"/enable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
 		t.Fatalf("enable user status = %d payload=%v", status, payload)
 	}
@@ -920,15 +920,15 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create throwaway user: %v", err)
 	}
-	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID+"/disable", platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID()+"/disable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
 		t.Fatalf("disable throwaway user status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID+"/enable", platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID()+"/enable", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
 		t.Fatalf("enable throwaway user status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID+"/delete", platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodPost, usersURL+"/"+throwaway.ID()+"/delete", platformAdminAdminToken, nil)
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "pending_deletion" {
 		t.Fatalf("delete user status = %d payload=%v", status, payload)
 	}
@@ -987,12 +987,12 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	membersURL := tenantsURL + "/" + tenantB.ID() + "/members"
 	status, payload = apiJSON(t, http.MethodPost, membersURL, platformAdminAdminToken, map[string]any{
-		"user_id": memberCandidate.ID, "role_ids": []string{tenantBRoleID},
+		"user_id": memberCandidate.ID(), "role_ids": []string{tenantBRoleID},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("add member status = %d payload=%v", status, payload)
 	}
-	if dataObject(t, payload)["user_id"] != memberCandidate.ID {
+	if dataObject(t, payload)["user_id"] != memberCandidate.ID() {
 		t.Fatalf("unexpected added member: %+v", payload)
 	}
 	status, payload = apiJSON(t, http.MethodGet, membersURL+"?size=100", platformAdminAdminToken, nil)
@@ -1002,7 +1002,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if items, ok := payload["data"].([]any); !ok || len(items) == 0 {
 		t.Fatalf("member list empty: %+v", payload)
 	}
-	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, map[string]any{
+	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID(), platformAdminAdminToken, map[string]any{
 		"status": "disabled", "role_ids": []string{tenantBMemberRoleID},
 	})
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
@@ -1010,27 +1010,27 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	var tenantAdminBindings, memberBindings int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
-		tenantB.ID(), memberCandidate.ID, tenantBRoleID).Scan(&tenantAdminBindings); err != nil {
+		tenantB.ID(), memberCandidate.ID(), tenantBRoleID).Scan(&tenantAdminBindings); err != nil {
 		t.Fatalf("count old bindings: %v", err)
 	}
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
-		tenantB.ID(), memberCandidate.ID, tenantBMemberRoleID).Scan(&memberBindings); err != nil {
+		tenantB.ID(), memberCandidate.ID(), tenantBMemberRoleID).Scan(&memberBindings); err != nil {
 		t.Fatalf("count member bindings: %v", err)
 	}
 	if tenantAdminBindings != 0 || memberBindings != 1 {
 		t.Fatalf("role replacement mismatch: old=%d member=%d", tenantAdminBindings, memberBindings)
 	}
-	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, map[string]any{"status": "active"})
+	status, payload = apiJSON(t, http.MethodPatch, membersURL+"/"+memberCandidate.ID(), platformAdminAdminToken, map[string]any{"status": "active"})
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "active" {
 		t.Fatalf("re-enable member status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodDelete, membersURL+"/"+memberCandidate.ID, platformAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodDelete, membersURL+"/"+memberCandidate.ID(), platformAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("remove member status = %d payload=%v", status, payload)
 	}
 	var remainingBindings int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid`,
-		tenantB.ID(), memberCandidate.ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
+		tenantB.ID(), memberCandidate.ID()).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
 		t.Fatalf("remaining member bindings = %d err=%v", remainingBindings, err)
 	}
 
@@ -1074,7 +1074,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("count platform admins: %v", err)
 	}
 	if platformAdminCount == 1 {
-		if err := app.Authz.RevokePlatformAdmin(ctx, platformAdmin.ID, platformAdmin.ID); err == nil {
+		if err := app.Authz.RevokePlatformAdmin(ctx, platformAdmin.ID(), platformAdmin.ID()); err == nil {
 			t.Fatal("removing the last platform administrator should fail")
 		}
 	}

@@ -423,17 +423,17 @@ func hasScope(scope, wanted string) bool {
 }
 
 func userResponse(user identitydomain.User) map[string]any {
-	profileClaims, err := json.Marshal(user.ProfileClaims)
+	profileClaims, err := json.Marshal(user.ProfileClaims())
 	if err != nil {
 		profileClaims = []byte(`{}`)
 	}
 	return map[string]any{
-		"id": user.ID, "email": user.Email, "email_verified": user.EmailVerifiedAt != nil,
-		"email_verified_at": user.EmailVerifiedAt, "display_name": user.DisplayName,
+		"id": user.ID(), "email": user.Email(), "email_verified": user.EmailVerifiedAt() != nil,
+		"email_verified_at": user.EmailVerifiedAt(), "display_name": user.DisplayName(),
 		"profile_claims": json.RawMessage(profileClaims),
-		"locale":         nullable(user.Locale), "timezone": nullable(user.Timezone), "status": user.Status,
-		"last_login_at": user.LastLoginAt, "created_at": user.CreatedAt, "updated_at": user.UpdatedAt,
-		"disabled_at": user.DisabledAt, "deleted_at": user.DeletedAt,
+		"locale":         nullable(user.Locale()), "timezone": nullable(user.Timezone()), "status": user.Status(),
+		"last_login_at": user.LastLoginAt(), "created_at": user.CreatedAt(), "updated_at": user.UpdatedAt(),
+		"disabled_at": user.DisabledAt(), "deleted_at": user.DeletedAt(),
 	}
 }
 

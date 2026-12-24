@@ -155,27 +155,27 @@ func essentialProfileClaimError(target, claim string) error {
 func profileClaimValue(user identitydomain.User, claim string) (any, bool) {
 	switch claim {
 	case "name":
-		if user.DisplayName == "" {
+		if user.DisplayName() == "" {
 			return nil, false
 		}
-		return user.DisplayName, true
+		return user.DisplayName(), true
 	case "locale":
-		if user.Locale == "" {
+		if user.Locale() == "" {
 			return nil, false
 		}
-		return user.Locale, true
+		return user.Locale(), true
 	case "zoneinfo":
-		if user.Timezone == "" {
+		if user.Timezone() == "" {
 			return nil, false
 		}
-		return user.Timezone, true
+		return user.Timezone(), true
 	case "updated_at":
-		if user.UpdatedAt.IsZero() {
+		if user.UpdatedAt().IsZero() {
 			return nil, false
 		}
-		return user.UpdatedAt.Unix(), true
+		return user.UpdatedAt().Unix(), true
 	}
-	if value, ok := user.ProfileClaims.Value(claim); ok {
+	if value, ok := user.ProfileClaims().Value(claim); ok {
 		return value, true
 	}
 	return nil, false

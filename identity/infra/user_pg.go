@@ -37,12 +37,13 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore {
 const userColumns = `id::text, email, email_verified_at, display_name, COALESCE(profile_claims, '{}'::jsonb)::text, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
 
 func scanUser(row pgx.Row) (domain.User, error) {
-	var user domain.User
+	var id, email, displayName, locale, timezone, status string
+	var emailVerifiedAt, lastLoginAt, disabledAt, deletedAt *time.Time
 	var profileClaimsRaw []byte
+	var createdAt, updatedAt time.Time
 	err := row.Scan(
-		&user.ID, &user.Email, &user.EmailVerifiedAt, &user.DisplayName,
-		&profileClaimsRaw, &user.Locale, &user.Timezone, &user.Status, &user.LastLoginAt,
-		&user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &user.DeletedAt,
+		&id, &email, &emailVerifiedAt, &displayName, &profileClaimsRaw, &locale, &timezone, &status,
+		&lastLoginAt, &createdAt, &updatedAt, &disabledAt, &deletedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -54,7 +55,15 @@ func scanUser(row pgx.Row) (domain.User, error) {
 	if err != nil {
 		return domain.User{}, fmt.Errorf("identity user: scan profile claims: %w", err)
 	}
-	user.ProfileClaims = profileClaims
+	user, err := domain.NewUser(domain.NewUserParams{
+		ID: id, Email: email, EmailVerifiedAt: emailVerifiedAt, DisplayName: displayName,
+		ProfileClaims: profileClaims, Locale: locale, Timezone: timezone, Status: domain.UserStatus(status),
+		LastLoginAt: lastLoginAt, CreatedAt: createdAt, UpdatedAt: updatedAt,
+		DisabledAt: disabledAt, DeletedAt: deletedAt,
+	})
+	if err != nil {
+		return domain.User{}, fmt.Errorf("identity user: rebuild: %w", err)
+	}
 	return user, nil
 }
 
@@ -99,7 +108,7 @@ func (s *UserStore) List(ctx context.Context, query, status string, limit, offse
 
 // Create 创建用户。
 func (s *UserStore) Create(ctx context.Context, user domain.User) error {
-	profileClaims, err := json.Marshal(user.ProfileClaims)
+	profileClaims, err := json.Marshal(user.ProfileClaims())
 	if err != nil {
 		return fmt.Errorf("identity user: encode profile claims: %w", err)
 	}
@@ -107,8 +116,8 @@ func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 		id, email, email_verified_at, display_name, locale, timezone, status,
 		last_login_at, created_at, updated_at, disabled_at, deleted_at, profile_claims
 	) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)`,
-		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
-		user.Status, user.LastLoginAt, user.CreatedAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt,
+		user.ID(), user.Email(), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
+		user.Status(), user.LastLoginAt(), user.CreatedAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {
 		return fmt.Errorf("identity user: create: %w", err)
@@ -118,7 +127,7 @@ func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 
 // Update 更新用户可变字段。
 func (s *UserStore) Update(ctx context.Context, user domain.User) error {
-	profileClaims, err := json.Marshal(user.ProfileClaims)
+	profileClaims, err := json.Marshal(user.ProfileClaims())
 	if err != nil {
 		return fmt.Errorf("identity user: encode profile claims: %w", err)
 	}
@@ -127,8 +136,8 @@ func (s *UserStore) Update(ctx context.Context, user domain.User) error {
 		status = $7, last_login_at = $8, updated_at = $9, disabled_at = $10, deleted_at = $11,
 		profile_claims = $12::jsonb
 		WHERE id = $1::uuid`,
-		user.ID, user.Email, user.EmailVerifiedAt, user.DisplayName, nullString(user.Locale), nullString(user.Timezone),
-		user.Status, user.LastLoginAt, user.UpdatedAt, user.DisabledAt, user.DeletedAt,
+		user.ID(), user.Email(), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
+		user.Status(), user.LastLoginAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {
 		return fmt.Errorf("identity user: update: %w", err)

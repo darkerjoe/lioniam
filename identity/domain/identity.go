@@ -15,7 +15,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
+	"github.com/google/uuid"
 )
 
 // UserStatus 是用户生命周期状态。
@@ -59,8 +64,24 @@ const (
 	SubjectUser                TokenSubjectType = "user"
 )
 
-// User 是身份用户。
+// User 是身份用户聚合根。字段保持私有，生命周期转换通过方法完成。
 type User struct {
+	id              string
+	email           string
+	emailVerifiedAt *time.Time
+	displayName     string
+	profileClaims   ProfileClaims
+	locale          string
+	timezone        string
+	status          UserStatus
+	lastLoginAt     *time.Time
+	createdAt       time.Time
+	updatedAt       time.Time
+	disabledAt      *time.Time
+	deletedAt       *time.Time
+}
+
+type NewUserParams struct {
 	ID              string
 	Email           string
 	EmailVerifiedAt *time.Time
@@ -75,6 +96,189 @@ type User struct {
 	DisabledAt      *time.Time
 	DeletedAt       *time.Time
 }
+
+type UserProfileUpdate struct {
+	DisplayName   *string
+	Locale        *string
+	Timezone      *string
+	ProfileClaims *ProfileClaims
+	UpdatedAt     time.Time
+}
+
+func NewUser(params NewUserParams) (User, error) {
+	user := User{
+		id:            strings.TrimSpace(params.ID),
+		email:         strings.TrimSpace(params.Email),
+		displayName:   strings.TrimSpace(params.DisplayName),
+		profileClaims: params.ProfileClaims,
+		locale:        strings.TrimSpace(params.Locale),
+		timezone:      strings.TrimSpace(params.Timezone),
+		status:        params.Status,
+		createdAt:     params.CreatedAt,
+		updatedAt:     params.UpdatedAt,
+	}
+	user.emailVerifiedAt = copyTimePointer(params.EmailVerifiedAt)
+	user.lastLoginAt = copyTimePointer(params.LastLoginAt)
+	user.disabledAt = copyTimePointer(params.DisabledAt)
+	user.deletedAt = copyTimePointer(params.DeletedAt)
+	if err := user.validate(); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
+func copyTimePointer(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
+func (u User) validate() error {
+	if _, err := uuid.Parse(u.id); err != nil {
+		return platformdomain.Validation("id", "identity.user.id.invalid", "user id must be a UUID")
+	}
+	if u.email == "" || !strings.Contains(u.email, "@") {
+		return platformdomain.Validation("email", "identity.user.email.invalid", "user email is invalid")
+	}
+	if count := utf8.RuneCountInString(u.displayName); count < 1 || count > 100 {
+		return platformdomain.Validation("display_name", "identity.user.display_name.invalid", "display name must be 1-100 characters")
+	}
+	if err := u.profileClaims.Validate(); err != nil {
+		return err
+	}
+	switch u.status {
+	case UserPending, UserActive, UserDisabled, UserPendingDeletion, UserDeleted:
+	default:
+		return platformdomain.Validation("status", "identity.user.status.invalid", "invalid user status")
+	}
+	if u.createdAt.IsZero() || u.updatedAt.IsZero() {
+		return platformdomain.Validation("created_at", "identity.user.timestamp.required", "user timestamps are required")
+	}
+	if u.updatedAt.Before(u.createdAt) {
+		return platformdomain.Validation("updated_at", "identity.user.timestamp.invalid", "updated_at must not be before created_at")
+	}
+	return nil
+}
+
+func (u User) UpdateProfile(input UserProfileUpdate) (User, error) {
+	updated := u
+	if input.DisplayName != nil {
+		updated.displayName = strings.TrimSpace(*input.DisplayName)
+	}
+	if input.Locale != nil {
+		updated.locale = strings.TrimSpace(*input.Locale)
+	}
+	if input.Timezone != nil {
+		updated.timezone = strings.TrimSpace(*input.Timezone)
+	}
+	if input.ProfileClaims != nil {
+		updated.profileClaims = *input.ProfileClaims
+	}
+	updated.updatedAt = input.UpdatedAt
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) Disable(now time.Time) (User, error) {
+	if u.status == UserPendingDeletion || u.status == UserDeleted {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user cannot be disabled in the current status", nil)
+	}
+	if u.status != UserActive && u.status != UserPending {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user cannot be disabled", nil)
+	}
+	updated := u
+	updated.status = UserDisabled
+	updated.disabledAt = copyTimePointer(&now)
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) Enable(now time.Time) (User, error) {
+	if u.status == UserPendingDeletion || u.status == UserDeleted {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user cannot be enabled in the current status", nil)
+	}
+	if u.status != UserDisabled {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user is not disabled", nil)
+	}
+	updated := u
+	updated.status = UserActive
+	updated.disabledAt = nil
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) RequestDeletion(now time.Time) (User, error) {
+	if u.status == UserPendingDeletion || u.status == UserDeleted {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user is already pending deletion", nil)
+	}
+	updated := u
+	updated.status = UserPendingDeletion
+	updated.disabledAt = copyTimePointer(&now)
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) Activate(now time.Time) (User, error) {
+	if u.status != UserPending {
+		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user is not pending activation", nil)
+	}
+	updated := u
+	updated.status = UserActive
+	if updated.emailVerifiedAt == nil {
+		updated.emailVerifiedAt = copyTimePointer(&now)
+	}
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) MarkPasswordChanged(now time.Time) (User, error) {
+	updated := u
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) RecordLogin(now time.Time) (User, error) {
+	updated := u
+	updated.lastLoginAt = copyTimePointer(&now)
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+func (u User) ID() string                   { return u.id }
+func (u User) Email() string                { return u.email }
+func (u User) DisplayName() string          { return u.displayName }
+func (u User) ProfileClaims() ProfileClaims { return u.profileClaims }
+func (u User) Locale() string               { return u.locale }
+func (u User) Timezone() string             { return u.timezone }
+func (u User) Status() UserStatus           { return u.status }
+func (u User) CreatedAt() time.Time         { return u.createdAt }
+func (u User) UpdatedAt() time.Time         { return u.updatedAt }
+func (u User) EmailVerifiedAt() *time.Time  { return copyTimePointer(u.emailVerifiedAt) }
+func (u User) LastLoginAt() *time.Time      { return copyTimePointer(u.lastLoginAt) }
+func (u User) DisabledAt() *time.Time       { return copyTimePointer(u.disabledAt) }
+func (u User) DeletedAt() *time.Time        { return copyTimePointer(u.deletedAt) }
 
 // Credential 是密码凭据。
 type Credential struct {

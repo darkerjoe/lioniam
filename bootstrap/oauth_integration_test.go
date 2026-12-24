@@ -189,7 +189,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("ID token validation: %v", err)
 	}
 	idClaims := parsedID.Claims.(jwt.MapClaims)
-	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID() || idClaims["nonce"] != "nonce-it" || idClaims["acr"] != "urn:lioniam:acr:password" {
+	if idClaims["sub"] != user.ID() || idClaims["aud"] != client.AppID() || idClaims["nonce"] != "nonce-it" || idClaims["acr"] != "urn:lioniam:acr:password" {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
 	if _, ok := idClaims["email"]; ok {
@@ -214,7 +214,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("decode introspection: %v", err)
 	}
 	introspectAccess.Body.Close()
-	if !accessInfo.Active || accessInfo.Sub != user.ID || accessInfo.ClientID != client.AppID() || !strings.Contains(accessInfo.Scope, "openid") {
+	if !accessInfo.Active || accessInfo.Sub != user.ID() || accessInfo.ClientID != client.AppID() || !strings.Contains(accessInfo.Scope, "openid") {
 		t.Fatalf("unexpected introspection: %+v", accessInfo)
 	}
 	inactiveIntrospection, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
@@ -247,7 +247,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("decode userinfo: %v", err)
 	}
 	userInfoResponse.Body.Close()
-	if userInfo["sub"] != user.ID || userInfo["email"] != email || userInfo["name"] != "OAuth Test" {
+	if userInfo["sub"] != user.ID() || userInfo["email"] != email || userInfo["name"] != "OAuth Test" {
 		t.Fatalf("unexpected userinfo: %+v", userInfo)
 	}
 	missingUserInfo, err := clientHTTP.Get(server.URL + "/oauth2/userinfo")
@@ -275,19 +275,17 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("decode userinfo POST body: %v", err)
 	}
 	postUserInfoResponse.Body.Close()
-	if postUserInfo["sub"] != user.ID {
+	if postUserInfo["sub"] != user.ID() {
 		t.Fatalf("unexpected userinfo POST body: %+v", postUserInfo)
 	}
 
 	userStore := identityinfra.NewUserStore(app.DB)
-	currentUser, err := userStore.FindByID(ctx, user.ID)
+	currentUser, err := userStore.FindByID(ctx, user.ID())
 	if err != nil {
 		t.Fatalf("find user for verification test: %v", err)
 	}
-	verifiedAt := currentUser.EmailVerifiedAt
-	currentUser.EmailVerifiedAt = nil
-	currentUser.UpdatedAt = time.Now().UTC()
-	if err := userStore.Update(ctx, currentUser); err != nil {
+	verifiedAt := currentUser.EmailVerifiedAt()
+	if _, err := app.DB.Exec(ctx, `UPDATE users SET email_verified_at = NULL, updated_at = $2 WHERE id = $1::uuid`, currentUser.ID(), time.Now().UTC()); err != nil {
 		t.Fatalf("unverify user email: %v", err)
 	}
 	unverifiedUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
@@ -310,9 +308,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	if _, ok := unverifiedUserInfo["email_verified"]; ok {
 		t.Fatalf("unverified userinfo must omit email_verified: %+v", unverifiedUserInfo)
 	}
-	currentUser.EmailVerifiedAt = verifiedAt
-	currentUser.UpdatedAt = time.Now().UTC()
-	if err := userStore.Update(ctx, currentUser); err != nil {
+	if _, err := app.DB.Exec(ctx, `UPDATE users SET email_verified_at = $2, updated_at = $3 WHERE id = $1::uuid`, currentUser.ID(), verifiedAt, time.Now().UTC()); err != nil {
 		t.Fatalf("restore user email verification: %v", err)
 	}
 
@@ -703,7 +699,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("decode no-PKCE userinfo: %v", err)
 	}
 	noPKCEUserInfoResponse.Body.Close()
-	if noPKCEUserInfo["sub"] != user.ID || noPKCEUserInfo["name"] != "OAuth Test" {
+	if noPKCEUserInfo["sub"] != user.ID() || noPKCEUserInfo["name"] != "OAuth Test" {
 		t.Fatalf("unexpected no-PKCE userinfo: %+v", noPKCEUserInfo)
 	}
 	if _, ok := noPKCEUserInfo["email"]; ok {
@@ -808,7 +804,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	profileDisplayName := "OAuth Profile"
 	profileLocale := "en-US"
 	profileTimezone := "UTC"
-	if _, err := app.Auth.UpdateUserProfile(ctx, user.ID, login.User.ID, identityservice.UpdateUserProfileInput{
+	if _, err := app.Auth.UpdateUserProfile(ctx, user.ID(), login.User.ID(), identityservice.UpdateUserProfileInput{
 		DisplayName: &profileDisplayName, Locale: &profileLocale, Timezone: &profileTimezone,
 		ProfileClaims: []byte(`{"given_name":"OAuth","family_name":"Profile","middle_name":"M","nickname":"oauth","preferred_username":"oauth-profile","profile":"https://example.com/profile","picture":"https://example.com/picture.png","website":"https://example.com","gender":"other","birthdate":"2000-01-01"}`),
 	}); err != nil {

@@ -30,10 +30,14 @@ func TestTenancyRepositoryRoundTrip(t *testing.T) {
 	userID := ids.MustNew()
 	slug := "repo-test-" + tenantID
 	users := identityinfra.NewUserStore(pool)
-	if err := users.Create(ctx, identitydomain.User{
+	userRecord, err := identitydomain.NewUser(identitydomain.NewUserParams{
 		ID: userID, Email: slug + "-user@example.com", DisplayName: "Repo User",
 		Status: identitydomain.UserActive, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
+		t.Fatalf("new user: %v", err)
+	}
+	if err := users.Create(ctx, userRecord); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 

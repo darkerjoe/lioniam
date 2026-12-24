@@ -86,7 +86,15 @@ func (f *cacheTestAccess) HasResourceGrant(context.Context, string, string, stri
 func TestAuthorizeBatchCachesWithinOneBatch(t *testing.T) {
 	ctx := context.Background()
 	access := &cacheTestAccess{roleAllowed: true}
-	users := &cacheTestUsers{user: identitydomain.User{ID: cacheTestUser, Status: identitydomain.UserActive}}
+	now := time.Now().UTC()
+	testUser, err := identitydomain.NewUser(identitydomain.NewUserParams{
+		ID: cacheTestUser, Email: cacheTestUser + "@example.com", DisplayName: "Cache User",
+		Status: identitydomain.UserActive, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new cache user: %v", err)
+	}
+	users := &cacheTestUsers{user: testUser}
 	admins := &cacheTestAdmins{}
 	catalog := &cacheTestCatalog{permission: applicationdomain.Permission{ResourceType: "iam.member"}}
 	svc := &Service{opts: AccessOptions{Access: access, Users: users, PlatformAdmins: admins, Catalog: catalog}}
@@ -132,7 +140,15 @@ func TestAuthorizeBatchCachesWithinOneBatch(t *testing.T) {
 func TestAuthorizeBatchCachesResourceGrantWithinOneBatch(t *testing.T) {
 	ctx := context.Background()
 	access := &cacheTestAccess{grantAllowed: true}
-	users := &cacheTestUsers{user: identitydomain.User{ID: cacheTestUser, Status: identitydomain.UserActive}}
+	now := time.Now().UTC()
+	testUser, err := identitydomain.NewUser(identitydomain.NewUserParams{
+		ID: cacheTestUser, Email: cacheTestUser + "@example.com", DisplayName: "Cache User",
+		Status: identitydomain.UserActive, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new cache user: %v", err)
+	}
+	users := &cacheTestUsers{user: testUser}
 	admins := &cacheTestAdmins{}
 	catalog := &cacheTestCatalog{permission: applicationdomain.Permission{ResourceType: "iam.member"}}
 	svc := &Service{opts: AccessOptions{Access: access, Users: users, PlatformAdmins: admins, Catalog: catalog}}

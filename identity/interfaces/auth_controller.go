@@ -255,9 +255,9 @@ func (c *AuthController) write(ctx *mvc.Context, status, code int, message strin
 
 func authUser(user domain.User) map[string]any {
 	return map[string]any{
-		"id":           user.ID,
-		"display_name": user.DisplayName,
-		"email":        user.Email,
+		"id":           user.ID(),
+		"display_name": user.DisplayName(),
+		"email":        user.Email(),
 	}
 }
 
