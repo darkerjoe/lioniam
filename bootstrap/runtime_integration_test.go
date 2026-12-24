@@ -950,12 +950,21 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("tenant admin tenant list status = %d, want 403", status)
 	}
 	status, payload = apiJSON(t, http.MethodPost, tenantsURL, platformAdminAdminToken, map[string]any{
-		"name": "Runtime C", "slug": "runtime-c-" + suffix, "settings": map[string]any{"region": "test"},
+		"name": "Settings Tenant", "slug": "settings-rejected-" + suffix, "settings": map[string]any{"region": "test"},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("tenant settings status = %d payload=%v, want 400", status, payload)
+	}
+	status, payload = apiJSON(t, http.MethodPost, tenantsURL, platformAdminAdminToken, map[string]any{
+		"name": "Runtime C", "slug": "runtime-c-" + suffix,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create tenant status = %d payload=%v", status, payload)
 	}
 	tenantC := dataObject(t, payload)
+	if _, hasSettings := tenantC["settings"]; hasSettings {
+		t.Fatalf("tenant response must not expose settings: %+v", tenantC)
+	}
 	tenantCID, _ := tenantC["id"].(string)
 	if tenantCID == "" || tenantC["status"] != "active" {
 		t.Fatalf("unexpected created tenant: %+v", tenantC)
@@ -969,7 +978,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("cross-tenant detail status = %d, want 403", status)
 	}
 	status, payload = apiJSON(t, http.MethodPatch, tenantsURL+"/"+tenantCID, platformAdminAdminToken, map[string]any{
-		"name": "Runtime C Updated", "status": "disabled", "settings": map[string]any{"region": "test-2"},
+		"name": "Runtime C Updated", "status": "disabled",
 	})
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "disabled" {
 		t.Fatalf("patch tenant status = %d payload=%v", status, payload)

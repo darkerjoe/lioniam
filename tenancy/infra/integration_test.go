@@ -44,7 +44,7 @@ func TestTenancyRepositoryRoundTrip(t *testing.T) {
 	tenantStore := NewTenantStore(pool)
 	tenant, err := domain.NewTenant(domain.NewTenantParams{
 		ID: tenantID, Name: "Repo Tenant", Slug: slug, Status: domain.TenantActive,
-		Settings: domain.TenantSettings{}, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("new tenant: %v", err)

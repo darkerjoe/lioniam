@@ -35,7 +35,6 @@ type TenantForm = {
   name: string;
   slug: string;
   status: 'active' | 'disabled';
-  settings: string;
 };
 
 type TenantModalState = { mode: 'create' | 'edit'; tenant?: Tenant } | null;
@@ -118,7 +117,7 @@ export function Tenants() {
   }, [loadDetail]);
 
   const openCreate = () => {
-    form.setFieldsValue({ name: '', slug: '', status: 'active', settings: '{}' });
+    form.setFieldsValue({ name: '', slug: '', status: 'active' });
     setTenantModal({ mode: 'create' });
   };
 
@@ -127,7 +126,6 @@ export function Tenants() {
       name: tenant.name,
       slug: tenant.slug,
       status: tenant.status === 'disabled' ? 'disabled' : 'active',
-      settings: JSON.stringify(tenant.settings ?? {}, null, 2),
     });
     setTenantModal({ mode: 'edit', tenant });
   };
@@ -137,21 +135,10 @@ export function Tenants() {
       return;
     }
     const values = await form.validateFields();
-    let settings: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(values.settings || '{}');
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('settings must be a JSON object');
-      }
-      settings = parsed as Record<string, unknown>;
-    } catch {
-      form.setFields([{ name: 'settings', errors: ['settings 必须是 JSON 对象'] }]);
-      return;
-    }
     setSubmitting(true);
     try {
       if (tenantModal.mode === 'create') {
-        const created = await createTenant({ name: values.name, slug: values.slug, settings });
+        const created = await createTenant({ name: values.name, slug: values.slug });
         message.success('租户已创建');
         setTenantModal(null);
         setSelectedTenantId(created.id);
@@ -161,7 +148,6 @@ export function Tenants() {
         await updateTenant(tenantModal.tenant.id, {
           name: values.name,
           status: values.status,
-          settings,
         });
         message.success('租户已更新');
         setTenantModal(null);
@@ -312,9 +298,6 @@ export function Tenants() {
             </Descriptions.Item>
             <Descriptions.Item label="创建时间">{formatDateTime(detail.created_at)}</Descriptions.Item>
             <Descriptions.Item label="更新时间">{formatDateTime(detail.updated_at)}</Descriptions.Item>
-            <Descriptions.Item label="设置">
-              <Text code>{JSON.stringify(detail.settings ?? {})}</Text>
-            </Descriptions.Item>
           </Descriptions>
         ) : (
           <Text type="secondary">请选择租户。</Text>
@@ -377,13 +360,6 @@ export function Tenants() {
               />
             </Form.Item>
           ) : null}
-          <Form.Item
-            name="settings"
-            label="设置（JSON 对象）"
-            rules={[{ required: true, message: '请输入 JSON 对象' }]}
-          >
-            <Input.TextArea rows={5} placeholder='{"region":"cn"}' />
-          </Form.Item>
         </Form>
       </Modal>
     </>

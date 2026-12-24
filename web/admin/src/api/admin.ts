@@ -86,7 +86,7 @@ export function listTenants(params: { status?: string } & PageParams): Promise<P
   return apiPage<Tenant>(withQuery('/v1/admin/tenants', params));
 }
 
-export function createTenant(body: { name: string; slug: string; settings?: Record<string, unknown> }) {
+export function createTenant(body: { name: string; slug: string }) {
   return apiRequest<Tenant>('/v1/admin/tenants', { method: 'POST', body: JSON.stringify(body) });
 }
 
@@ -96,7 +96,7 @@ export function getTenant(tenantId: string) {
 
 export function updateTenant(
   tenantId: string,
-  body: { name?: string; settings?: Record<string, unknown>; status?: 'active' | 'disabled' },
+  body: { name?: string; status?: 'active' | 'disabled' },
 ) {
   return apiRequest<Tenant>(`/v1/admin/tenants/${encodeURIComponent(tenantId)}`, {
     method: 'PATCH',

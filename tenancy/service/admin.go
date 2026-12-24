@@ -25,7 +25,6 @@ import (
 
 type UpdateTenantInput struct {
 	Name        *string
-	Settings    *domain.TenantSettings
 	Status      *string
 	ActorUserID string
 }
@@ -60,7 +59,7 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, input Updat
 		if err != nil {
 			return err
 		}
-		update := domain.TenantUpdate{Name: input.Name, Settings: input.Settings, UpdatedAt: now}
+		update := domain.TenantUpdate{Name: input.Name, UpdatedAt: now}
 		if input.Status != nil {
 			status := domain.TenantStatus(*input.Status)
 			update.Status = &status

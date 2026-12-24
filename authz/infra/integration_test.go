@@ -30,7 +30,7 @@ func TestTenantAdminRoleProvisioningAndInvitationBinding(t *testing.T) {
 	tenantID := ids.MustNew()
 	tenant, err := tenancydomain.NewTenant(tenancydomain.NewTenantParams{
 		ID: tenantID, Name: "Role Tenant", Slug: "role-test-" + tenantID, Status: tenancydomain.TenantActive,
-		Settings: tenancydomain.TenantSettings{}, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("new tenant: %v", err)

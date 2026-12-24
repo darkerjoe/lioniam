@@ -117,7 +117,6 @@ func New(opts Options) (*Service, error) {
 type CreateTenantInput struct {
 	Name        string
 	Slug        string
-	Settings    domain.TenantSettings
 	ActorUserID string
 }
 
@@ -130,7 +129,7 @@ func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (do
 	now := s.now()
 	tenant, err := domain.NewTenant(domain.NewTenantParams{
 		ID: id, Name: input.Name, Slug: input.Slug, Status: domain.TenantActive,
-		Settings: input.Settings, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		return domain.Tenant{}, err

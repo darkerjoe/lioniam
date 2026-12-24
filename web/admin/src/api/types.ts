@@ -75,7 +75,6 @@ export type Tenant = {
   name: string;
   slug: string;
   status: TenantStatus;
-  settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

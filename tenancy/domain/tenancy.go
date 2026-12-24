@@ -44,7 +44,6 @@ type Tenant struct {
 	name      string
 	slug      string
 	status    TenantStatus
-	settings  TenantSettings
 	createdAt time.Time
 	updatedAt time.Time
 	deletedAt *time.Time
@@ -55,7 +54,6 @@ type NewTenantParams struct {
 	Name      string
 	Slug      string
 	Status    TenantStatus
-	Settings  TenantSettings
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	DeletedAt *time.Time
@@ -63,7 +61,6 @@ type NewTenantParams struct {
 
 type TenantUpdate struct {
 	Name      *string
-	Settings  *TenantSettings
 	Status    *TenantStatus
 	UpdatedAt time.Time
 }
@@ -73,7 +70,6 @@ func NewTenant(params NewTenantParams) (Tenant, error) {
 		id:        strings.TrimSpace(params.ID),
 		name:      strings.TrimSpace(params.Name),
 		status:    params.Status,
-		settings:  params.Settings.Clone(),
 		createdAt: params.CreatedAt,
 		updatedAt: params.UpdatedAt,
 	}
@@ -124,9 +120,6 @@ func (t Tenant) Update(input TenantUpdate) (Tenant, error) {
 	if input.Name != nil {
 		updated.name = strings.TrimSpace(*input.Name)
 	}
-	if input.Settings != nil {
-		updated.settings = input.Settings.Clone()
-	}
 	if input.Status != nil {
 		if *input.Status != TenantActive && *input.Status != TenantDisabled {
 			return Tenant{}, platformdomain.Validation("status", "tenant.status.invalid", "tenant status must be active or disabled")
@@ -140,13 +133,12 @@ func (t Tenant) Update(input TenantUpdate) (Tenant, error) {
 	return updated, nil
 }
 
-func (t Tenant) ID() string               { return t.id }
-func (t Tenant) Name() string             { return t.name }
-func (t Tenant) Slug() string             { return t.slug }
-func (t Tenant) Status() TenantStatus     { return t.status }
-func (t Tenant) Settings() TenantSettings { return t.settings.Clone() }
-func (t Tenant) CreatedAt() time.Time     { return t.createdAt }
-func (t Tenant) UpdatedAt() time.Time     { return t.updatedAt }
+func (t Tenant) ID() string           { return t.id }
+func (t Tenant) Name() string         { return t.name }
+func (t Tenant) Slug() string         { return t.slug }
+func (t Tenant) Status() TenantStatus { return t.status }
+func (t Tenant) CreatedAt() time.Time { return t.createdAt }
+func (t Tenant) UpdatedAt() time.Time { return t.updatedAt }
 func (t Tenant) DeletedAt() *time.Time {
 	if t.deletedAt == nil {
 		return nil
