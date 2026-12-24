@@ -120,10 +120,11 @@ test('管理后台用户停用与角色、应用、租户页面主流程', async
   await page.getByRole('button', { name: /确\s*定/ }).click();
   await expect.poll(() => disabled).toBe(true);
 
+  const sidebar = page.getByRole('complementary', { name: '主导航' });
   const openMenuItem = async (group: string, item: string) => {
-    const target = page.getByRole('menuitem', { name: item, exact: true });
+    const target = sidebar.getByText(item, { exact: true });
     if (!(await target.isVisible().catch(() => false))) {
-      await page.getByRole('menuitem', { name: group, exact: true }).click();
+      await sidebar.getByText(group, { exact: true }).click();
     }
     await target.click();
   };
