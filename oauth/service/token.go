@@ -86,7 +86,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		}
 		return TokenResponse{}, invalidGrant()
 	}
-	if code.AppID != app.AppID || code.RedirectURI != input.RedirectURI {
+	if code.AppID != app.AppID() || code.RedirectURI != input.RedirectURI {
 		return TokenResponse{}, invalidGrant()
 	}
 	if code.CodeChallenge != "" {
@@ -96,7 +96,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		if code.CodeChallengeMethod != "S256" || crypto.PKCEChallengeS256(input.CodeVerifier) != code.CodeChallenge {
 			return TokenResponse{}, invalidGrant()
 		}
-	} else if app.RequirePKCE {
+	} else if app.RequirePKCE() {
 		return TokenResponse{}, invalidGrant()
 	}
 	user, err := s.opts.Users.FindByID(ctx, code.UserID)
@@ -114,7 +114,7 @@ func (s *OAuthService) grantAuthorizationCode(ctx context.Context, app applicati
 		if s.opts.RefreshTokens == nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "refresh token storage unavailable", Status: http.StatusInternalServerError}
 		}
-		raw, record, err := s.newRefreshToken(app.AppID, user.ID, code.SessionID, code.Scope, code.ID, code.AuthTime, "", now)
+		raw, record, err := s.newRefreshToken(app.AppID(), user.ID, code.SessionID, code.Scope, code.ID, code.AuthTime, "", now)
 		if err != nil {
 			return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 		}
@@ -157,7 +157,7 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 		if err != nil {
 			return invalidGrant()
 		}
-		if token.AppID != app.AppID || token.RevokedAt != nil {
+		if token.AppID != app.AppID() || token.RevokedAt != nil {
 			return invalidGrant()
 		}
 		if token.RotatedAt != nil {
@@ -178,7 +178,7 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 		if err != nil {
 			return err
 		}
-		raw, record, err := s.newRefreshToken(app.AppID, user.ID, token.SessionID, token.Scope, token.CodeID, token.AuthTime, token.FamilyID, now)
+		raw, record, err := s.newRefreshToken(app.AppID(), user.ID, token.SessionID, token.Scope, token.CodeID, token.AuthTime, token.FamilyID, now)
 		if err != nil {
 			return err
 		}
@@ -221,7 +221,7 @@ func (s *OAuthService) grantRefreshToken(ctx context.Context, app applicationdom
 }
 
 func (s *OAuthService) grantClientCredentials(ctx context.Context, app applicationdomain.Application, input TokenInput) (TokenResponse, error) {
-	if app.ClientType != applicationdomain.ClientConfidential || !app.HasGrantType("client_credentials") {
+	if app.ClientType() != applicationdomain.ClientConfidential || !app.HasGrantType("client_credentials") {
 		return TokenResponse{}, &OAuthError{Code: "unauthorized_client", Description: "client is not allowed to use client_credentials", Status: http.StatusBadRequest}
 	}
 	scope := normalizeScope(input.Scope)
@@ -234,7 +234,7 @@ func (s *OAuthService) grantClientCredentials(ctx context.Context, app applicati
 		}
 	}
 	now := s.opts.Clock.Now().UTC()
-	access, err := s.signAccessToken(ctx, app, app.AppID, "service", scope, time.Time{}, "", now)
+	access, err := s.signAccessToken(ctx, app, app.AppID(), "service", scope, time.Time{}, "", now)
 	if err != nil {
 		return TokenResponse{}, &OAuthError{Code: "server_error", Description: "token issuance failed", Status: http.StatusInternalServerError}
 	}
@@ -251,7 +251,7 @@ func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomai
 	claims := jwt.MapClaims{
 		"iss": s.opts.Issuer, "sub": subjectID, "subject_type": subjectType, "aud": s.opts.Audience,
 		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "jti": jti,
-		"client_id": app.AppID, "azp": app.AppID, "scope": scope,
+		"client_id": app.AppID(), "azp": app.AppID(), "scope": scope,
 	}
 	if subjectType == "user" {
 		claims["auth_time"] = authTime.Unix()
@@ -265,7 +265,7 @@ func (s *OAuthService) signAccessToken(ctx context.Context, app applicationdomai
 
 func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Application, user identitydomain.User, scope, nonce string, authTime time.Time, claimsRequestRaw string, now time.Time) (string, error) {
 	claims := jwt.MapClaims{
-		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID,
+		"iss": s.opts.Issuer, "sub": user.ID, "aud": app.AppID(),
 		"exp": now.Add(s.opts.AccessTokenTTL).Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
 		"acr": SupportedACR,
 	}
@@ -276,7 +276,7 @@ func (s *OAuthService) signIDToken(ctx context.Context, app applicationdomain.Ap
 	if err != nil {
 		return "", &OAuthError{Code: "invalid_request", Description: "invalid claims request", Status: http.StatusBadRequest}
 	}
-	policy := app.ParsedClaimPolicy()
+	policy := app.ClaimPolicy()
 	if err := applyProfileClaims("id_token", policy, scope, claimRequest.IDToken, user, claims); err != nil {
 		return "", err
 	}

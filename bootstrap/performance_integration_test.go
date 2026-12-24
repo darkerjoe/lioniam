@@ -151,11 +151,11 @@ func TestTokenIntrospectionPerformanceBaseline(t *testing.T) {
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
 	// 预热一次，避免把首次连接池建立/JWT 签名初始化的抖动计入 p95。
-	warmupToken, err := clientCredentialsToken(server.URL, client.AppID, secret)
+	warmupToken, err := clientCredentialsToken(server.URL, client.AppID(), secret)
 	if err != nil {
 		t.Fatalf("warmup token: %v", err)
 	}
-	if err := introspectToken(server.URL, warmupToken, client.AppID, secret); err != nil {
+	if err := introspectToken(server.URL, warmupToken, client.AppID(), secret); err != nil {
 		t.Fatalf("warmup introspection: %v", err)
 	}
 
@@ -170,14 +170,14 @@ func TestTokenIntrospectionPerformanceBaseline(t *testing.T) {
 		go func() {
 			for iteration := 0; iteration < iterations; iteration++ {
 				start := time.Now()
-				accessToken, err := clientCredentialsToken(server.URL, client.AppID, secret)
+				accessToken, err := clientCredentialsToken(server.URL, client.AppID(), secret)
 				tokenDuration := time.Since(start)
 				if err != nil {
 					results <- result{token: tokenDuration, err: err}
 					continue
 				}
 				start = time.Now()
-				err = introspectToken(server.URL, accessToken, client.AppID, secret)
+				err = introspectToken(server.URL, accessToken, client.AppID(), secret)
 				results <- result{token: tokenDuration, introspect: time.Since(start), err: err}
 			}
 		}()
@@ -484,11 +484,11 @@ func TestTokenIntrospectionSoakBaseline(t *testing.T) {
 	}
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
-	warmup, err := clientCredentialsToken(server.URL, client.AppID, secret)
+	warmup, err := clientCredentialsToken(server.URL, client.AppID(), secret)
 	if err != nil {
 		t.Fatalf("warmup token: %v", err)
 	}
-	if err := introspectToken(server.URL, warmup, client.AppID, secret); err != nil {
+	if err := introspectToken(server.URL, warmup, client.AppID(), secret); err != nil {
 		t.Fatalf("warmup introspection: %v", err)
 	}
 
@@ -507,9 +507,9 @@ func TestTokenIntrospectionSoakBaseline(t *testing.T) {
 			defer wg.Done()
 			for soakCtx.Err() == nil {
 				iterationStart := time.Now()
-				accessToken, err := clientCredentialsToken(server.URL, client.AppID, secret)
+				accessToken, err := clientCredentialsToken(server.URL, client.AppID(), secret)
 				if err == nil {
-					err = introspectToken(server.URL, accessToken, client.AppID, secret)
+					err = introspectToken(server.URL, accessToken, client.AppID(), secret)
 				}
 				duration := time.Since(iterationStart)
 				mu.Lock()

@@ -81,12 +81,11 @@ func parseClaimsRequest(raw string) (claimsRequest, error) {
 	return request, nil
 }
 
-func validateClaimsRequest(raw string, app applicationdomain.Application) error {
+func validateClaimsRequest(raw string, policy applicationdomain.ClaimPolicy) error {
 	request, err := parseClaimsRequest(raw)
 	if err != nil {
 		return err
 	}
-	policy := app.ParsedClaimPolicy()
 	for claim, requirement := range request.UserInfo {
 		if !claimAllowed(policy, "userinfo", claim) && requirement.Essential {
 			return fmt.Errorf("essential userinfo claim %q is not supported for this client", claim)

@@ -76,14 +76,14 @@ func TestOAuthRefreshConcurrencyIntegration(t *testing.T) {
 
 	verifier := "refresh-concurrency-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
 	authParams := url.Values{
-		"response_type": {"code"}, "client_id": {client.AppID}, "redirect_uri": {redirectURI},
+		"response_type": {"code"}, "client_id": {client.AppID()}, "redirect_uri": {redirectURI},
 		"scope": {"openid profile offline_access"}, "state": {"refresh-state"}, "nonce": {"refresh-nonce"},
 		"code_challenge": {crypto.PKCEChallengeS256(verifier)}, "code_challenge_method": {"S256"},
 	}
 	code, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
 	initialForm := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	}
 	initial := postToken(t, clientHTTP, server.URL, initialForm)
 	if initial.RefreshToken == "" {
@@ -97,7 +97,7 @@ func TestOAuthRefreshConcurrencyIntegration(t *testing.T) {
 	}
 	results := make(chan result, workers)
 	refreshForm := url.Values{
-		"grant_type": {"refresh_token"}, "refresh_token": {initial.RefreshToken}, "client_id": {client.AppID},
+		"grant_type": {"refresh_token"}, "refresh_token": {initial.RefreshToken}, "client_id": {client.AppID()},
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {

@@ -52,7 +52,7 @@ func (s *Service) CreateSecret(ctx context.Context, appID, actorUserID string) (
 	if err != nil {
 		return CreatedSecret{}, err
 	}
-	if app.ClientType != domain.ClientConfidential {
+	if app.ClientType() != domain.ClientConfidential {
 		return CreatedSecret{}, fmt.Errorf("public applications do not have app secrets")
 	}
 	raw, prefix, err := crypto.GenerateAppSecret()
@@ -65,7 +65,7 @@ func (s *Service) CreateSecret(ctx context.Context, appID, actorUserID string) (
 	}
 	now := s.now()
 	secret := domain.AppSecret{
-		ID: id, AppID: app.AppID, SecretPrefix: prefix,
+		ID: id, AppID: app.AppID(), SecretPrefix: prefix,
 		SecretHash: crypto.HashAppSecret(raw, s.opts.SecretPepper), Status: domain.SecretActive,
 		CreatedAt: now, CreatedByUserID: actorUserID,
 	}
@@ -76,12 +76,12 @@ func (s *Service) CreateSecret(ctx context.Context, appID, actorUserID string) (
 		if err := s.opts.Secrets.Create(txCtx, secret); err != nil {
 			return err
 		}
-		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID, "secret_prefix": prefix})
+		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "secret_prefix": prefix})
 		if err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			AppID: app.AppID, ActorType: actorType(actorUserID), ActorID: actorUserID,
+			AppID: app.AppID(), ActorType: actorType(actorUserID), ActorID: actorUserID,
 			Action: "application.secret.created", TargetType: "app_secret", TargetID: secret.ID,
 			Result: "success", Metadata: metadata,
 		})

@@ -21,6 +21,7 @@ import (
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
 )
 
@@ -51,11 +52,11 @@ func (s *Service) RegisterResourceType(ctx context.Context, input RegisterResour
 		if err != nil {
 			return err
 		}
-		if app.IsSystem {
+		if app.IsSystem() {
 			return domain.ErrForbidden
 		}
-		if _, err := s.opts.Catalog.FindResourceType(txCtx, app.AppID, input.Key); err == nil {
-			return fmt.Errorf("%w: resource type %s.%s", domain.ErrAlreadyExists, app.Slug, input.Key)
+		if _, err := s.opts.Catalog.FindResourceType(txCtx, app.AppID(), input.Key); err == nil {
+			return platformdomain.Conflict("resource_type", "key", "application.resource_type_exists", fmt.Sprintf("resource type %s.%s already exists", app.Slug(), input.Key), domain.ErrAlreadyExists)
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
@@ -64,17 +65,17 @@ func (s *Service) RegisterResourceType(ctx context.Context, input RegisterResour
 			return err
 		}
 		resourceType := domain.ResourceType{
-			ID: id, AppID: app.AppID, Key: input.Key, Description: input.Description, CreatedAt: s.now(),
+			ID: id, AppID: app.AppID(), Key: input.Key, Description: input.Description, CreatedAt: s.now(),
 		}
 		if err := s.opts.Catalog.CreateResourceType(txCtx, resourceType); err != nil {
 			return err
 		}
-		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID, "key": input.Key})
+		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "key": input.Key})
 		if err != nil {
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			AppID: app.AppID, ActorType: actorType(input.ActorUserID), ActorID: input.ActorUserID,
+			AppID: app.AppID(), ActorType: actorType(input.ActorUserID), ActorID: input.ActorUserID,
 			Action: "application.resource_type.registered", TargetType: "resource_type", TargetID: resourceType.ID,
 			Result: "success", Metadata: metadata,
 		}); err != nil {
@@ -101,20 +102,20 @@ func (s *Service) RegisterPermission(ctx context.Context, input RegisterPermissi
 		if err != nil {
 			return err
 		}
-		if app.IsSystem {
+		if app.IsSystem() {
 			return domain.ErrForbidden
 		}
-		resourceType, err := s.opts.Catalog.FindResourceType(txCtx, app.AppID, input.ResourceKey)
+		resourceType, err := s.opts.Catalog.FindResourceType(txCtx, app.AppID(), input.ResourceKey)
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
-				return fmt.Errorf("%w: resource type %s.%s is not registered", domain.ErrInvalidCatalog, app.Slug, input.ResourceKey)
+				return fmt.Errorf("%w: resource type %s.%s is not registered", domain.ErrInvalidCatalog, app.Slug(), input.ResourceKey)
 			}
 			return err
 		}
-		resourceTypeKey := app.Slug + "." + resourceType.Key
+		resourceTypeKey := app.Slug() + "." + resourceType.Key
 		permissionKey := resourceTypeKey + "." + input.Action
 		if _, err := s.opts.Catalog.FindPermission(txCtx, permissionKey); err == nil {
-			return fmt.Errorf("%w: permission %s", domain.ErrAlreadyExists, permissionKey)
+			return platformdomain.Conflict("permission", "permission_key", "application.permission_exists", fmt.Sprintf("permission %s already exists", permissionKey), domain.ErrAlreadyExists)
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
@@ -123,20 +124,20 @@ func (s *Service) RegisterPermission(ctx context.Context, input RegisterPermissi
 			return err
 		}
 		permission := domain.Permission{
-			ID: id, AppID: app.AppID, PermissionKey: permissionKey, ResourceType: resourceTypeKey,
+			ID: id, AppID: app.AppID(), PermissionKey: permissionKey, ResourceType: resourceTypeKey,
 			Action: input.Action, Description: input.Description, CreatedAt: s.now(),
 		}
 		if err := s.opts.Catalog.CreatePermission(txCtx, permission); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{
-			"app_id": app.AppID, "permission_key": permissionKey, "resource_type": resourceTypeKey, "action": input.Action,
+			"app_id": app.AppID(), "permission_key": permissionKey, "resource_type": resourceTypeKey, "action": input.Action,
 		})
 		if err != nil {
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			AppID: app.AppID, ActorType: actorType(input.ActorUserID), ActorID: input.ActorUserID,
+			AppID: app.AppID(), ActorType: actorType(input.ActorUserID), ActorID: input.ActorUserID,
 			Action: "application.permission.registered", TargetType: "permission", TargetID: permission.ID,
 			Result: "success", Metadata: metadata,
 		}); err != nil {

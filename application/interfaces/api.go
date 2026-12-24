@@ -25,6 +25,7 @@ import (
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/darkerjoe/lioniam/platform/response"
 )
 
@@ -152,12 +153,20 @@ func (a *API) AdminApplicationsCollection(ctx context.Context, invocation core.I
 		if err := decodeRequiredJSON(r, &body); err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 		}
+		claimPolicy, err := applicationdomain.ParseClaimPolicy(body.ClaimPolicy)
+		if err != nil {
+			return a.fail(err), nil
+		}
+		branding, err := applicationdomain.ParseBranding(body.Branding)
+		if err != nil {
+			return a.fail(err), nil
+		}
 		app, secret, err := a.Service.Create(ctx, applicationservice.CreateInput{
 			Name: body.Name, Slug: body.Slug, ClientType: applicationdomain.ClientType(body.ClientType),
 			TokenEndpointAuthMethod: applicationdomain.AuthMethod(body.TokenEndpointAuthMethod),
 			AllowedGrantTypes:       body.AllowedGrantTypes, RedirectURIs: body.RedirectURIs,
 			PostLogoutRedirectURIs: body.PostLogoutRedirectURIs, AllowedScopes: body.AllowedScopes,
-			ClaimPolicy: body.ClaimPolicy, Branding: body.Branding, CreatedByUserID: access.SubjectID,
+			ClaimPolicy: &claimPolicy, Branding: branding, CreatedByUserID: access.SubjectID,
 		})
 		if err != nil {
 			return a.fail(err), nil
@@ -198,10 +207,10 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 		}
 		input := applicationservice.UpdateClientInput{
-			AppID: appID, Name: current.Name, TokenEndpointAuthMethod: current.TokenEndpointAuthMethod,
-			AllowedGrantTypes: current.AllowedGrantTypes, RedirectURIs: current.RedirectURIs,
-			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs, AllowedScopes: current.AllowedScopes,
-			ClaimPolicy: current.ClaimPolicy, Branding: current.Branding,
+			AppID: appID, Name: current.Name(), TokenEndpointAuthMethod: current.TokenEndpointAuthMethod(),
+			AllowedGrantTypes: current.AllowedGrantTypes(), RedirectURIs: current.RedirectURIs(),
+			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs(), AllowedScopes: current.AllowedScopes(),
+			Branding: current.Branding(),
 		}
 		if body.Name != nil {
 			input.Name = *body.Name
@@ -222,10 +231,18 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 			input.AllowedScopes = *body.AllowedScopes
 		}
 		if len(body.ClaimPolicy) > 0 {
-			input.ClaimPolicy = body.ClaimPolicy
+			claimPolicy, err := applicationdomain.ParseClaimPolicy(body.ClaimPolicy)
+			if err != nil {
+				return a.fail(err), nil
+			}
+			input.ClaimPolicy = &claimPolicy
 		}
 		if len(body.Branding) > 0 {
-			input.Branding = body.Branding
+			branding, err := applicationdomain.ParseBranding(body.Branding)
+			if err != nil {
+				return a.fail(err), nil
+			}
+			input.Branding = branding
 		}
 		input.ActorUserID = access.SubjectID
 		app, err := a.Service.UpdateClient(ctx, input)
@@ -394,7 +411,7 @@ func (a *API) AdminPermissionCreate(ctx context.Context, invocation core.Invocat
 	if err := decodeRequiredJSON(r, &body); err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 	}
-	prefix := app.Slug + "."
+	prefix := app.Slug() + "."
 	if !strings.HasPrefix(body.ResourceType, prefix) {
 		return a.fail(applicationdomain.ErrInvalidCatalog), nil
 	}
@@ -526,6 +543,20 @@ var (
 )
 
 func (a *API) fail(err error) core.Reply {
+	if domainErr, ok := platformdomain.As(err); ok {
+		switch domainErr.Kind {
+		case platformdomain.KindValidation:
+			return response.Fail(http.StatusBadRequest, 40000, domainErr.Error())
+		case platformdomain.KindConflict:
+			return response.Fail(http.StatusConflict, 44003, domainErr.Error())
+		case platformdomain.KindNotFound:
+			return response.Fail(http.StatusNotFound, 40400, domainErr.Error())
+		case platformdomain.KindForbidden:
+			return response.Fail(http.StatusForbidden, 40300, domainErr.Error())
+		case platformdomain.KindInvalidState:
+			return response.Fail(http.StatusConflict, 45001, domainErr.Error())
+		}
+	}
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return response.Fail(http.StatusUnauthorized, 40100, "未认证或令牌无效")
@@ -615,32 +646,32 @@ func hasScope(scope, wanted string) bool {
 
 func applicationResponse(app applicationdomain.Application) map[string]any {
 	var clientType any
-	if app.ClientType != "" {
-		clientType = app.ClientType
+	if app.ClientType() != "" {
+		clientType = app.ClientType()
 	}
 	var authMethod any
-	if app.TokenEndpointAuthMethod != "" {
-		authMethod = app.TokenEndpointAuthMethod
+	if app.TokenEndpointAuthMethod() != "" {
+		authMethod = app.TokenEndpointAuthMethod()
 	}
 	var createdBy any
-	if app.CreatedByUserID != "" {
-		createdBy = app.CreatedByUserID
+	if app.CreatedByUserID() != "" {
+		createdBy = app.CreatedByUserID()
 	}
-	branding := app.Branding
-	if len(branding) == 0 {
+	branding, err := json.Marshal(app.Branding())
+	if err != nil {
 		branding = []byte(`{}`)
 	}
-	claimPolicy := app.ClaimPolicy
-	if len(claimPolicy) == 0 {
-		claimPolicy = []byte(applicationdomain.DefaultClaimPolicyJSON)
+	claimPolicy, err := json.Marshal(app.ClaimPolicy())
+	if err != nil {
+		claimPolicy = []byte(`{}`)
 	}
 	return map[string]any{
-		"app_id": app.AppID, "slug": app.Slug, "name": app.Name, "status": app.Status,
-		"is_system": app.IsSystem, "client_type": clientType, "token_endpoint_auth_method": authMethod,
-		"allowed_grant_types": app.AllowedGrantTypes, "redirect_uris": app.RedirectURIs,
-		"post_logout_redirect_uris": app.PostLogoutRedirectURIs, "allowed_scopes": app.AllowedScopes,
+		"app_id": app.AppID(), "slug": app.Slug(), "name": app.Name(), "status": app.Status(),
+		"is_system": app.IsSystem(), "client_type": clientType, "token_endpoint_auth_method": authMethod,
+		"allowed_grant_types": app.AllowedGrantTypes(), "redirect_uris": app.RedirectURIs(),
+		"post_logout_redirect_uris": app.PostLogoutRedirectURIs(), "allowed_scopes": app.AllowedScopes(),
 		"claim_policy": json.RawMessage(claimPolicy), "branding": json.RawMessage(branding), "created_by_user_id": createdBy,
-		"created_at": app.CreatedAt, "updated_at": app.UpdatedAt,
+		"created_at": app.CreatedAt(), "updated_at": app.UpdatedAt(),
 	}
 }
 

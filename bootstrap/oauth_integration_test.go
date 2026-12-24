@@ -77,12 +77,16 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("create public app: %v", err)
 	}
 	requirePKCE := false
+	noPKCEPolicy, err := applicationdomain.ParseClaimPolicy([]byte(`{"id_token":["name"],"userinfo":["name"]}`))
+	if err != nil {
+		t.Fatalf("parse no-PKCE claim policy: %v", err)
+	}
 	noPKCEClient, noPKCESecret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
 		Name: "OAuth IT No PKCE", Slug: "oauth-it-nopkce-" + suffix, ClientType: applicationdomain.ClientConfidential,
 		TokenEndpointAuthMethod: applicationdomain.AuthMethodBasic, RequirePKCE: &requirePKCE,
 		AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{redirectURI},
 		AllowedScopes: []string{"openid", "profile", "email"},
-		ClaimPolicy:   []byte(`{"id_token":["name"],"userinfo":["name"]}`),
+		ClaimPolicy:   &noPKCEPolicy,
 	})
 	if err != nil {
 		t.Fatalf("create no-PKCE app: %v", err)
@@ -93,7 +97,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	verifier := "oauth-it-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
 	challenge := crypto.PKCEChallengeS256(verifier)
 	authParams := url.Values{
-		"response_type": {"code"}, "client_id": {client.AppID}, "redirect_uri": {redirectURI},
+		"response_type": {"code"}, "client_id": {client.AppID()}, "redirect_uri": {redirectURI},
 		"scope": {"openid profile email offline_access iam.runtime"}, "state": {"state-it"}, "nonce": {"nonce-it"},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
@@ -172,7 +176,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	}
 	tokens := postToken(t, clientHTTP, server.URL, form)
 	if tokens.AccessToken == "" || tokens.IDToken == "" || tokens.RefreshToken == "" || tokens.TokenType != "Bearer" {
@@ -185,7 +189,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("ID token validation: %v", err)
 	}
 	idClaims := parsedID.Claims.(jwt.MapClaims)
-	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID || idClaims["nonce"] != "nonce-it" || idClaims["acr"] != "urn:lioniam:acr:password" {
+	if idClaims["sub"] != user.ID || idClaims["aud"] != client.AppID() || idClaims["nonce"] != "nonce-it" || idClaims["acr"] != "urn:lioniam:acr:password" {
 		t.Fatalf("unexpected ID token claims: %+v", idClaims)
 	}
 	if _, ok := idClaims["email"]; ok {
@@ -195,7 +199,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("ID token must not contain email_verified by default: %+v", idClaims)
 	}
 	introspectAccess, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
-		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
+		"token": {tokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID()},
 	})
 	if err != nil || introspectAccess.StatusCode != http.StatusOK {
 		t.Fatalf("introspect access token: %v status=%v", err, introspectAccess.StatusCode)
@@ -210,11 +214,11 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("decode introspection: %v", err)
 	}
 	introspectAccess.Body.Close()
-	if !accessInfo.Active || accessInfo.Sub != user.ID || accessInfo.ClientID != client.AppID || !strings.Contains(accessInfo.Scope, "openid") {
+	if !accessInfo.Active || accessInfo.Sub != user.ID || accessInfo.ClientID != client.AppID() || !strings.Contains(accessInfo.Scope, "openid") {
 		t.Fatalf("unexpected introspection: %+v", accessInfo)
 	}
 	inactiveIntrospection, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
-		"token": {"not-a-token"}, "client_id": {client.AppID},
+		"token": {"not-a-token"}, "client_id": {client.AppID()},
 	})
 	if err != nil || inactiveIntrospection.StatusCode != http.StatusOK {
 		t.Fatalf("introspect invalid token: %v status=%v", err, inactiveIntrospection.StatusCode)
@@ -312,7 +316,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("restore user email verification: %v", err)
 	}
 
-	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID}}
+	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {client.AppID()}}
 	refreshed := postToken(t, clientHTTP, server.URL, refreshForm)
 	if refreshed.AccessToken == "" || refreshed.RefreshToken == "" || refreshed.RefreshToken == tokens.RefreshToken {
 		t.Fatalf("unexpected refreshed tokens")
@@ -329,7 +333,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatal("refresh reuse should return invalid_grant")
 	}
 	revokedRefresh, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
-		"token": {refreshed.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID},
+		"token": {refreshed.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID()},
 	})
 	if err != nil || revokedRefresh.StatusCode != http.StatusOK {
 		t.Fatalf("introspect revoked refresh: %v status=%v", err, revokedRefresh.StatusCode)
@@ -360,17 +364,17 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	secondTokens := postToken(t, clientHTTP, server.URL, url.Values{
 		"grant_type": {"authorization_code"}, "code": {secondCallback.Query().Get("code")}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	revokeResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/revoke", url.Values{
-		"token": {secondTokens.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID},
+		"token": {secondTokens.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {client.AppID()},
 	})
 	if err != nil || revokeResponse.StatusCode != http.StatusOK {
 		t.Fatalf("revoke refresh: %v status=%v", err, revokeResponse.StatusCode)
 	}
 	revokeResponse.Body.Close()
 	secondRefresh, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
-		"grant_type": {"refresh_token"}, "refresh_token": {secondTokens.RefreshToken}, "client_id": {client.AppID},
+		"grant_type": {"refresh_token"}, "refresh_token": {secondTokens.RefreshToken}, "client_id": {client.AppID()},
 	})
 	if err != nil {
 		t.Fatalf("refresh after revoke: %v", err)
@@ -386,14 +390,14 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	reuseTokens := postToken(t, clientHTTP, server.URL, url.Values{
 		"grant_type": {"authorization_code"}, "code": {reuseCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	if reuseTokens.AccessToken == "" || reuseTokens.RefreshToken == "" {
 		t.Fatalf("code reuse setup tokens invalid: %+v", reuseTokens)
 	}
 	reuseTokenResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
 		"grant_type": {"authorization_code"}, "code": {reuseCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	if err != nil {
 		t.Fatalf("authorization code reuse request: %v", err)
@@ -403,7 +407,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("authorization code reuse should return invalid_grant, status=%d", reuseTokenResponse.StatusCode)
 	}
 	reuseIntrospection, err := clientHTTP.PostForm(server.URL+"/oauth2/introspect", url.Values{
-		"token": {reuseTokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID},
+		"token": {reuseTokens.AccessToken}, "token_type_hint": {"access_token"}, "client_id": {client.AppID()},
 	})
 	if err != nil || reuseIntrospection.StatusCode != http.StatusOK {
 		t.Fatalf("introspect reused-code access token: %v status=%v", err, reuseIntrospection.StatusCode)
@@ -429,7 +433,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	reuseUserInfoResponse.Body.Close()
 	reuseRefreshResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
-		"grant_type": {"refresh_token"}, "refresh_token": {reuseTokens.RefreshToken}, "client_id": {client.AppID},
+		"grant_type": {"refresh_token"}, "refresh_token": {reuseTokens.RefreshToken}, "client_id": {client.AppID()},
 	})
 	if err != nil {
 		t.Fatalf("refresh after code reuse: %v", err)
@@ -448,7 +452,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("create confidential app: %v", err)
 	}
 	cc := postToken(t, clientHTTP, server.URL, url.Values{
-		"grant_type": {"client_credentials"}, "client_id": {confidential.AppID},
+		"grant_type": {"client_credentials"}, "client_id": {confidential.AppID()},
 		"client_secret": {secret}, "scope": {"iam.runtime"},
 	})
 	ccParsed, err := jwt.Parse(cc.AccessToken, func(token *jwt.Token) (any, error) {
@@ -458,11 +462,11 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("client credentials token validation: %v", err)
 	}
 	ccClaims := ccParsed.Claims.(jwt.MapClaims)
-	if ccClaims["sub"] != confidential.AppID || ccClaims["subject_type"] != "service" || cc.RefreshToken != "" || cc.IDToken != "" {
+	if ccClaims["sub"] != confidential.AppID() || ccClaims["subject_type"] != "service" || cc.RefreshToken != "" || cc.IDToken != "" {
 		t.Fatalf("unexpected client credentials claims/tokens: %+v %+v", ccClaims, cc)
 	}
 	badSecretResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
-		"grant_type": {"client_credentials"}, "client_id": {confidential.AppID},
+		"grant_type": {"client_credentials"}, "client_id": {confidential.AppID()},
 		"client_secret": {"wrong-secret"}, "scope": {"iam.runtime"},
 	})
 	if err != nil || badSecretResponse.StatusCode != http.StatusUnauthorized {
@@ -506,7 +510,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("build basic token request: %v", err)
 	}
 	basicReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	basicReq.SetBasicAuth(basicClient.AppID, basicSecret)
+	basicReq.SetBasicAuth(basicClient.AppID(), basicSecret)
 	basicResp, err := clientHTTP.Do(basicReq)
 	if err != nil || basicResp.StatusCode != http.StatusOK {
 		t.Fatalf("basic client credentials: %v status=%v", err, basicResp.StatusCode)
@@ -521,7 +525,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("build bad basic token request: %v", err)
 	}
 	badBasicReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	badBasicReq.SetBasicAuth(basicClient.AppID, "wrong-secret")
+	badBasicReq.SetBasicAuth(basicClient.AppID(), "wrong-secret")
 	badBasicResp, err := clientHTTP.Do(badBasicReq)
 	if err != nil {
 		t.Fatalf("bad basic token request: %v", err)
@@ -534,7 +538,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 
 	unsupportedGrant, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
-		"grant_type": {"password"}, "client_id": {client.AppID},
+		"grant_type": {"password"}, "client_id": {client.AppID()},
 		"username": {email}, "password": {"valid password 123"},
 	})
 	if err != nil {
@@ -584,7 +588,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	secondLoginTokens := postToken(t, clientHTTP, server.URL, url.Values{
 		"grant_type": {"authorization_code"}, "code": {promptNoneWithSessionCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	secondLoginID, err := jwt.Parse(secondLoginTokens.IDToken, func(token *jwt.Token) (any, error) {
 		return testPublicKey(t, keyPath), nil
@@ -642,7 +646,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 
 	noPKCEParams := cloneValues(authParams)
-	noPKCEParams.Set("client_id", noPKCEClient.AppID)
+	noPKCEParams.Set("client_id", noPKCEClient.AppID())
 	noPKCEParams.Set("scope", "openid profile email")
 	noPKCEParams.Del("code_challenge")
 	noPKCEParams.Del("code_challenge_method")
@@ -659,7 +663,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 		t.Fatalf("build no-PKCE token request: %v", err)
 	}
 	noPKCERequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	noPKCERequest.SetBasicAuth(noPKCEClient.AppID, noPKCESecret)
+	noPKCERequest.SetBasicAuth(noPKCEClient.AppID(), noPKCESecret)
 	noPKCETokenResponse, err := clientHTTP.Do(noPKCERequest)
 	if err != nil {
 		t.Fatalf("no-PKCE token request: %v", err)
@@ -712,7 +716,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	claimsCode, _ := authorizeCode(t, server.URL, clientHTTP, claimsAuthParams, login.SessionToken)
 	claimsTokens := postToken(t, clientHTTP, server.URL, url.Values{
 		"grant_type": {"authorization_code"}, "code": {claimsCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	if claimsTokens.IDToken == "" {
 		t.Fatal("claims request flow should issue an ID token")
@@ -768,7 +772,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	badVerifierCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
 	badVerifierForm := url.Values{
 		"grant_type": {"authorization_code"}, "code": {badVerifierCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier + "-wrong"},
+		"client_id": {client.AppID()}, "code_verifier": {verifier + "-wrong"},
 	}
 	badVerifierResponse, err := clientHTTP.PostForm(server.URL+"/oauth2/token", badVerifierForm)
 	if err != nil {
@@ -779,7 +783,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 	replayedAfterFailure, err := clientHTTP.PostForm(server.URL+"/oauth2/token", url.Values{
 		"grant_type": {"authorization_code"}, "code": {badVerifierCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	if err != nil {
 		t.Fatalf("replay after PKCE failure: %v", err)
@@ -791,7 +795,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	badRedirectCode, _ := authorizeCode(t, server.URL, clientHTTP, authParams, login.SessionToken)
 	badRedirectForm := url.Values{
 		"grant_type": {"authorization_code"}, "code": {badRedirectCode}, "redirect_uri": {"https://evil.example.com/callback"},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	}
 	badRedirectToken, err := clientHTTP.PostForm(server.URL+"/oauth2/token", badRedirectForm)
 	if err != nil {
@@ -815,7 +819,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	profileCode, _ := authorizeCode(t, server.URL, clientHTTP, profileParams, login.SessionToken)
 	profileTokens := postToken(t, clientHTTP, server.URL, url.Values{
 		"grant_type": {"authorization_code"}, "code": {profileCode}, "redirect_uri": {redirectURI},
-		"client_id": {client.AppID}, "code_verifier": {verifier},
+		"client_id": {client.AppID()}, "code_verifier": {verifier},
 	})
 	profileUserInfoRequest, err := http.NewRequest(http.MethodGet, server.URL+"/oauth2/userinfo", nil)
 	if err != nil {
@@ -847,7 +851,7 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 	}
 
 	logoutURL := server.URL + "/oauth2/logout?" + url.Values{
-		"client_id": {client.AppID}, "post_logout_redirect_uri": {"https://client.example.com/logout"}, "state": {"logout-it"},
+		"client_id": {client.AppID()}, "post_logout_redirect_uri": {"https://client.example.com/logout"}, "state": {"logout-it"},
 	}.Encode()
 	logoutRequest, err := http.NewRequest(http.MethodGet, logoutURL, nil)
 	if err != nil {

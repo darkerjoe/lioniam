@@ -13,11 +13,8 @@ package domain
 
 import (
 	"context"
-	"errors"
 	"time"
 )
-
-var ErrRequestNotFound = errors.New("application request: not found")
 
 type RequestStatus string
 

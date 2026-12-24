@@ -92,22 +92,22 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApproveRequest: %v", err)
 	}
-	if approved.App.ClientType != applicationdomain.ClientConfidential || approved.App.TokenEndpointAuthMethod != applicationdomain.AuthMethodBasic ||
-		approved.App.CreatedByUserID != reviewer.ID || approved.Secret == "" {
+	if approved.App.ClientType() != applicationdomain.ClientConfidential || approved.App.TokenEndpointAuthMethod() != applicationdomain.AuthMethodBasic ||
+		approved.App.CreatedByUserID() != reviewer.ID || approved.Secret == "" {
 		t.Fatalf("unexpected approved app: %+v secret_empty=%v", approved.App, approved.Secret == "")
 	}
-	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID, approved.Secret, string(applicationdomain.AuthMethodBasic)); err != nil {
+	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), approved.Secret, string(applicationdomain.AuthMethodBasic)); err != nil {
 		t.Fatalf("approved client authentication failed: %v", err)
 	}
 	storedRequest, err := applicationinfra.NewRequestStore(app.DB).FindByID(ctx, request.ID)
-	if err != nil || storedRequest.Status != applicationdomain.RequestApproved || storedRequest.CreatedAppID != approved.App.AppID || storedRequest.ReviewerUserID != reviewer.ID || storedRequest.ReviewedAt == nil {
+	if err != nil || storedRequest.Status != applicationdomain.RequestApproved || storedRequest.CreatedAppID != approved.App.AppID() || storedRequest.ReviewerUserID != reviewer.ID || storedRequest.ReviewedAt == nil {
 		t.Fatalf("unexpected stored request: %+v err=%v", storedRequest, err)
 	}
-	resourceTypes, err := applicationinfra.NewCatalogStore(app.DB).ListResourceTypes(ctx, approved.App.AppID)
+	resourceTypes, err := applicationinfra.NewCatalogStore(app.DB).ListResourceTypes(ctx, approved.App.AppID())
 	if err != nil || len(resourceTypes) != 1 || resourceTypes[0].Key != "workflow" {
 		t.Fatalf("unexpected resource types: %+v err=%v", resourceTypes, err)
 	}
-	permissions, err := applicationinfra.NewCatalogStore(app.DB).ListPermissions(ctx, approved.App.AppID)
+	permissions, err := applicationinfra.NewCatalogStore(app.DB).ListPermissions(ctx, approved.App.AppID())
 	if err != nil || len(permissions) != 2 || permissions[0].PermissionKey != slug+".workflow.manage" || permissions[1].PermissionKey != slug+".workflow.read" {
 		t.Fatalf("unexpected permissions: %+v err=%v", permissions, err)
 	}
@@ -117,14 +117,14 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 		}
 	}
 
-	newSecret, err := app.Apps.CreateSecret(ctx, approved.App.AppID, reviewer.ID)
+	newSecret, err := app.Apps.CreateSecret(ctx, approved.App.AppID(), reviewer.ID)
 	if err != nil || newSecret.RawSecret == "" || newSecret.Secret.ID == "" {
 		t.Fatalf("CreateSecret: %+v err=%v", newSecret, err)
 	}
-	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID, newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err != nil {
+	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err != nil {
 		t.Fatalf("new secret authentication failed: %v", err)
 	}
-	secretViews, err := app.Apps.ListSecrets(ctx, approved.App.AppID)
+	secretViews, err := app.Apps.ListSecrets(ctx, approved.App.AppID())
 	if err != nil || len(secretViews) != 2 {
 		t.Fatalf("ListSecrets: %+v err=%v", secretViews, err)
 	}
@@ -137,19 +137,19 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if originalSecretID == "" {
 		t.Fatal("original active secret not found")
 	}
-	if err := app.Apps.RetireSecret(ctx, approved.App.AppID, originalSecretID, reviewer.ID); err != nil {
+	if err := app.Apps.RetireSecret(ctx, approved.App.AppID(), originalSecretID, reviewer.ID); err != nil {
 		t.Fatalf("RetireSecret: %v", err)
 	}
-	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID, approved.Secret, string(applicationdomain.AuthMethodBasic)); err == nil {
+	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), approved.Secret, string(applicationdomain.AuthMethodBasic)); err == nil {
 		t.Fatal("retired secret should not authenticate")
 	}
-	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID, newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err != nil {
+	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err != nil {
 		t.Fatalf("remaining secret should authenticate: %v", err)
 	}
-	if err := app.Apps.RevokeSecret(ctx, approved.App.AppID, newSecret.Secret.ID, reviewer.ID); err != nil {
+	if err := app.Apps.RevokeSecret(ctx, approved.App.AppID(), newSecret.Secret.ID, reviewer.ID); err != nil {
 		t.Fatalf("RevokeSecret: %v", err)
 	}
-	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID, newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err == nil {
+	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), newSecret.RawSecret, string(applicationdomain.AuthMethodBasic)); err == nil {
 		t.Fatal("revoked secret should not authenticate")
 	}
 	for _, action := range []string{"application.secret.created", "application.secret.retired", "application.secret.revoked"} {
@@ -183,23 +183,24 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	catalogApp, _, err := app.Apps.Create(ctx, applicationservice.CreateInput{
 		Name: "Catalog App", Slug: "catalog-" + suffix, ClientType: applicationdomain.ClientPublic,
 		TokenEndpointAuthMethod: applicationdomain.AuthMethodNone,
-		AllowedGrantTypes:       []string{"authorization_code"}, AllowedScopes: []string{"openid"},
+		AllowedGrantTypes:       []string{"authorization_code"}, RedirectURIs: []string{"https://catalog.example.com/callback"},
+		AllowedScopes: []string{"openid"},
 	})
 	if err != nil {
 		t.Fatalf("create catalog app: %v", err)
 	}
-	resourceType, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: catalogApp.AppID, Key: "workflow", Description: "Workflows", ActorUserID: reviewer.ID})
+	resourceType, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: catalogApp.AppID(), Key: "workflow", Description: "Workflows", ActorUserID: reviewer.ID})
 	if err != nil {
 		t.Fatalf("RegisterResourceType: %v", err)
 	}
-	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: catalogApp.AppID, Key: "workflow"}); !errors.Is(err, applicationdomain.ErrAlreadyExists) {
+	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: catalogApp.AppID(), Key: "workflow"}); !errors.Is(err, applicationdomain.ErrAlreadyExists) {
 		t.Fatalf("duplicate resource type error = %v, want ErrAlreadyExists", err)
 	}
-	permission, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: catalogApp.AppID, ResourceKey: "workflow", Action: "read", ActorUserID: reviewer.ID})
-	if err != nil || permission.PermissionKey != catalogApp.Slug+".workflow.read" {
+	permission, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: catalogApp.AppID(), ResourceKey: "workflow", Action: "read", ActorUserID: reviewer.ID})
+	if err != nil || permission.PermissionKey != catalogApp.Slug()+".workflow.read" {
 		t.Fatalf("RegisterPermission: %+v err=%v", permission, err)
 	}
-	if _, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: catalogApp.AppID, ResourceKey: "missing", Action: "read"}); !errors.Is(err, applicationdomain.ErrInvalidCatalog) {
+	if _, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: catalogApp.AppID(), ResourceKey: "missing", Action: "read"}); !errors.Is(err, applicationdomain.ErrInvalidCatalog) {
 		t.Fatalf("unregistered resource permission error = %v, want ErrInvalidCatalog", err)
 	}
 	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: "019b0000-0000-7000-8000-000000000001", Key: "workflow"}); !errors.Is(err, applicationdomain.ErrForbidden) {

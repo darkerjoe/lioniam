@@ -13,12 +13,14 @@ package infra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -32,17 +34,25 @@ func NewApplicationStore(pool *pgxpool.Pool) *ApplicationStore {
 }
 
 func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) error {
-	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO applications (
+	claimPolicy, err := json.Marshal(app.ClaimPolicy())
+	if err != nil {
+		return fmt.Errorf("application: encode claim policy: %w", err)
+	}
+	branding, err := json.Marshal(app.Branding())
+	if err != nil {
+		return fmt.Errorf("application: encode branding: %w", err)
+	}
+	_, err = database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO applications (
 		app_id, slug, name, status, is_system, client_type, token_endpoint_auth_method,
 		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
 		require_pkce, claim_policy, branding, created_by_user_id, created_at, updated_at
 	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, NULLIF($15, '')::uuid, $16, $17)`,
-		app.AppID, app.Slug, app.Name, app.Status, app.IsSystem, string(app.ClientType), string(app.TokenEndpointAuthMethod),
-		app.AllowedGrantTypes, app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes,
-		app.RequirePKCE, string(app.ClaimPolicy), string(app.Branding), app.CreatedByUserID, app.CreatedAt, app.UpdatedAt)
+		app.AppID(), app.Slug(), app.Name(), app.Status(), app.IsSystem(), string(app.ClientType()), string(app.TokenEndpointAuthMethod()),
+		app.AllowedGrantTypes(), app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(),
+		app.RequirePKCE(), string(claimPolicy), string(branding), app.CreatedByUserID(), app.CreatedAt(), app.UpdatedAt())
 	if err != nil {
 		if isUniqueViolation(err) {
-			return domain.ErrAlreadyExists
+			return platformdomain.Conflict("application", "slug", "application.slug_conflict", "application already exists", domain.ErrAlreadyExists)
 		}
 		return fmt.Errorf("application: create: %w", err)
 	}
@@ -50,14 +60,22 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 }
 
 func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) error {
+	claimPolicy, err := json.Marshal(app.ClaimPolicy())
+	if err != nil {
+		return fmt.Errorf("application: encode claim policy: %w", err)
+	}
+	branding, err := json.Marshal(app.Branding())
+	if err != nil {
+		return fmt.Errorf("application: encode branding: %w", err)
+	}
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE applications SET
 		name = $2, status = $3, token_endpoint_auth_method = NULLIF($4, ''),
 		allowed_grant_types = $5, redirect_uris = $6, post_logout_redirect_uris = $7,
 		allowed_scopes = $8, require_pkce = $9, claim_policy = $10::jsonb, branding = $11::jsonb, updated_at = $12
 		WHERE app_id = $1::uuid`,
-		app.AppID, app.Name, app.Status, string(app.TokenEndpointAuthMethod), app.AllowedGrantTypes,
-		app.RedirectURIs, app.PostLogoutRedirectURIs, app.AllowedScopes, app.RequirePKCE,
-		string(app.ClaimPolicy), string(app.Branding), app.UpdatedAt)
+		app.AppID(), app.Name(), app.Status(), string(app.TokenEndpointAuthMethod()), app.AllowedGrantTypes(),
+		app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(), app.RequirePKCE(),
+		string(claimPolicy), string(branding), app.UpdatedAt())
 	if err != nil {
 		return fmt.Errorf("application: update: %w", err)
 	}
@@ -120,13 +138,17 @@ func (s *ApplicationStore) Count(ctx context.Context, status domain.Status) (int
 }
 
 func scanApplication(row pgx.Row) (domain.Application, error) {
-	var app domain.Application
-	var claimPolicy, branding []byte
+	var appID, slug, name, status, clientType, authMethod string
+	var isSystem, requirePKCE bool
+	var grants, redirects, postLogout, scopes []string
+	var claimPolicyRaw, brandingRaw []byte
+	var createdBy string
+	var createdAt, updatedAt time.Time
 	err := row.Scan(
-		&app.AppID, &app.Slug, &app.Name, &app.Status, &app.IsSystem,
-		&app.ClientType, &app.TokenEndpointAuthMethod,
-		&app.AllowedGrantTypes, &app.RedirectURIs, &app.PostLogoutRedirectURIs, &app.AllowedScopes,
-		&app.RequirePKCE, &claimPolicy, &branding, &app.CreatedByUserID, &app.CreatedAt, &app.UpdatedAt,
+		&appID, &slug, &name, &status, &isSystem,
+		&clientType, &authMethod,
+		&grants, &redirects, &postLogout, &scopes,
+		&requirePKCE, &claimPolicyRaw, &brandingRaw, &createdBy, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -134,8 +156,25 @@ func scanApplication(row pgx.Row) (domain.Application, error) {
 		}
 		return domain.Application{}, fmt.Errorf("application: scan: %w", err)
 	}
-	app.ClaimPolicy = claimPolicy
-	app.Branding = branding
+	claimPolicy, err := domain.ParseClaimPolicy(claimPolicyRaw)
+	if err != nil {
+		return domain.Application{}, fmt.Errorf("application: scan claim policy: %w", err)
+	}
+	branding, err := domain.ParseBranding(brandingRaw)
+	if err != nil {
+		return domain.Application{}, fmt.Errorf("application: scan branding: %w", err)
+	}
+	app, err := domain.NewApplication(domain.NewApplicationParams{
+		AppID: appID, Slug: slug, Name: name, Status: domain.Status(status), IsSystem: isSystem,
+		ClientType: domain.ClientType(clientType), TokenEndpointAuthMethod: domain.AuthMethod(authMethod),
+		RequirePKCE: requirePKCE, AllowedGrantTypes: grants, RedirectURIs: redirects,
+		PostLogoutRedirectURIs: postLogout, AllowedScopes: scopes,
+		ClaimPolicy: claimPolicy, Branding: branding, CreatedByUserID: createdBy,
+		CreatedAt: createdAt, UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return domain.Application{}, fmt.Errorf("application: rebuild: %w", err)
+	}
 	return app, nil
 }
 

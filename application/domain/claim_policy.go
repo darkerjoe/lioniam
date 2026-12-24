@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 )
+
+const maxClaimPolicySize = 8192
 
 const (
 	// ClaimPolicyName and ClaimPolicyEmail are the user claims that may be
@@ -67,14 +71,17 @@ func ParseClaimPolicy(raw []byte) (ClaimPolicy, error) {
 	if len(trimmed) == 0 {
 		return DefaultClaimPolicy(), nil
 	}
+	if len(raw) > maxClaimPolicySize {
+		return ClaimPolicy{}, platformdomain.Validation("claim_policy", "application.claim_policy.too_large", "claim policy must be at most 8192 bytes")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
 	var policy ClaimPolicy
 	if err := decoder.Decode(&policy); err != nil {
-		return ClaimPolicy{}, fmt.Errorf("claim policy must be valid JSON: %w", err)
+		return ClaimPolicy{}, platformdomain.Validation("claim_policy", "application.claim_policy.invalid", fmt.Sprintf("invalid claim policy JSON: %v", err))
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return ClaimPolicy{}, fmt.Errorf("claim policy must contain a single JSON object")
+		return ClaimPolicy{}, platformdomain.Validation("claim_policy", "application.claim_policy.invalid", "claim policy must contain a single JSON object")
 	}
 	var err error
 	if policy.IDToken, err = normalizePolicyClaims("id_token", policy.IDToken); err != nil {
@@ -92,15 +99,51 @@ func normalizePolicyClaims(target string, claims []string) ([]string, error) {
 	for _, claim := range claims {
 		claim = strings.TrimSpace(claim)
 		if claim != ClaimPolicyEmail && !IsStandardProfileClaim(claim) {
-			return nil, fmt.Errorf("%s claim %q is not supported", target, claim)
+			return nil, platformdomain.Validation("claim_policy", "application.claim_policy.claim_unsupported", fmt.Sprintf("%s claim %q is not supported", target, claim))
 		}
 		if seen[claim] {
-			return nil, fmt.Errorf("%s claim %q is duplicated", target, claim)
+			return nil, platformdomain.Validation("claim_policy", "application.claim_policy.claim_duplicate", fmt.Sprintf("%s claim %q is duplicated", target, claim))
 		}
 		seen[claim] = true
 		normalized = append(normalized, claim)
 	}
 	return normalized, nil
+}
+
+// MarshalJSON 始终输出 id_token 与 userinfo 两个数组，保证显式空策略与未设置字段
+// 在 API 响应中保持可辨识的形状。
+func (p ClaimPolicy) MarshalJSON() ([]byte, error) {
+	idToken := p.IDToken
+	if idToken == nil {
+		idToken = []string{}
+	}
+	userInfo := p.UserInfo
+	if userInfo == nil {
+		userInfo = []string{}
+	}
+	return json.Marshal(struct {
+		IDToken  []string `json:"id_token"`
+		UserInfo []string `json:"userinfo"`
+	}{IDToken: idToken, UserInfo: userInfo})
+}
+
+// Copy 返回独立副本，避免调用方修改策略切片时影响聚合状态。
+func (p ClaimPolicy) Copy() ClaimPolicy {
+	return ClaimPolicy{
+		IDToken:  platformdomain.CloneSlice(p.IDToken),
+		UserInfo: platformdomain.CloneSlice(p.UserInfo),
+	}
+}
+
+// Validate 校验策略内容；Application 构造和更新时调用。
+func (p ClaimPolicy) Validate() error {
+	if _, err := normalizePolicyClaims("id_token", p.IDToken); err != nil {
+		return err
+	}
+	if _, err := normalizePolicyClaims("userinfo", p.UserInfo); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (p ClaimPolicy) AllowsIDToken(claim string) bool {
@@ -118,15 +161,4 @@ func containsPolicyClaim(claims []string, wanted string) bool {
 		}
 	}
 	return false
-}
-
-// ParsedClaimPolicy returns the client's policy. Malformed persisted JSON is
-// treated as an empty policy (deny optional user claims) rather than releasing
-// claims by accident.
-func (a Application) ParsedClaimPolicy() ClaimPolicy {
-	policy, err := ParseClaimPolicy(a.ClaimPolicy)
-	if err != nil {
-		return ClaimPolicy{}
-	}
-	return policy
 }

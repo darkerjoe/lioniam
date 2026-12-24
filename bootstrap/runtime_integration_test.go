@@ -106,13 +106,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create service app: %v", err)
 	}
-	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: serviceApp.AppID, Key: "widget"}); err != nil {
+	if _, err := app.Apps.RegisterResourceType(ctx, applicationservice.RegisterResourceTypeInput{AppID: serviceApp.AppID(), Key: "widget"}); err != nil {
 		t.Fatalf("register resource type: %v", err)
 	}
-	if _, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: serviceApp.AppID, ResourceKey: "widget", Action: "read"}); err != nil {
+	if _, err := app.Apps.RegisterPermission(ctx, applicationservice.RegisterPermissionInput{AppID: serviceApp.AppID(), ResourceKey: "widget", Action: "read"}); err != nil {
 		t.Fatalf("register permission: %v", err)
 	}
-	resourceType := serviceApp.Slug + ".widget"
+	resourceType := serviceApp.Slug() + ".widget"
 	permissionKey := resourceType + ".read"
 	servicePermission, err := app.Apps.FindPermission(ctx, permissionKey)
 	if err != nil {
@@ -120,20 +120,20 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 
 	verifier := "runtime-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
-	memberToken := issueUserAccessToken(t, app, member.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
-	adminToken := issueUserAccessToken(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
-	platformToken := issueUserAccessToken(t, app, platformAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier)
+	memberToken := issueUserAccessToken(t, app, member.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
+	adminToken := issueUserAccessToken(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
+	platformToken := issueUserAccessToken(t, app, platformAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier)
 	serviceToken, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
-		GrantType: "client_credentials", ClientID: serviceApp.AppID, ClientSecret: serviceSecret,
+		GrantType: "client_credentials", ClientID: serviceApp.AppID(), ClientSecret: serviceSecret,
 		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
 	})
 	if err != nil {
 		t.Fatalf("issue service token: %v", err)
 	}
 	serviceAccessToken := serviceToken.AccessToken
-	memberAdminToken := issueUserAccessTokenWithScope(t, app, member.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
-	tenantAdminAdminToken := issueUserAccessTokenWithScope(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
-	platformAdminAdminToken := issueUserAccessTokenWithScope(t, app, platformAdmin.Email, "valid password 123", userClient.AppID, redirectURI, verifier, "iam.admin")
+	memberAdminToken := issueUserAccessTokenWithScope(t, app, member.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
+	tenantAdminAdminToken := issueUserAccessTokenWithScope(t, app, tenantAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
+	platformAdminAdminToken := issueUserAccessTokenWithScope(t, app, platformAdmin.Email, "valid password 123", userClient.AppID(), redirectURI, verifier, "iam.admin")
 
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
@@ -724,6 +724,9 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/application-requests", memberToken, map[string]any{
 		"name": "Rejected Request", "slug": "rejected-request-" + suffix,
+		"redirect_uris":       []string{"https://rejected.example.com/callback"},
+		"allowed_grant_types": []string{"authorization_code"},
+		"allowed_scopes":      []string{"openid"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("second user application request status = %d payload=%v", status, payload)

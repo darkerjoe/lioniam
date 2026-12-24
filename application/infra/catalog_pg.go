@@ -18,6 +18,7 @@ import (
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -37,7 +38,7 @@ func (s *CatalogStore) CreateResourceType(ctx context.Context, resourceType doma
 		resourceType.ID, resourceType.AppID, resourceType.Key, resourceType.Description, resourceType.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return domain.ErrAlreadyExists
+			return platformdomain.Conflict("resource_type", "key", "application.resource_type_exists", "resource type already exists", domain.ErrAlreadyExists)
 		}
 		return fmt.Errorf("application catalog: create resource type: %w", err)
 	}
@@ -84,7 +85,7 @@ func (s *CatalogStore) CreatePermission(ctx context.Context, permission domain.P
 		permission.Action, permission.Description, permission.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return domain.ErrAlreadyExists
+			return platformdomain.Conflict("permission", "permission_key", "application.permission_exists", "permission already exists", domain.ErrAlreadyExists)
 		}
 		return fmt.Errorf("application catalog: create permission: %w", err)
 	}

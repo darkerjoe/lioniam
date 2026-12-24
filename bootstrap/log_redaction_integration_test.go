@@ -68,7 +68,7 @@ func TestAccessLogsDoNotLeakSecrets(t *testing.T) {
 		t.Fatalf("create confidential app: %v", err)
 	}
 	tokens, err := app.OAuthSvc.Token(ctx, oauthservice.TokenInput{
-		GrantType: "client_credentials", ClientID: client.AppID, ClientSecret: secret,
+		GrantType: "client_credentials", ClientID: client.AppID(), ClientSecret: secret,
 		ClientAuthMethod: "client_secret_post", Scope: "iam.runtime",
 	})
 	if err != nil {
@@ -93,7 +93,7 @@ func TestAccessLogsDoNotLeakSecrets(t *testing.T) {
 	response.Body.Close()
 
 	introspect, err := http.PostForm(server.URL+"/oauth2/introspect", url.Values{
-		"token": {tokens.AccessToken}, "client_id": {client.AppID}, "client_secret": {secret},
+		"token": {tokens.AccessToken}, "client_id": {client.AppID()}, "client_secret": {secret},
 	})
 	if err != nil {
 		t.Fatalf("introspect request: %v", err)

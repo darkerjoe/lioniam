@@ -31,18 +31,24 @@ func TestParseClaimsRequest(t *testing.T) {
 }
 
 func TestValidateClaimsRequestAgainstPolicy(t *testing.T) {
-	app := applicationdomain.Application{ClaimPolicy: []byte(`{"id_token":["name"],"userinfo":["name"]}`)}
-	if err := validateClaimsRequest(`{"userinfo":{"name":{"essential":true}}}`, app); err != nil {
+	policy, err := applicationdomain.ParseClaimPolicy([]byte(`{"id_token":["name"],"userinfo":["name"]}`))
+	if err != nil {
+		t.Fatalf("parse policy: %v", err)
+	}
+	if err := validateClaimsRequest(`{"userinfo":{"name":{"essential":true}}}`, policy); err != nil {
 		t.Fatalf("authorized essential name should be accepted: %v", err)
 	}
-	if err := validateClaimsRequest(`{"userinfo":{"email":{"essential":true}}}`, app); err == nil {
+	if err := validateClaimsRequest(`{"userinfo":{"email":{"essential":true}}}`, policy); err == nil {
 		t.Fatal("unauthorized essential email should be rejected")
 	}
-	if err := validateClaimsRequest(`{"userinfo":{"email":{"essential":false}}}`, app); err != nil {
+	if err := validateClaimsRequest(`{"userinfo":{"email":{"essential":false}}}`, policy); err != nil {
 		t.Fatalf("unauthorized non-essential email should be ignored: %v", err)
 	}
-	profileApp := applicationdomain.Application{ClaimPolicy: []byte(`{"id_token":["name"],"userinfo":["given_name"]}`)}
-	if err := validateClaimsRequest(`{"userinfo":{"given_name":{"essential":true}}}`, profileApp); err != nil {
+	profilePolicy, err := applicationdomain.ParseClaimPolicy([]byte(`{"id_token":["name"],"userinfo":["given_name"]}`))
+	if err != nil {
+		t.Fatalf("parse profile policy: %v", err)
+	}
+	if err := validateClaimsRequest(`{"userinfo":{"given_name":{"essential":true}}}`, profilePolicy); err != nil {
 		t.Fatalf("authorized standard profile claim should be accepted: %v", err)
 	}
 }

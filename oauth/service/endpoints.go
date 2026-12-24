@@ -57,7 +57,7 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 	now := s.opts.Clock.Now().UTC()
 	if input.TokenTypeHint != "refresh_token" {
 		if claims, err := s.parseAccessToken(ctx, input.Token); err == nil {
-			if claimString(claims, "client_id") != app.AppID {
+			if claimString(claims, "client_id") != app.AppID() {
 				return map[string]any{"active": false}, nil
 			}
 			subjectType := claimString(claims, "subject_type")
@@ -68,14 +68,14 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 					return map[string]any{"active": false}, nil
 				}
 			case "service":
-				if claimString(claims, "sub") != app.AppID {
+				if claimString(claims, "sub") != app.AppID() {
 					return map[string]any{"active": false}, nil
 				}
 			default:
 				return map[string]any{"active": false}, nil
 			}
 			response := map[string]any{
-				"active": true, "scope": claimString(claims, "scope"), "client_id": app.AppID,
+				"active": true, "scope": claimString(claims, "scope"), "client_id": app.AppID(),
 				"sub": claimString(claims, "sub"), "subject_type": subjectType,
 				"aud": claims["aud"], "iss": claimString(claims, "iss"),
 				"exp": claimInt64(claims, "exp"), "iat": claimInt64(claims, "iat"),
@@ -87,7 +87,7 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 	if s.opts.RefreshTokens != nil {
 		token, err := s.opts.RefreshTokens.FindByHash(ctx, crypto.HashToken(input.Token))
 		if err == nil {
-			if token.AppID != app.AppID || token.RevokedAt != nil || token.RotatedAt != nil || !token.ExpiresAt.After(now) {
+			if token.AppID != app.AppID() || token.RevokedAt != nil || token.RotatedAt != nil || !token.ExpiresAt.After(now) {
 				return map[string]any{"active": false}, nil
 			}
 			user, err := s.opts.Users.FindByID(ctx, token.UserID)
@@ -95,7 +95,7 @@ func (s *OAuthService) Introspect(ctx context.Context, input IntrospectInput) (m
 				return map[string]any{"active": false}, nil
 			}
 			return map[string]any{
-				"active": true, "scope": token.Scope, "client_id": app.AppID, "sub": token.UserID,
+				"active": true, "scope": token.Scope, "client_id": app.AppID(), "sub": token.UserID,
 				"subject_type": "user", "aud": s.opts.Audience, "iss": s.opts.Issuer,
 				"exp": token.ExpiresAt.Unix(), "iat": token.CreatedAt.Unix(),
 				"jti": token.ID, "token_type": "refresh_token",
@@ -122,7 +122,7 @@ func (s *OAuthService) Revoke(ctx context.Context, input RevokeInput) error {
 		return nil
 	}
 	token, err := s.opts.RefreshTokens.FindByHash(ctx, crypto.HashToken(input.Token))
-	if err != nil || token.AppID != app.AppID {
+	if err != nil || token.AppID != app.AppID() {
 		return nil
 	}
 	now := s.opts.Clock.Now().UTC()
@@ -149,7 +149,7 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 	}
 	scope := claimString(claims, "scope")
 	app, err := s.opts.Apps.FindByID(ctx, claimString(claims, "client_id"))
-	if err != nil || app.Status != applicationdomain.StatusActive {
+	if err != nil || app.Status() != applicationdomain.StatusActive {
 		return nil, &OAuthError{Code: "invalid_token", Description: "access token client is not active", Status: http.StatusUnauthorized}
 	}
 	claimsRequestRaw := ""
@@ -163,7 +163,7 @@ func (s *OAuthService) UserInfo(ctx context.Context, rawToken string) (map[strin
 	if err != nil {
 		return nil, &OAuthError{Code: "invalid_token", Description: "access token claims request is invalid", Status: http.StatusUnauthorized}
 	}
-	policy := app.ParsedClaimPolicy()
+	policy := app.ClaimPolicy()
 	result := map[string]any{"sub": user.ID}
 	if err := applyProfileClaims("userinfo", policy, scope, claimRequest.UserInfo, user, result); err != nil {
 		return nil, err
@@ -190,7 +190,7 @@ func (s *OAuthService) Logout(ctx context.Context, input LogoutInput) (string, e
 		return "", &OAuthError{Code: "invalid_request", Description: "client_id is required", Status: http.StatusBadRequest}
 	}
 	app, err := s.opts.Apps.FindByID(ctx, input.ClientID)
-	if err != nil || app.Status != applicationdomain.StatusActive {
+	if err != nil || app.Status() != applicationdomain.StatusActive {
 		return "", &OAuthError{Code: "invalid_request", Description: "unknown client", Status: http.StatusBadRequest}
 	}
 	if input.PostLogoutRedirectURI != "" && !app.HasPostLogoutRedirectURI(input.PostLogoutRedirectURI) {
@@ -281,7 +281,7 @@ func (s *OAuthService) parseAccessToken(ctx context.Context, raw string) (jwt.Ma
 		return nil, fmt.Errorf("access token has no client")
 	}
 	app, err := s.opts.Apps.FindByID(ctx, clientID)
-	if err != nil || app.Status != applicationdomain.StatusActive {
+	if err != nil || app.Status() != applicationdomain.StatusActive {
 		return nil, fmt.Errorf("access token client is not active")
 	}
 	if claimString(claims, "subject_type") == "user" {

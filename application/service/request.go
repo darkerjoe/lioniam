@@ -21,6 +21,7 @@ import (
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/google/uuid"
 )
@@ -55,28 +56,31 @@ type RejectRequestInput struct {
 
 func (s *Service) CreateRequest(ctx context.Context, input CreateRequestInput) (domain.ApplicationRequest, error) {
 	name := strings.TrimSpace(input.Name)
-	slug := strings.ToLower(strings.TrimSpace(input.Slug))
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return domain.ApplicationRequest{}, fmt.Errorf("application request name must be 1-100 characters")
+	slug, err := domain.ParseSlug(input.Slug, false)
+	if err != nil {
+		return domain.ApplicationRequest{}, err
 	}
-	if slug == "" || len(slug) > 64 {
-		return domain.ApplicationRequest{}, fmt.Errorf("application request slug must be 1-64 characters")
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		return domain.ApplicationRequest{}, platformdomain.Validation("name", "application_request.name.invalid", "application request name must be 1-100 characters")
 	}
 	if strings.TrimSpace(input.ApplicantUserID) == "" {
-		return domain.ApplicationRequest{}, fmt.Errorf("applicant user id is required")
+		return domain.ApplicationRequest{}, platformdomain.Validation("applicant_user_id", "application_request.applicant.required", "applicant user id is required")
 	}
 	if _, err := s.opts.Apps.FindBySlug(ctx, slug); err == nil {
-		return domain.ApplicationRequest{}, fmt.Errorf("%w: application slug %q already exists", domain.ErrAlreadyExists, slug)
+		return domain.ApplicationRequest{}, platformdomain.Conflict("application", "slug", "application.slug_conflict", fmt.Sprintf("application slug %q already exists", slug), domain.ErrAlreadyExists)
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return domain.ApplicationRequest{}, err
 	}
-	if err := validateRedirectURIs(input.RedirectURIs); err != nil {
+	if err := domain.ValidateRedirectURIs("redirect_uris", input.RedirectURIs); err != nil {
 		return domain.ApplicationRequest{}, err
 	}
-	if err := validateRedirectURIs(input.PostLogoutRedirectURIs); err != nil {
+	if err := domain.ValidateRedirectURIs("post_logout_redirect_uris", input.PostLogoutRedirectURIs); err != nil {
 		return domain.ApplicationRequest{}, err
 	}
-	if err := validateGrantTypes(input.AllowedGrantTypes); err != nil {
+	if err := domain.ValidateGrantTypes(input.AllowedGrantTypes); err != nil {
+		return domain.ApplicationRequest{}, err
+	}
+	if err := domain.ValidateScopes(input.AllowedScopes); err != nil {
 		return domain.ApplicationRequest{}, err
 	}
 	catalog, _, err := normalizePermissionCatalog(input.PermissionCatalog)
@@ -140,30 +144,26 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 		if current.Status != domain.RequestPendingReview {
 			return fmt.Errorf("%w: application request is %s", domain.ErrInvalidState, current.Status)
 		}
-		branding, err := json.Marshal(map[string]string{"display_name": current.Name})
-		if err != nil {
-			return err
-		}
 		app, secret, err := s.Create(txCtx, CreateInput{
 			Name: current.Name, Slug: current.Slug, ClientType: domain.ClientConfidential,
 			TokenEndpointAuthMethod: domain.AuthMethodBasic,
 			AllowedGrantTypes:       current.AllowedGrantTypes, RedirectURIs: current.RedirectURIs,
 			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs, AllowedScopes: current.AllowedScopes,
-			Branding: branding, CreatedByUserID: input.ReviewerUserID,
+			Branding: domain.Branding{DisplayName: current.Name}, CreatedByUserID: input.ReviewerUserID,
 		})
 		if err != nil {
 			return err
 		}
 		for _, item := range draft.ResourceTypes {
 			if _, err := s.RegisterResourceType(txCtx, RegisterResourceTypeInput{
-				AppID: app.AppID, Key: item.Key, Description: item.Description, ActorUserID: input.ReviewerUserID,
+				AppID: app.AppID(), Key: item.Key, Description: item.Description, ActorUserID: input.ReviewerUserID,
 			}); err != nil {
 				return err
 			}
 		}
 		for _, item := range draft.Permissions {
 			if _, err := s.RegisterPermission(txCtx, RegisterPermissionInput{
-				AppID: app.AppID, ResourceKey: item.Resource, Action: item.Action,
+				AppID: app.AppID(), ResourceKey: item.Resource, Action: item.Action,
 				Description: item.Description, ActorUserID: input.ReviewerUserID,
 			}); err != nil {
 				return err
@@ -173,17 +173,17 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 		current.Status = domain.RequestApproved
 		current.ReviewerUserID = input.ReviewerUserID
 		current.ReviewedAt = &now
-		current.CreatedAppID = app.AppID
+		current.CreatedAppID = app.AppID()
 		current.UpdatedAt = now
 		if err := s.opts.Requests.Update(txCtx, current); err != nil {
 			return err
 		}
-		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID, "slug": app.Slug})
+		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "slug": app.Slug()})
 		if err != nil {
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			AppID: app.AppID, ActorType: actorType(input.ReviewerUserID), ActorID: input.ReviewerUserID,
+			AppID: app.AppID(), ActorType: actorType(input.ReviewerUserID), ActorID: input.ReviewerUserID,
 			Action: "application_request.approved", TargetType: "application_request", TargetID: current.ID,
 			Result: "success", Metadata: metadata,
 		}); err != nil {

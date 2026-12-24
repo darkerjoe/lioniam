@@ -25,9 +25,13 @@ func TestParseClaimPolicy(t *testing.T) {
 			t.Fatalf("policy %q should be rejected", raw)
 		}
 	}
-	app := Application{ClaimPolicy: []byte(`{"id_token":["name"],"userinfo":["name"]}`)}
-	policy := app.ParsedClaimPolicy()
-	if !policy.AllowsIDToken(ClaimPolicyName) || policy.AllowsUserInfo(ClaimPolicyEmail) {
-		t.Fatalf("unexpected parsed application policy: %+v", policy)
+	policy, err := ParseClaimPolicy([]byte(`{"id_token":["name"],"userinfo":["name"]}`))
+	if err != nil || !policy.AllowsIDToken(ClaimPolicyName) || policy.AllowsUserInfo(ClaimPolicyEmail) {
+		t.Fatalf("unexpected parsed application policy: %+v err=%v", policy, err)
+	}
+	copied := policy.Copy()
+	copied.IDToken[0] = "email"
+	if policy.IDToken[0] != ClaimPolicyName {
+		t.Fatalf("claim policy copy shares ID token slice: %+v", policy)
 	}
 }

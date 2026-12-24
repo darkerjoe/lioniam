@@ -154,7 +154,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	if err != nil {
 		return AuthorizeResult{}, &OAuthError{Code: "invalid_client", Description: "unknown client", Status: 400}
 	}
-	if app.Status != applicationdomain.StatusActive || app.IsSystem || app.ClientType == "" {
+	if app.Status() != applicationdomain.StatusActive || app.IsSystem() || app.ClientType() == "" {
 		return AuthorizeResult{}, &OAuthError{Code: "invalid_client", Description: "client is not active", Status: 400}
 	}
 	if !app.HasRedirectURI(input.RedirectURI) {
@@ -169,14 +169,14 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 	if input.ResponseType != "code" {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "unsupported_response_type", "response_type must be code")
 	}
-	if err := validatePKCE(input.CodeChallenge, input.CodeChallengeMethod, app.RequirePKCE); err != nil {
+	if err := validatePKCE(input.CodeChallenge, input.CodeChallengeMethod, app.RequirePKCE()); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
 	}
 	if err := validateScope(input.Scope, app); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_scope", err.Error())
 	}
 	claimsRequest := strings.TrimSpace(input.Claims)
-	if err := validateClaimsRequest(claimsRequest, app); err != nil {
+	if err := validateClaimsRequest(claimsRequest, app.ClaimPolicy()); err != nil {
 		return AuthorizeResult{}, redirectError(input.RedirectURI, input.State, "invalid_request", err.Error())
 	}
 	forceLogin, promptNone, err := parsePrompt(input.Prompt)
@@ -192,7 +192,7 @@ func (s *OAuthService) startAuthorization(ctx context.Context, input AuthorizeIn
 		return AuthorizeResult{}, &OAuthError{Code: "server_error", Description: "cannot create authorization request", Status: 500}
 	}
 	request := domain.AuthorizeRequest{
-		ID: requestID, AppID: app.AppID, RedirectURI: input.RedirectURI, Scope: normalizeScope(input.Scope),
+		ID: requestID, AppID: app.AppID(), RedirectURI: input.RedirectURI, Scope: normalizeScope(input.Scope),
 		State: input.State, Nonce: input.Nonce, Claims: claimsRequest, CodeChallenge: input.CodeChallenge,
 		CodeChallengeMethod: input.CodeChallengeMethod, Status: domain.AuthorizePendingLogin,
 		CreatedAt: now, ExpiresAt: now.Add(s.opts.AuthorizeRequestTTL),
@@ -253,7 +253,7 @@ func (s *OAuthService) resumeAuthorization(ctx context.Context, requestID, sessi
 		return AuthorizeResult{}, redirectError(request.RedirectURI, request.State, "invalid_request", "authorization request expired")
 	}
 	app, err := s.opts.Apps.FindByID(ctx, request.AppID)
-	if err != nil || app.Status != applicationdomain.StatusActive {
+	if err != nil || app.Status() != applicationdomain.StatusActive {
 		return AuthorizeResult{}, redirectError(request.RedirectURI, request.State, "invalid_client", "client is not active")
 	}
 	session, sessionOK := s.currentSession(ctx, sessionToken)

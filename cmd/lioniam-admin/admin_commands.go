@@ -290,16 +290,28 @@ func createApplication(args []string) error {
 			}
 			createdByID = user.ID
 		}
+		var policy *applicationdomain.ClaimPolicy
+		if strings.TrimSpace(*claimPolicy) != "" {
+			parsed, err := applicationdomain.ParseClaimPolicy([]byte(*claimPolicy))
+			if err != nil {
+				return err
+			}
+			policy = &parsed
+		}
+		parsedBranding, err := applicationdomain.ParseBranding([]byte(*branding))
+		if err != nil {
+			return err
+		}
 		created, secret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
 			Name: *name, Slug: *slug, ClientType: ct, TokenEndpointAuthMethod: method, RequirePKCE: requirePKCE,
 			AllowedGrantTypes: splitCSV(*grantTypes), RedirectURIs: splitCSV(*redirectURIs),
 			PostLogoutRedirectURIs: splitCSV(*postLogoutURIs), AllowedScopes: splitCSV(*scopes),
-			ClaimPolicy: []byte(*claimPolicy), Branding: []byte(*branding), CreatedByUserID: createdByID,
+			ClaimPolicy: policy, Branding: parsedBranding, CreatedByUserID: createdByID,
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("application ready: client_id=%s app_id=%s slug=%s\n", created.AppID, created.AppID, created.Slug)
+		fmt.Printf("application ready: client_id=%s app_id=%s slug=%s\n", created.AppID(), created.AppID(), created.Slug())
 		if secret != "" {
 			fmt.Printf("client_secret=%s\n", secret)
 			fmt.Println("client_secret is shown once; store it securely and do not commit it")
@@ -319,19 +331,27 @@ func ensureAdminClient(args []string) error {
 		if app.Apps == nil {
 			return fmt.Errorf("application service is unavailable")
 		}
+		adminPolicy, err := applicationdomain.ParseClaimPolicy([]byte(applicationdomain.AdminClaimPolicyJSON))
+		if err != nil {
+			return err
+		}
+		adminBranding, err := applicationdomain.ParseBranding([]byte(`{"display_name":"LionIAM Admin"}`))
+		if err != nil {
+			return err
+		}
 		if existing, err := app.Apps.FindBySlug(ctx, "iam-admin"); err == nil {
 			if _, err := app.Apps.UpdateClient(ctx, applicationservice.UpdateClientInput{
-				AppID: existing.AppID, Name: "LionIAM Admin",
+				AppID: existing.AppID(), Name: "LionIAM Admin",
 				AllowedGrantTypes: []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
 				PostLogoutRedirectURIs: []string{*postLogoutURI},
 				AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
-				ClaimPolicy:            []byte(applicationdomain.AdminClaimPolicyJSON),
-				Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
+				ClaimPolicy:            &adminPolicy,
+				Branding:               adminBranding,
 			}); err != nil {
 				return err
 			}
-			fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", existing.AppID, existing.AppID)
-			fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", existing.AppID)
+			fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", existing.AppID(), existing.AppID())
+			fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", existing.AppID())
 			return nil
 		} else if err != applicationdomain.ErrNotFound {
 			return err
@@ -342,14 +362,14 @@ func ensureAdminClient(args []string) error {
 			AllowedGrantTypes:       []string{"authorization_code"}, RedirectURIs: []string{*redirectURI},
 			PostLogoutRedirectURIs: []string{*postLogoutURI},
 			AllowedScopes:          []string{"openid", "profile", "iam.runtime", "iam.admin"},
-			ClaimPolicy:            []byte(applicationdomain.AdminClaimPolicyJSON),
-			Branding:               []byte(`{"display_name":"LionIAM Admin"}`),
+			ClaimPolicy:            &adminPolicy,
+			Branding:               adminBranding,
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", created.AppID, created.AppID)
-		fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", created.AppID)
+		fmt.Printf("iam-admin client ready: client_id=%s app_id=%s\n", created.AppID(), created.AppID())
+		fmt.Printf("VITE_IAM_ADMIN_CLIENT_ID=%s\n", created.AppID())
 		return nil
 	})
 }
@@ -428,16 +448,20 @@ func setClaimPolicy(args []string) error {
 		if err != nil {
 			return err
 		}
+		parsed, err := applicationdomain.ParseClaimPolicy([]byte(*policy))
+		if err != nil {
+			return err
+		}
 		updated, err := app.Apps.UpdateClient(ctx, applicationservice.UpdateClientInput{
-			AppID: existing.AppID, Name: existing.Name, TokenEndpointAuthMethod: existing.TokenEndpointAuthMethod,
-			AllowedGrantTypes: existing.AllowedGrantTypes, RedirectURIs: existing.RedirectURIs,
-			PostLogoutRedirectURIs: existing.PostLogoutRedirectURIs, AllowedScopes: existing.AllowedScopes,
-			ClaimPolicy: []byte(*policy), Branding: existing.Branding,
+			AppID: existing.AppID(), Name: existing.Name(), TokenEndpointAuthMethod: existing.TokenEndpointAuthMethod(),
+			AllowedGrantTypes: existing.AllowedGrantTypes(), RedirectURIs: existing.RedirectURIs(),
+			PostLogoutRedirectURIs: existing.PostLogoutRedirectURIs(), AllowedScopes: existing.AllowedScopes(),
+			ClaimPolicy: &parsed, Branding: existing.Branding(),
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("claim policy updated: slug=%s client_id=%s\n", updated.Slug, updated.AppID)
+		fmt.Printf("claim policy updated: slug=%s client_id=%s\n", updated.Slug(), updated.AppID())
 		return nil
 	})
 }
@@ -525,7 +549,7 @@ func approveApplicationRequest(args []string) error {
 			return err
 		}
 		fmt.Printf("application request approved: request_id=%s app_id=%s client_id=%s slug=%s\n",
-			result.Request.ID, result.App.AppID, result.App.AppID, result.App.Slug)
+			result.Request.ID, result.App.AppID(), result.App.AppID(), result.App.Slug())
 		if result.Secret != "" {
 			fmt.Printf("client_secret=%s\n", result.Secret)
 			fmt.Println("client_secret is shown once; store it securely and do not commit it")
@@ -591,7 +615,7 @@ func registerResourceType(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("resource type registered: id=%s key=%s.%s\n", resourceType.ID, application.Slug, resourceType.Key)
+		fmt.Printf("resource type registered: id=%s key=%s.%s\n", resourceType.ID, application.Slug(), resourceType.Key)
 		return nil
 	})
 }
