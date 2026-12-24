@@ -27,8 +27,12 @@ func TestFlowStoreRoundTrip(t *testing.T) {
 	appID := ids.MustNew()
 	requestID := ids.MustNew()
 	conn := database.Conn(ctx, pool)
-	if _, err := conn.Exec(ctx, `INSERT INTO applications (app_id, slug, name, status, is_system, branding)
-		VALUES ($1::uuid, $2, 'Flow Demo', 'active', FALSE, '{"display_name":"Flow Demo","script":"x"}'::jsonb)`,
+	if _, err := conn.Exec(ctx, `INSERT INTO applications (
+		app_id, slug, name, status, is_system, client_type, token_endpoint_auth_method,
+		allowed_grant_types, redirect_uris, allowed_scopes, branding
+	) VALUES ($1::uuid, $2, 'Flow Demo', 'active', FALSE, 'confidential', 'client_secret_basic',
+		ARRAY['authorization_code'], ARRAY['https://app.example.com/callback'], ARRAY['openid', 'profile'],
+		'{"display_name":"Flow Demo"}'::jsonb)`,
 		appID, "flow-demo-"+appID); err != nil {
 		t.Fatalf("create application: %v", err)
 	}
