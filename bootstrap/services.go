@@ -91,6 +91,8 @@ func newApplicationService(pool *pgxpool.Pool, cfg config.Config) (*applications
 		Clock:        clock.System{},
 		SecretPepper: cfg.AppSecretPepper,
 		Audit:        auditinfra.NewAuditStore(pool),
+		Outbox:       auditinfra.NewOutboxStore(pool),
+		History:      applicationinfra.NewEventHistoryStore(pool),
 		Reviewers:    authzinfra.NewPlatformAdminStore(pool),
 	})
 }

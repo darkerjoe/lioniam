@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
+	applicationprojection "github.com/darkerjoe/lioniam/application/projection"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditservice "github.com/darkerjoe/lioniam/audit/service"
@@ -73,6 +75,9 @@ func run() error {
 		return err
 	}
 
+	applicationProjector := &applicationprojection.HistoryProjector{
+		History: applicationinfra.NewEventHistoryStore(pool),
+	}
 	worker := &auditservice.Worker{
 		Repository: auditinfra.NewOutboxStore(pool),
 		Logger:     logger,
@@ -94,6 +99,11 @@ func run() error {
 					text = decrypted
 				}
 				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: text})
+			case "application.created", "application.updated", "application.disabled", "application.enabled":
+				if err := applicationProjector.Handle(ctx, event); err != nil {
+					return fmt.Errorf("project application event: %w", err)
+				}
+				return nil
 			default:
 				logger.Warn("outbox: unknown event type ignored", "event_id", event.ID, "event_type", event.EventType)
 				return nil

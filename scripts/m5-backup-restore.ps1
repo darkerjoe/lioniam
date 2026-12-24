@@ -130,7 +130,7 @@ try {
         }
 
         Write-Step 'verify restored data'
-        Assert-Sql "SELECT count(*) FROM schema_migrations" "16" "migration count"
+        Assert-Sql "SELECT count(*) FROM schema_migrations" "17" "migration count"
         Assert-Sql "SELECT count(*) FROM users WHERE email = 'drill-admin@example.com'" "1" "platform admin"
         Assert-Sql "SELECT count(*) FROM tenants WHERE slug = 'dr-tenant'" "1" "tenant"
         Assert-Sql "SELECT count(*) FROM applications WHERE slug = 'iam-admin'" "1" "iam-admin client"

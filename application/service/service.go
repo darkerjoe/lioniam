@@ -38,6 +38,10 @@ type ReviewerAuthorizer interface {
 	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
 }
 
+type Outbox interface {
+	Enqueue(ctx context.Context, event auditdomain.OutboxEvent) error
+}
+
 type Options struct {
 	Apps         domain.Repository
 	Secrets      domain.SecretRepository
@@ -47,6 +51,8 @@ type Options struct {
 	Clock        clock.Clock
 	SecretPepper string
 	Audit        AuditWriter
+	Outbox       Outbox
+	History      domain.EventHistoryRepository
 	Reviewers    ReviewerAuthorizer
 }
 
@@ -66,6 +72,12 @@ func New(opts Options) (*Service, error) {
 	}
 	if opts.Tx == nil {
 		return nil, fmt.Errorf("application service: transaction manager is required")
+	}
+	if opts.Outbox == nil {
+		return nil, fmt.Errorf("application service: outbox is required")
+	}
+	if opts.History == nil {
+		return nil, fmt.Errorf("application service: event history repository is required")
 	}
 	return &Service{opts: opts}, nil
 }
@@ -115,6 +127,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	if err != nil {
 		return domain.Application{}, "", err
 	}
+	app = app.RecordCreated(now)
 	var rawSecret string
 	if app.ClientType() == domain.ClientConfidential {
 		secret, prefix, err := crypto.GenerateAppSecret()
@@ -141,6 +154,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 			if err := s.opts.Secrets.Create(txCtx, secretRecord); err != nil {
 				return err
 			}
+			if err := s.enqueueApplicationEvents(txCtx, app, input.CreatedByUserID); err != nil {
+				return err
+			}
 			metadata, err := json.Marshal(map[string]any{"slug": app.Slug(), "client_type": string(app.ClientType())})
 			if err != nil {
 				return err
@@ -157,6 +173,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Apps.Create(txCtx, app); err != nil {
+			return err
+		}
+		if err := s.enqueueApplicationEvents(txCtx, app, input.CreatedByUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"slug": app.Slug(), "client_type": string(app.ClientType())})
@@ -223,6 +242,9 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Apps.Update(txCtx, updated); err != nil {
+			return err
+		}
+		if err := s.enqueueApplicationEvents(txCtx, updated, input.ActorUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"slug": updated.Slug()})
@@ -302,6 +324,9 @@ func (s *Service) SetApplicationStatus(ctx context.Context, appID string, status
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Apps.Update(txCtx, updated); err != nil {
+			return err
+		}
+		if err := s.enqueueApplicationEvents(txCtx, updated, actorUserID); err != nil {
 			return err
 		}
 		action := "application.enabled"

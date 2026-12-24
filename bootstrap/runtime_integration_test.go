@@ -17,7 +17,10 @@ import (
 	"time"
 
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
+	applicationprojection "github.com/darkerjoe/lioniam/application/projection"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -1081,6 +1084,33 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	status, payload = apiJSON(t, http.MethodGet, invitationsURL+"?status=revoked&size=100", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revoked invitation list status = %d payload=%v", status, payload)
+	}
+
+	// Application events are projected into the history read model and exposed by the admin API.
+	historyProjector := &applicationprojection.HistoryProjector{History: applicationinfra.NewEventHistoryStore(app.DB)}
+	var applicationEvent auditdomain.OutboxEvent
+	var applicationPayload []byte
+	if err := app.DB.QueryRow(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, available_at, attempts
+		FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'application.created'
+		ORDER BY created_at LIMIT 1`, serviceApp.AppID()).Scan(
+		&applicationEvent.ID, &applicationEvent.EventType, &applicationEvent.AggregateType,
+		&applicationEvent.AggregateID, &applicationPayload, &applicationEvent.AvailableAt, &applicationEvent.Attempts,
+	); err != nil {
+		t.Fatalf("find application outbox event: %v", err)
+	}
+	applicationEvent.Payload = json.RawMessage(applicationPayload)
+	if err := historyProjector.Handle(ctx, applicationEvent); err != nil {
+		t.Fatalf("project application event: %v", err)
+	}
+	if err := historyProjector.Handle(ctx, applicationEvent); err != nil {
+		t.Fatalf("project duplicate application event: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/applications/"+serviceApp.AppID()+"/events", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("application events status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) != 1 {
+		t.Fatalf("application events payload = %+v", payload)
 	}
 
 	// The last platform administrator cannot be removed.

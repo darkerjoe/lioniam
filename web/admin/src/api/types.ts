@@ -136,6 +136,15 @@ export type Application = {
   updated_at: string;
 };
 
+export type ApplicationEvent = {
+  event_id: string;
+  app_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  occurred_at: string;
+  projected_at: string;
+};
+
 export type ApplicationRequestStatus = 'pending_review' | 'approved' | 'rejected' | 'cancelled';
 
 export type ApplicationRequest = {

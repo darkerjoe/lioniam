@@ -25,6 +25,7 @@ func registerApplicationRoutes(app *liongo.App, api *applicationinterfaces.API) 
 		"application.request.create":            api.CreateApplicationRequest,
 		"admin.applications.collection":         api.AdminApplicationsCollection,
 		"admin.applications.item":               api.AdminApplicationItem,
+		"admin.applications.events":             api.AdminApplicationEvents,
 		"admin.applications.disable":            api.AdminDisableApplication,
 		"admin.applications.enable":             api.AdminEnableApplication,
 		"admin.applications.secrets.collection": api.AdminSecretsCollection,
@@ -53,6 +54,10 @@ func registerApplicationRoutes(app *liongo.App, api *applicationinterfaces.API) 
 		{
 			RouteName: "admin.applications.item", ActionName: "admin.applications.item",
 			Protocols: []string{"http"}, Operations: []string{"GET", "PATCH"}, Target: "/v1/admin/applications/{app_id}",
+		},
+		{
+			RouteName: "admin.applications.events", ActionName: "admin.applications.events",
+			Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/applications/{app_id}/events",
 		},
 		{
 			RouteName: "admin.applications.disable", ActionName: "admin.applications.disable",

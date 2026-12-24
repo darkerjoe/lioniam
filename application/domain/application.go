@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/google/uuid"
 )
@@ -30,6 +31,7 @@ type Application struct {
 	createdByUserID         string
 	createdAt               time.Time
 	updatedAt               time.Time
+	events                  []event.Event
 }
 
 // NewApplicationParams 是创建或从仓储重建聚合根所需的完整状态下快照。
@@ -223,7 +225,37 @@ func (a Application) Update(input ApplicationUpdate) (Application, error) {
 	if err := updated.validate(); err != nil {
 		return Application{}, err
 	}
-	return updated, nil
+	return updated.withEvent(ApplicationUpdated{applicationEventBase{
+		data: newApplicationEventData(updated, input.UpdatedAt), occurredOn: input.UpdatedAt,
+	}}), nil
+}
+
+// RecordCreated 记录应用创建事件。构造函数同时用于仓储重建，因此创建事件由创建用例显式记录。
+func (a Application) RecordCreated(occurredOn time.Time) Application {
+	if occurredOn.IsZero() {
+		occurredOn = a.updatedAt
+	}
+	return a.withEvent(ApplicationCreated{applicationEventBase{
+		data: newApplicationEventData(a, occurredOn), occurredOn: occurredOn,
+	}})
+}
+
+// Events 返回聚合已记录的领域事件副本。
+func (a Application) Events() []event.Event {
+	return platformdomain.CloneSlice(a.events)
+}
+
+// ClearEvents 返回清空事件后的聚合副本。
+func (a Application) ClearEvents() Application {
+	a.events = nil
+	return a
+}
+
+func (a Application) withEvent(domainEvent event.Event) Application {
+	events := make([]event.Event, len(a.events), len(a.events)+1)
+	copy(events, a.events)
+	a.events = append(events, domainEvent)
+	return a
 }
 
 func (a Application) Disable(now time.Time) (Application, error) {
@@ -235,7 +267,9 @@ func (a Application) Disable(now time.Time) (Application, error) {
 	}
 	a.status = StatusDisabled
 	a.updatedAt = now
-	return a, nil
+	return a.withEvent(ApplicationDisabled{applicationEventBase{
+		data: newApplicationEventData(a, now), occurredOn: now,
+	}}), nil
 }
 
 func (a Application) Enable(now time.Time) (Application, error) {
@@ -247,7 +281,9 @@ func (a Application) Enable(now time.Time) (Application, error) {
 	}
 	a.status = StatusActive
 	a.updatedAt = now
-	return a, nil
+	return a.withEvent(ApplicationEnabled{applicationEventBase{
+		data: newApplicationEventData(a, now), occurredOn: now,
+	}}), nil
 }
 
 func (a Application) HasRedirectURI(uri string) bool {

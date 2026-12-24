@@ -208,6 +208,61 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if resourceType.ID == "" || !strings.HasSuffix(permission.PermissionKey, ".workflow.read") {
 		t.Fatalf("unexpected catalog result: %+v %+v", resourceType, permission)
 	}
+
+	eventApp, eventSecret, err := app.Apps.Create(ctx, applicationservice.CreateInput{
+		Name: "Event App", Slug: "event-app-" + suffix, ClientType: applicationdomain.ClientConfidential,
+		TokenEndpointAuthMethod: applicationdomain.AuthMethodBasic,
+		AllowedGrantTypes:       []string{"authorization_code"},
+		RedirectURIs:            []string{"https://events.example.com/callback"},
+		AllowedScopes:           []string{"openid"},
+	})
+	if err != nil {
+		t.Fatalf("create event app: %v", err)
+	}
+	updatedEventApp, err := app.Apps.UpdateClient(ctx, applicationservice.UpdateClientInput{
+		AppID: eventApp.AppID(), Name: "Event App Updated",
+		TokenEndpointAuthMethod: eventApp.TokenEndpointAuthMethod(),
+		AllowedGrantTypes:       eventApp.AllowedGrantTypes(), RedirectURIs: eventApp.RedirectURIs(),
+		PostLogoutRedirectURIs: eventApp.PostLogoutRedirectURIs(), AllowedScopes: eventApp.AllowedScopes(),
+		Branding: eventApp.Branding(), ActorUserID: reviewer.ID(),
+	})
+	if err != nil || updatedEventApp.Name() != "Event App Updated" {
+		t.Fatalf("update event app: %+v err=%v", updatedEventApp, err)
+	}
+	if _, err := app.Apps.SetApplicationStatus(ctx, eventApp.AppID(), applicationdomain.StatusDisabled, reviewer.ID()); err != nil {
+		t.Fatalf("disable event app: %v", err)
+	}
+	if _, err := app.Apps.SetApplicationStatus(ctx, eventApp.AppID(), applicationdomain.StatusActive, reviewer.ID()); err != nil {
+		t.Fatalf("enable event app: %v", err)
+	}
+	rows, err := app.DB.Query(ctx, `SELECT event_type, payload::text FROM outbox_events
+		WHERE aggregate_type = 'application' AND aggregate_id = $1 ORDER BY created_at, event_type`, eventApp.AppID())
+	if err != nil {
+		t.Fatalf("query application outbox events: %v", err)
+	}
+	eventTypes := map[string]bool{}
+	for rows.Next() {
+		var eventType, payload string
+		if err := rows.Scan(&eventType, &payload); err != nil {
+			rows.Close()
+			t.Fatalf("scan application outbox event: %v", err)
+		}
+		eventTypes[eventType] = true
+		if eventSecret != "" && strings.Contains(payload, eventSecret) {
+			rows.Close()
+			t.Fatal("application outbox payload leaked the raw client secret")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate application outbox events: %v", err)
+	}
+	rows.Close()
+	for _, eventType := range []string{"application.created", "application.updated", "application.disabled", "application.enabled"} {
+		if !eventTypes[eventType] {
+			t.Fatalf("missing application outbox event %s, got %+v", eventType, eventTypes)
+		}
+	}
 }
 
 func auditCount(t *testing.T, db *pgxpool.Pool, action, result, reason string) int {

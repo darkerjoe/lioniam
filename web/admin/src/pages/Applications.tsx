@@ -9,12 +9,12 @@ import { LionPageHeader } from '@dmt/lionui-react';
 import { errorMessage } from '../api/client';
 import {
   approveApplicationRequest, createApplication, createApplicationSecret, createPermission, createResourceType,
-  disableApplication, enableApplication, getApplication, listApplicationRequests, listApplicationSecrets,
+  disableApplication, enableApplication, getApplication, listApplicationEvents, listApplicationRequests, listApplicationSecrets,
   listApplications, listPermissions, listResourceTypes, rejectApplicationRequest, revokeApplicationSecret,
   retireApplicationSecret, updateApplication,
 } from '../api/admin';
 import type {
-  AppSecret, Application, ApplicationRequest, ApplicationRequestStatus, Permission, ResourceType,
+  AppSecret, Application, ApplicationEvent, ApplicationRequest, ApplicationRequestStatus, Permission, ResourceType,
 } from '../api/types';
 import { useAdmin } from '../auth/AdminContext';
 import { formatDateTime } from '../utils/format';
@@ -86,10 +86,11 @@ export function Applications() {
   const [submitting, setSubmitting] = useState(false);
   const [secretReveal, setSecretReveal] = useState<{ title: string; secret: string } | null>(null);
   const [detailApp, setDetailApp] = useState<Application | null>(null);
-  const [drawerTab, setDrawerTab] = useState('overview');
+  const [drawerTab, setDrawerTab] = useState('secrets');
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState('');
   const [secrets, setSecrets] = useState<AppSecret[]>([]);
+  const [events, setEvents] = useState<ApplicationEvent[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [resourceTypes, setResourceTypes] = useState<ResourceType[]>([]);
   const [rejectTarget, setRejectTarget] = useState<ApplicationRequest | null>(null);
@@ -238,16 +239,18 @@ export function Applications() {
 
   const openDetail = async (app: Application) => {
     setDetailApp(app);
-    setDrawerTab('overview');
+    setDrawerTab('secrets');
     setDrawerError('');
     setDrawerLoading(true);
     try {
-      const [secretList, permissionList, resourceTypeList] = await Promise.all([
+      const [secretList, eventPage, permissionList, resourceTypeList] = await Promise.all([
         listApplicationSecrets(app.app_id),
+        listApplicationEvents(app.app_id, { page: 1, size: 20 }),
         listPermissions({ appId: app.app_id }),
         listResourceTypes(app.app_id),
       ]);
       setSecrets(secretList);
+      setEvents(eventPage.items);
       setPermissions(permissionList);
       setResourceTypes(resourceTypeList);
       resourceTypeForm.resetFields();
@@ -723,6 +726,37 @@ export function Applications() {
                         ]}
                       />
                     </>
+                  ),
+                },
+                {
+                  key: 'events',
+                  label: '事件历史',
+                  children: (
+                    <Table
+                      rowKey="event_id"
+                      loading={drawerLoading}
+                      dataSource={events}
+                      pagination={false}
+                      size="small"
+                      expandable={{
+                        expandedRowRender: (record: ApplicationEvent) => (
+                          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                            {JSON.stringify(record.payload, null, 2)}
+                          </pre>
+                        ),
+                      }}
+                      columns={[
+                        { title: '事件类型', dataIndex: 'event_type', key: 'event_type' },
+                        {
+                          title: '发生时间', dataIndex: 'occurred_at', key: 'occurred_at',
+                          render: (value: string) => formatDateTime(value),
+                        },
+                        {
+                          title: '投影时间', dataIndex: 'projected_at', key: 'projected_at',
+                          render: (value: string) => formatDateTime(value),
+                        },
+                      ]}
+                    />
                   ),
                 },
                 {
