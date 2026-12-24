@@ -1,14 +1,16 @@
 # LionIAM 管理后台（web/admin）
 
-基于 LionUI v0.1.0 `export:starter` 导出的独立项目，已按 LionIAM 路由与菜单改造：
+基于 LionUI `export:starter` 导出的独立项目，已按 LionIAM 路由与菜单改造；当前使用 LionUI v0.2.0（侧栏用户面板、可收放菜单与侧栏搜索、顶栏用户菜单、5 套皮肤与主题切换）：
 
 - 构建基路径：`/admin/`
 - 路由与菜单：总览、用户、注册审核、租户、应用、角色与授权、审计
-- UI 依赖：`@dmt/lionui-react`（`vendor/dmt-lionui-react-0.1.0.tgz`）、Ant Design 6
+- UI 依赖：`@dmt/lionui-react`（`vendor/dmt-lionui-react-0.2.0.tgz`）、Ant Design 6
 - OAuth 登录壳：`iam-admin` 公开客户端、授权码 + PKCE、`redirect_uri=/admin/oauth/callback`、access token 仅保存于页面内存
 - `/v1/admin/*` 业务管理接口尚未实现（M4）
 
 ## 启动
+
+> 本项目的 `.npmrc` 已设置 `package-import-method=copy`，避免 pnpm 在 Windows 上使用硬链接导入 `esbuild.exe` 时继承异常 ACL。若依赖已装好且能正常启动，不需要为此重新安装。
 
 在仓库 `web/` 目录执行：
 

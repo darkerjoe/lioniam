@@ -49,7 +49,7 @@ type ApproveForm = { tenant_id: string; role_ids: string[]; note: string };
 
 export function RegistrationRequests() {
   const { me, selectedTenantId } = useAdmin();
-  const [status, setStatus] = useState('pending_review');
+  const [status, setStatus] = useState('');
   const [tenantFilter, setTenantFilter] = useState('');
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);

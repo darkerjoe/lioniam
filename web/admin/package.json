@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
-    "@dmt/lionui-react": "file:./vendor/dmt-lionui-react-0.1.0.tgz",
+    "@dmt/lionui-react": "file:./vendor/dmt-lionui-react-0.2.0.tgz",
     "@fontsource/source-sans-pro": "^5.1.1",
     "antd": "^6.7.4",
     "react": "^18.3.1",

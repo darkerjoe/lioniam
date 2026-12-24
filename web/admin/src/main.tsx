@@ -15,7 +15,7 @@ import { router } from './router';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <LionProvider skin="blue" locale={zhCN}>
+    <LionProvider defaultSkin="blue" locale={zhCN}>
       <RouterProvider router={router} />
     </LionProvider>
   </StrictMode>,
