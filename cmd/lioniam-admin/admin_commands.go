@@ -95,8 +95,8 @@ func createTenant(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("tenant ready: id=%s slug=%s\n", tenant.ID, tenant.Slug)
-		if role, err := app.Authz.FindRoleByCode(ctx, tenant.ID, "tenant_admin"); err == nil {
+		fmt.Printf("tenant ready: id=%s slug=%s\n", tenant.ID(), tenant.Slug())
+		if role, err := app.Authz.FindRoleByCode(ctx, tenant.ID(), "tenant_admin"); err == nil {
 			fmt.Printf("tenant_admin role: id=%s code=%s\n", role.ID, role.Code)
 		}
 		return nil

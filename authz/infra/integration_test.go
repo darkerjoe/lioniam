@@ -28,9 +28,12 @@ func TestTenantAdminRoleProvisioningAndInvitationBinding(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	tenantID := ids.MustNew()
-	tenant := tenancydomain.Tenant{
+	tenant, err := tenancydomain.NewTenant(tenancydomain.NewTenantParams{
 		ID: tenantID, Name: "Role Tenant", Slug: "role-test-" + tenantID, Status: tenancydomain.TenantActive,
-		Settings: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+		Settings: tenancydomain.TenantSettings{}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new tenant: %v", err)
 	}
 	if err := tenancyinfra.NewTenantStore(pool).Create(ctx, tenant); err != nil {
 		t.Fatalf("create tenant: %v", err)

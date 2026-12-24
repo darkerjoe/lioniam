@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/clock"
@@ -118,49 +117,36 @@ func New(opts Options) (*Service, error) {
 type CreateTenantInput struct {
 	Name        string
 	Slug        string
-	Settings    []byte
+	Settings    domain.TenantSettings
 	ActorUserID string
 }
 
 // CreateTenant 创建租户。
 func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (domain.Tenant, error) {
-	name := strings.TrimSpace(input.Name)
-	slug := strings.ToLower(strings.TrimSpace(input.Slug))
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return domain.Tenant{}, fmt.Errorf("tenant name must be 1-100 characters")
-	}
-	if slug == "" || len(slug) > 64 {
-		return domain.Tenant{}, fmt.Errorf("tenant slug must be 1-64 characters")
-	}
 	id, err := ids.New()
 	if err != nil {
 		return domain.Tenant{}, err
 	}
-	settings := input.Settings
-	if len(settings) == 0 {
-		settings = []byte(`{}`)
-	}
-	var parsedSettings map[string]any
-	if err := json.Unmarshal(settings, &parsedSettings); err != nil {
-		return domain.Tenant{}, fmt.Errorf("tenant settings must be a JSON object")
-	}
 	now := s.now()
-	tenant := domain.Tenant{
-		ID: id, Name: name, Slug: slug, Status: domain.TenantActive,
-		Settings: settings, CreatedAt: now, UpdatedAt: now,
+	tenant, err := domain.NewTenant(domain.NewTenantParams{
+		ID: id, Name: input.Name, Slug: input.Slug, Status: domain.TenantActive,
+		Settings: input.Settings, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.Tenant{}, err
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Tenants.Create(txCtx, tenant); err != nil {
 			return err
 		}
 		if s.opts.Roles != nil {
-			if err := s.opts.Roles.ProvisionTenant(txCtx, tenant.ID, now); err != nil {
+			if err := s.opts.Roles.ProvisionTenant(txCtx, tenant.ID(), now); err != nil {
 				return err
 			}
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			TenantID: tenant.ID, ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
-			Action: "tenant.created", TargetType: "tenant", TargetID: tenant.ID, Result: "success",
+			TenantID: tenant.ID(), ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
+			Action: "tenant.created", TargetType: "tenant", TargetID: tenant.ID(), Result: "success",
 		})
 	}); err != nil {
 		return domain.Tenant{}, err
@@ -202,7 +188,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		}
 		return InviteResult{}, err
 	}
-	if tenant.Status != domain.TenantActive {
+	if tenant.Status() != domain.TenantActive {
 		return InviteResult{}, fmt.Errorf("tenant is not active")
 	}
 	if s.opts.Users != nil {
@@ -214,7 +200,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 			return InviteResult{}, fmt.Errorf("email is already registered")
 		}
 	}
-	if _, err := s.opts.Invitations.FindPendingByTenantEmail(ctx, tenant.ID, email); err == nil {
+	if _, err := s.opts.Invitations.FindPendingByTenantEmail(ctx, tenant.ID(), email); err == nil {
 		return InviteResult{}, fmt.Errorf("an active invitation already exists for this email")
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return InviteResult{}, err
@@ -223,7 +209,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		if s.opts.Roles == nil {
 			return InviteResult{}, fmt.Errorf("role service is unavailable")
 		}
-		if err := s.opts.Roles.ValidateTenantRoles(ctx, tenant.ID, input.RoleIDs); err != nil {
+		if err := s.opts.Roles.ValidateTenantRoles(ctx, tenant.ID(), input.RoleIDs); err != nil {
 			return InviteResult{}, err
 		}
 	}
@@ -243,7 +229,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		ttl = input.ExpiresIn
 	}
 	invitation := domain.Invitation{
-		ID: id, TenantID: tenant.ID, Email: email, TokenHash: crypto.HashToken(rawToken),
+		ID: id, TenantID: tenant.ID(), Email: email, TokenHash: crypto.HashToken(rawToken),
 		Status: domain.InvitationPending, InvitedByUserID: input.InvitedByUserID,
 		ExpiresAt: now.Add(ttl), CreatedAt: now,
 	}
@@ -261,7 +247,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 		if err != nil {
 			return err
 		}
-		emailText := fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name, ttl, link)
+		emailText := fmt.Sprintf("你已被邀请加入租户「%s」。请在 %s 内打开链接设置密码：%s", tenant.Name(), ttl, link)
 		payloadValue := auditdomain.EmailSendPayload{To: []string{email}, Subject: "邀请你加入 LionIAM"}
 		if s.opts.EmailCipher != nil {
 			sealed, err := s.opts.EmailCipher.SealString(emailText)
@@ -284,7 +270,7 @@ func (s *Service) Invite(ctx context.Context, input InviteInput) (InviteResult, 
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			TenantID: tenant.ID, ActorType: actorTypeFor(input.InvitedByUserID), ActorID: input.InvitedByUserID,
+			TenantID: tenant.ID(), ActorType: actorTypeFor(input.InvitedByUserID), ActorID: input.InvitedByUserID,
 			Action: "invitation.created", TargetType: "invitation", TargetID: invitation.ID, Result: "success",
 			Metadata: auditMetadata(map[string]any{"email": email, "role_ids": input.RoleIDs}),
 		}); err != nil {
@@ -310,7 +296,7 @@ func (s *Service) JoinTenant(ctx context.Context, tenantID, userID string, now t
 			}
 			return err
 		}
-		if tenant.Status != domain.TenantActive {
+		if tenant.Status() != domain.TenantActive {
 			return fmt.Errorf("tenant is not active")
 		}
 		if _, err := s.opts.Memberships.FindByTenantUser(txCtx, tenantID, userID); err == nil {

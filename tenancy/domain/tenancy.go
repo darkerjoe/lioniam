@@ -14,7 +14,12 @@ package domain
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
+	"github.com/google/uuid"
 )
 
 // ErrNotFound 表示租户/成员/邀请不存在。
@@ -33,16 +38,121 @@ const (
 	TenantDeleted         TenantStatus = "deleted"
 )
 
-// Tenant 是租户。
+// Tenant 是租户聚合根。字段保持私有，通过构造函数和更新方法维护不变量。
 type Tenant struct {
+	id        string
+	name      string
+	slug      string
+	status    TenantStatus
+	settings  TenantSettings
+	createdAt time.Time
+	updatedAt time.Time
+	deletedAt *time.Time
+}
+
+type NewTenantParams struct {
 	ID        string
 	Name      string
 	Slug      string
 	Status    TenantStatus
-	Settings  []byte
+	Settings  TenantSettings
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	DeletedAt *time.Time
+}
+
+type TenantUpdate struct {
+	Name      *string
+	Settings  *TenantSettings
+	Status    *TenantStatus
+	UpdatedAt time.Time
+}
+
+func NewTenant(params NewTenantParams) (Tenant, error) {
+	tenant := Tenant{
+		id:        strings.TrimSpace(params.ID),
+		name:      strings.TrimSpace(params.Name),
+		status:    params.Status,
+		settings:  params.Settings.Clone(),
+		createdAt: params.CreatedAt,
+		updatedAt: params.UpdatedAt,
+	}
+	slug, err := platformdomain.ParseSlug(params.Slug, platformdomain.SlugOptions{
+		Field: "slug", CodePrefix: "tenant", MaxLength: 64,
+	})
+	if err != nil {
+		return Tenant{}, err
+	}
+	tenant.slug = slug
+	if params.DeletedAt != nil {
+		deletedAt := *params.DeletedAt
+		tenant.deletedAt = &deletedAt
+	}
+	if err := tenant.validate(); err != nil {
+		return Tenant{}, err
+	}
+	return tenant, nil
+}
+
+func (t Tenant) validate() error {
+	if _, err := uuid.Parse(t.id); err != nil {
+		return platformdomain.Validation("id", "tenant.id.invalid", "tenant id must be a UUID")
+	}
+	if count := utf8.RuneCountInString(t.name); count < 1 || count > 100 {
+		return platformdomain.Validation("name", "tenant.name.invalid", "tenant name must be 1-100 characters")
+	}
+	if t.slug == "" || len(t.slug) > 64 {
+		return platformdomain.Validation("slug", "tenant.slug.invalid", "tenant slug must be 1-64 characters")
+	}
+	switch t.status {
+	case TenantActive, TenantDisabled, TenantPendingDeletion, TenantDeleted:
+	default:
+		return platformdomain.Validation("status", "tenant.status.invalid", "invalid tenant status")
+	}
+	if t.createdAt.IsZero() || t.updatedAt.IsZero() {
+		return platformdomain.Validation("created_at", "tenant.timestamp.required", "tenant timestamps are required")
+	}
+	if t.updatedAt.Before(t.createdAt) {
+		return platformdomain.Validation("updated_at", "tenant.timestamp.invalid", "updated_at must not be before created_at")
+	}
+	return nil
+}
+
+// Update 返回租户新状态；ID、slug、创建时间和删除标记不可通过此方法修改。
+func (t Tenant) Update(input TenantUpdate) (Tenant, error) {
+	updated := t
+	if input.Name != nil {
+		updated.name = strings.TrimSpace(*input.Name)
+	}
+	if input.Settings != nil {
+		updated.settings = input.Settings.Clone()
+	}
+	if input.Status != nil {
+		if *input.Status != TenantActive && *input.Status != TenantDisabled {
+			return Tenant{}, platformdomain.Validation("status", "tenant.status.invalid", "tenant status must be active or disabled")
+		}
+		updated.status = *input.Status
+	}
+	updated.updatedAt = input.UpdatedAt
+	if err := updated.validate(); err != nil {
+		return Tenant{}, err
+	}
+	return updated, nil
+}
+
+func (t Tenant) ID() string               { return t.id }
+func (t Tenant) Name() string             { return t.name }
+func (t Tenant) Slug() string             { return t.slug }
+func (t Tenant) Status() TenantStatus     { return t.status }
+func (t Tenant) Settings() TenantSettings { return t.settings.Clone() }
+func (t Tenant) CreatedAt() time.Time     { return t.createdAt }
+func (t Tenant) UpdatedAt() time.Time     { return t.updatedAt }
+func (t Tenant) DeletedAt() *time.Time {
+	if t.deletedAt == nil {
+		return nil
+	}
+	value := *t.deletedAt
+	return &value
 }
 
 // MembershipStatus 是成员状态。

@@ -13,8 +13,10 @@ package infra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/tenancy/domain"
@@ -34,9 +36,13 @@ func NewTenantStore(pool *pgxpool.Pool) *TenantStore {
 
 // Create 创建租户。
 func (s *TenantStore) Create(ctx context.Context, tenant domain.Tenant) error {
-	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO tenants (id, name, slug, status, settings, created_at, updated_at, deleted_at)
+	settings, err := json.Marshal(tenant.Settings())
+	if err != nil {
+		return fmt.Errorf("tenancy tenant: encode settings: %w", err)
+	}
+	_, err = database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO tenants (id, name, slug, status, settings, created_at, updated_at, deleted_at)
 		VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-		tenant.ID, tenant.Name, tenant.Slug, tenant.Status, string(tenant.Settings), tenant.CreatedAt, tenant.UpdatedAt, tenant.DeletedAt)
+		tenant.ID(), tenant.Name(), tenant.Slug(), tenant.Status(), string(settings), tenant.CreatedAt(), tenant.UpdatedAt(), tenant.DeletedAt())
 	if err != nil {
 		return fmt.Errorf("tenancy tenant: create: %w", err)
 	}
@@ -44,9 +50,13 @@ func (s *TenantStore) Create(ctx context.Context, tenant domain.Tenant) error {
 }
 
 func (s *TenantStore) Update(ctx context.Context, tenant domain.Tenant) error {
+	settings, err := json.Marshal(tenant.Settings())
+	if err != nil {
+		return fmt.Errorf("tenancy tenant: encode settings: %w", err)
+	}
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE tenants SET name = $2, status = $3, settings = $4::jsonb,
 		updated_at = $5, deleted_at = $6 WHERE id = $1::uuid`,
-		tenant.ID, tenant.Name, tenant.Status, string(tenant.Settings), tenant.UpdatedAt, tenant.DeletedAt)
+		tenant.ID(), tenant.Name(), tenant.Status(), string(settings), tenant.UpdatedAt(), tenant.DeletedAt())
 	if err != nil {
 		return fmt.Errorf("tenancy tenant: update: %w", err)
 	}
@@ -70,13 +80,10 @@ func (s *TenantStore) List(ctx context.Context, status string, limit, offset int
 	defer rows.Close()
 	var result []domain.Tenant
 	for rows.Next() {
-		var tenant domain.Tenant
-		var settings []byte
-		if err := rows.Scan(&tenant.ID, &tenant.Name, &tenant.Slug, &tenant.Status, &settings,
-			&tenant.CreatedAt, &tenant.UpdatedAt, &tenant.DeletedAt); err != nil {
-			return nil, 0, fmt.Errorf("tenancy tenant: scan: %w", err)
+		tenant, err := scanTenant(rows)
+		if err != nil {
+			return nil, 0, err
 		}
-		tenant.Settings = settings
 		result = append(result, tenant)
 	}
 	if err := rows.Err(); err != nil {
@@ -85,38 +92,55 @@ func (s *TenantStore) List(ctx context.Context, status string, limit, offset int
 	return result, total, nil
 }
 
-// FindByID 按 ID 查询租户。
-func (s *TenantStore) FindByID(ctx context.Context, id string) (domain.Tenant, error) {
-	var tenant domain.Tenant
-	var settings []byte
-	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, name, slug, status, settings, created_at, updated_at, deleted_at
-		FROM tenants WHERE id = $1::uuid`, id).Scan(
-		&tenant.ID, &tenant.Name, &tenant.Slug, &tenant.Status, &settings, &tenant.CreatedAt, &tenant.UpdatedAt, &tenant.DeletedAt,
-	)
-	if err != nil {
+func scanTenant(row pgx.Row) (domain.Tenant, error) {
+	var id, name, slug, status string
+	var settingsRaw []byte
+	var createdAt, updatedAt time.Time
+	var deletedAt *time.Time
+	if err := row.Scan(&id, &name, &slug, &status, &settingsRaw, &createdAt, &updatedAt, &deletedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Tenant{}, domain.ErrNotFound
 		}
+		return domain.Tenant{}, fmt.Errorf("tenancy tenant: scan: %w", err)
+	}
+	settings, err := domain.ParseTenantSettings(settingsRaw)
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("tenancy tenant: scan settings: %w", err)
+	}
+	tenant, err := domain.NewTenant(domain.NewTenantParams{
+		ID: id, Name: name, Slug: slug, Status: domain.TenantStatus(status), Settings: settings,
+		CreatedAt: createdAt, UpdatedAt: updatedAt, DeletedAt: deletedAt,
+	})
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("tenancy tenant: rebuild: %w", err)
+	}
+	return tenant, nil
+}
+
+// FindByID 按 ID 查询租户。
+func (s *TenantStore) FindByID(ctx context.Context, id string) (domain.Tenant, error) {
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, name, slug, status, settings, created_at, updated_at, deleted_at
+		FROM tenants WHERE id = $1::uuid`, id)
+	tenant, err := scanTenant(row)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Tenant{}, err
+		}
 		return domain.Tenant{}, fmt.Errorf("tenancy tenant: find: %w", err)
 	}
-	tenant.Settings = settings
 	return tenant, nil
 }
 
 // FindBySlug 按 slug 查询租户。
 func (s *TenantStore) FindBySlug(ctx context.Context, slug string) (domain.Tenant, error) {
-	var tenant domain.Tenant
-	var settings []byte
-	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, name, slug, status, settings, created_at, updated_at, deleted_at
-		FROM tenants WHERE slug = $1`, slug).Scan(
-		&tenant.ID, &tenant.Name, &tenant.Slug, &tenant.Status, &settings, &tenant.CreatedAt, &tenant.UpdatedAt, &tenant.DeletedAt,
-	)
+	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, name, slug, status, settings, created_at, updated_at, deleted_at
+		FROM tenants WHERE slug = $1`, slug)
+	tenant, err := scanTenant(row)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Tenant{}, domain.ErrNotFound
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Tenant{}, err
 		}
 		return domain.Tenant{}, fmt.Errorf("tenancy tenant: find by slug: %w", err)
 	}
-	tenant.Settings = settings
 	return tenant, nil
 }

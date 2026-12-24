@@ -38,14 +38,17 @@ func TestTenancyRepositoryRoundTrip(t *testing.T) {
 	}
 
 	tenantStore := NewTenantStore(pool)
-	tenant := domain.Tenant{
+	tenant, err := domain.NewTenant(domain.NewTenantParams{
 		ID: tenantID, Name: "Repo Tenant", Slug: slug, Status: domain.TenantActive,
-		Settings: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+		Settings: domain.TenantSettings{}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("new tenant: %v", err)
 	}
 	if err := tenantStore.Create(ctx, tenant); err != nil {
 		t.Fatalf("create tenant: %v", err)
 	}
-	if got, err := tenantStore.FindBySlug(ctx, slug); err != nil || got.ID != tenantID {
+	if got, err := tenantStore.FindBySlug(ctx, slug); err != nil || got.ID() != tenantID {
 		t.Fatalf("find tenant = %+v, %v", got, err)
 	}
 

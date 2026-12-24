@@ -107,8 +107,12 @@ func (a *API) AdminTenantsCollection(ctx context.Context, invocation core.Invoca
 		if err := decodeRequiredJSON(r, &body); err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 		}
+		settings, err := tenancydomain.ParseTenantSettings(body.Settings)
+		if err != nil {
+			return a.fail(err), nil
+		}
 		tenant, err := a.Service.CreateTenant(ctx, tenancyservice.CreateTenantInput{
-			Name: body.Name, Slug: body.Slug, Settings: body.Settings, ActorUserID: access.SubjectID,
+			Name: body.Name, Slug: body.Slug, Settings: settings, ActorUserID: access.SubjectID,
 		})
 		if err != nil {
 			return a.fail(err), nil
@@ -150,9 +154,13 @@ func (a *API) AdminTenantItem(ctx context.Context, invocation core.Invocation) (
 		if err := decodeRequiredJSON(r, &body); err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 		}
-		var settings []byte
+		var settings *tenancydomain.TenantSettings
 		if len(body.Settings) > 0 {
-			settings = body.Settings
+			parsed, err := tenancydomain.ParseTenantSettings(body.Settings)
+			if err != nil {
+				return a.fail(err), nil
+			}
+			settings = &parsed
 		}
 		tenant, err := a.Service.UpdateTenant(ctx, tenantID, tenancyservice.UpdateTenantInput{
 			Name: body.Name, Settings: settings, Status: body.Status, ActorUserID: access.SubjectID,
@@ -435,14 +443,14 @@ func hasScope(scope, wanted string) bool {
 }
 
 func tenantResponse(tenant tenancydomain.Tenant) map[string]any {
-	settings := json.RawMessage(tenant.Settings)
-	if len(tenant.Settings) == 0 {
-		settings = json.RawMessage(`{}`)
+	settings, err := json.Marshal(tenant.Settings())
+	if err != nil {
+		settings = []byte(`{}`)
 	}
 	return map[string]any{
-		"id": tenant.ID, "name": tenant.Name, "slug": tenant.Slug, "status": tenant.Status,
-		"settings": settings, "created_at": tenant.CreatedAt, "updated_at": tenant.UpdatedAt,
-		"deleted_at": tenant.DeletedAt,
+		"id": tenant.ID(), "name": tenant.Name(), "slug": tenant.Slug(), "status": tenant.Status(),
+		"settings": json.RawMessage(settings), "created_at": tenant.CreatedAt(), "updated_at": tenant.UpdatedAt(),
+		"deleted_at": tenant.DeletedAt(),
 	}
 }
 

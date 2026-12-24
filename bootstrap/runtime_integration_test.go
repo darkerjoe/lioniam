@@ -75,13 +75,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("create tenant B: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID, member.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), member.ID, now); err != nil {
 		t.Fatalf("join member: %v", err)
 	}
-	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID, tenantAdmin.ID, now); err != nil {
+	if err := app.Tenancy.JoinTenant(ctx, tenantA.ID(), tenantAdmin.ID, now); err != nil {
 		t.Fatalf("join tenant admin: %v", err)
 	}
-	if err := app.Authz.AssignRoleByCode(ctx, tenantA.ID, tenantAdmin.ID, "tenant_admin", ""); err != nil {
+	if err := app.Authz.AssignRoleByCode(ctx, tenantA.ID(), tenantAdmin.ID, "tenant_admin", ""); err != nil {
 		t.Fatalf("assign tenant admin role: %v", err)
 	}
 	if err := authzinfra.NewPlatformAdminStore(app.DB).Grant(ctx, platformAdmin.ID, ""); err != nil {
@@ -143,20 +143,20 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("resolve status = %d payload=%v", status, payload)
 	}
 	principal := dataObject(t, payload)
-	if principal["platform_admin"] != false || !containsAny(principal["tenant_ids"], tenantA.ID) || principal["home_tenant_id"] != tenantA.ID {
+	if principal["platform_admin"] != false || !containsAny(principal["tenant_ids"], tenantA.ID()) || principal["home_tenant_id"] != tenantA.ID() {
 		t.Fatalf("unexpected principal: %+v", principal)
 	}
-	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", memberToken, map[string]any{"tenant_id": tenantB.ID})
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", memberToken, map[string]any{"tenant_id": tenantB.ID()})
 	if status != http.StatusForbidden {
 		t.Fatalf("resolve non-member tenant status = %d, want 403", status)
 	}
-	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", platformToken, map[string]any{"tenant_id": tenantB.ID})
+	status, _ = apiJSON(t, http.MethodPost, server.URL+"/v1/principals/resolve", platformToken, map[string]any{"tenant_id": tenantB.ID()})
 	if status != http.StatusOK {
 		t.Fatalf("platform admin resolve tenant B status = %d, want 200", status)
 	}
 
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("member authorize status = %d payload=%v", status, payload)
@@ -166,7 +166,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("unexpected member decision: %+v", decision)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", adminToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("tenant admin authorize status = %d", status)
@@ -179,7 +179,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("allow decision should include fields: %+v", decision)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", platformToken, map[string]any{
-		"tenant_id": tenantB.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+		"tenant_id": tenantB.ID(), "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
 	})
 	if status != http.StatusOK {
 		t.Fatalf("platform admin authorize status = %d", status)
@@ -189,27 +189,27 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("unexpected platform admin decision: %+v", decision)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.unknown.action",
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.unknown.action",
 	})
 	if status != http.StatusOK || dataObject(t, payload)["reason"] != "unknown_permission" {
 		t.Fatalf("unknown permission should deny: status=%d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": "other.type", "id": "member-1"}, "action": "iam.member.manage",
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "other.type", "id": "member-1"}, "action": "iam.member.manage",
 	})
 	if status != http.StatusOK || dataObject(t, payload)["reason"] != "resource_type_mismatch" {
 		t.Fatalf("resource type mismatch should deny: status=%d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantB.ID, "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
+		"tenant_id": tenantB.ID(), "resource": map[string]any{"type": "iam.member", "id": "member-1"}, "action": "iam.member.manage",
 	})
 	if status != http.StatusOK || dataObject(t, payload)["reason"] != "tenant_mismatch" {
 		t.Fatalf("tenant mismatch should deny: status=%d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize:batch", adminToken, map[string]any{
 		"requests": []any{
-			map[string]any{"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage"},
-			map[string]any{"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "w1"}, "action": permissionKey},
+			map[string]any{"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage"},
+			map[string]any{"tenant_id": tenantA.ID(), "resource": map[string]any{"type": resourceType, "id": "w1"}, "action": permissionKey},
 		},
 	})
 	if status != http.StatusOK {
@@ -228,11 +228,11 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	for i := range largeBatch {
 		if i%2 == 0 {
 			largeBatch[i] = map[string]any{
-				"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage",
+				"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "iam.member.manage",
 			}
 		} else {
 			largeBatch[i] = map[string]any{
-				"tenant_id": tenantA.ID, "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "unknown.action",
+				"tenant_id": tenantA.ID(), "resource": map[string]any{"type": "iam.member", "id": "m1"}, "action": "unknown.action",
 			}
 		}
 	}
@@ -263,7 +263,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if adminMe["platform_admin"] != false || len(adminMe["tenants"].([]any)) != 1 {
 		t.Fatalf("unexpected tenant admin context: %+v", adminMe)
 	}
-	tenantEntry := tenantEntryFor(adminMe["tenants"], tenantA.ID)
+	tenantEntry := tenantEntryFor(adminMe["tenants"], tenantA.ID())
 	if tenantEntry == nil || !containsAny(tenantEntry["permissions"], "iam.role.manage") {
 		t.Fatalf("tenant admin should have tenant role permissions: %+v", tenantEntry)
 	}
@@ -276,11 +276,11 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("platform admin me status = %d payload=%v", status, payload)
 	}
 	platformMe := dataObject(t, payload)
-	if platformMe["platform_admin"] != true || len(platformMe["tenants"].([]any)) < 2 || tenantEntryFor(platformMe["tenants"], tenantB.ID) == nil {
+	if platformMe["platform_admin"] != true || len(platformMe["tenants"].([]any)) < 2 || tenantEntryFor(platformMe["tenants"], tenantB.ID()) == nil {
 		t.Fatalf("unexpected platform admin context: %+v", platformMe)
 	}
 
-	rolesURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/roles"
+	rolesURL := server.URL + "/v1/admin/tenants/" + tenantA.ID() + "/roles"
 	status, payload = apiJSON(t, http.MethodGet, rolesURL, tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("role list status = %d payload=%v", status, payload)
@@ -309,7 +309,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("custom role with iam permission status = %d, want 403", status)
 	}
-	systemRole, err := app.Authz.FindRoleByCode(ctx, tenantA.ID, "tenant_admin")
+	systemRole, err := app.Authz.FindRoleByCode(ctx, tenantA.ID(), "tenant_admin")
 	if err != nil {
 		t.Fatalf("find system role: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("system role update status = %d, want 403", status)
 	}
-	bindingsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/role-bindings"
+	bindingsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID() + "/role-bindings"
 	status, payload = apiJSON(t, http.MethodPost, bindingsURL, tenantAdminAdminToken, map[string]any{
 		"subject_type": "user", "subject_id": member.ID, "role_id": customRoleID,
 	})
@@ -330,7 +330,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("binding id missing: %+v", binding)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
 	})
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != true || dataObject(t, payload)["reason"] != "role_permission" {
 		t.Fatalf("custom role permission should allow: status=%d payload=%v", status, payload)
@@ -347,7 +347,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("delete role binding status = %d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": resourceType, "id": "role-widget"}, "action": permissionKey,
 	})
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != false || dataObject(t, payload)["reason"] != "no_matching_policy" {
 		t.Fatalf("role binding removal should deny: status=%d payload=%v", status, payload)
@@ -356,7 +356,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("delete custom role status = %d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/permissions?tenant_id="+url.QueryEscape(tenantA.ID), tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/permissions?tenant_id="+url.QueryEscape(tenantA.ID()), tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("tenant admin permission catalog status = %d payload=%v", status, payload)
 	}
@@ -372,14 +372,14 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("platform permission catalog status = %d payload=%v", status, payload)
 	}
 
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID()), memberToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revision status = %d payload=%v", status, payload)
 	}
 	revisionBefore := dataObject(t, payload)["policy_version"].(string)
 
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource_type": resourceType, "resource_id": "widget-1",
+		"tenant_id": tenantA.ID(), "resource_type": resourceType, "resource_id": "widget-1",
 		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
 	})
 	if status != http.StatusOK {
@@ -390,7 +390,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if grantID == "" {
 		t.Fatalf("grant id missing: %+v", grant)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID()), memberToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revision after grant status = %d", status)
 	}
@@ -404,12 +404,12 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("revision did not increase: %s -> %s", revisionBefore, revisionAfter)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
 	})
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != true || dataObject(t, payload)["reason"] != "resource_grant" {
 		t.Fatalf("ACL should allow member: status=%d payload=%v", status, payload)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/grants?tenant_id="+url.QueryEscape(tenantA.ID), serviceAccessToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/grants?tenant_id="+url.QueryEscape(tenantA.ID()), serviceAccessToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list grants status = %d payload=%v", status, payload)
 	}
@@ -417,7 +417,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("unexpected grants list: %+v", payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/grants", serviceAccessToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource_type": resourceType, "resource_id": "widget-1",
+		"tenant_id": tenantA.ID(), "resource_type": resourceType, "resource_id": "widget-1",
 		"subject_type": "user", "subject_id": member.ID, "permission_key": permissionKey,
 	})
 	if status != http.StatusConflict {
@@ -432,12 +432,12 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("delete grant status = %d payload=%v", status, payload)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/authz/authorize", memberToken, map[string]any{
-		"tenant_id": tenantA.ID, "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
+		"tenant_id": tenantA.ID(), "resource": map[string]any{"type": resourceType, "id": "widget-1"}, "action": permissionKey,
 	})
 	if status != http.StatusOK || dataObject(t, payload)["allow"] != false {
 		t.Fatalf("ACL should be gone after delete: status=%d payload=%v", status, payload)
 	}
-	adminGrantsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID + "/grants"
+	adminGrantsURL := server.URL + "/v1/admin/tenants/" + tenantA.ID() + "/grants"
 	status, payload = apiJSON(t, http.MethodPost, adminGrantsURL, tenantAdminAdminToken, map[string]any{
 		"resource_type": resourceType, "resource_id": "widget-2", "subject_type": "user",
 		"subject_id": member.ID, "permission_key": permissionKey,
@@ -470,7 +470,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 
 	// Tenant isolation matrix: tenant A admin must not reach tenant B administration endpoints.
-	tenantBBase := server.URL + "/v1/admin/tenants/" + tenantB.ID
+	tenantBBase := server.URL + "/v1/admin/tenants/" + tenantB.ID()
 	for _, path := range []string{
 		"/roles", "/role-bindings", "/grants", "/members", "/invitations",
 	} {
@@ -494,7 +494,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 
 	// Concurrent admin grant creation must not lose policy revision increments.
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID()), memberToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("concurrency revision before status = %d payload=%v", status, payload)
 	}
@@ -549,7 +549,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if len(failures) > 0 {
 		t.Fatalf("concurrent grant failures: %v", failures)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID), memberToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/authz/revision?tenant_id="+url.QueryEscape(tenantA.ID()), memberToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("concurrency revision after status = %d payload=%v", status, payload)
 	}
@@ -562,7 +562,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("concurrent grant revision = %d, want %d (before %d)",
 			revisionAfterNumber, revisionBeforeNumber+concurrentGrants, revisionBeforeNumber)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&action=grant.created&size=100", tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID())+"&action=grant.created&size=100", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("concurrent grant audit list status = %d payload=%v", status, payload)
 	}
@@ -743,21 +743,21 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("list application requests status = %d payload=%v", status, payload)
 	}
 
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&size=100", tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID())+"&size=100", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("tenant admin audit list status = %d payload=%v", status, payload)
 	}
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("expected tenant audit events: %+v", payload)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID)+"&action=authz.authorize&size=100", tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID())+"&action=authz.authorize&size=100", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("authorize audit list status = %d payload=%v", status, payload)
 	}
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("expected authorize decision audit events: %+v", payload)
 	}
-	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID), memberAdminToken, nil)
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/audit-events?tenant_id="+url.QueryEscape(tenantA.ID()), memberAdminToken, nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("non-admin audit list status = %d, want 403", status)
 	}
@@ -806,15 +806,15 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if err := app.DB.QueryRow(ctx, `INSERT INTO user_registration_requests
 		(id, email, display_name, requested_tenant_id, status, email_verified_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 'Approve Me', $2::uuid, 'pending_review', now(), now(), now())
-		RETURNING id::text`, registrationEmail, tenantA.ID).Scan(&registrationID); err != nil {
+		RETURNING id::text`, registrationEmail, tenantA.ID()).Scan(&registrationID); err != nil {
 		t.Fatalf("insert registration request: %v", err)
 	}
-	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/registration-requests?tenant_id="+url.QueryEscape(tenantA.ID)+"&status=pending_review", tenantAdminAdminToken, nil)
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/registration-requests?tenant_id="+url.QueryEscape(tenantA.ID())+"&status=pending_review", tenantAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("registration list status = %d payload=%v", status, payload)
 	}
 	var tenantAdminRoleID string
-	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'tenant_admin'`, tenantA.ID).Scan(&tenantAdminRoleID); err != nil {
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'tenant_admin'`, tenantA.ID()).Scan(&tenantAdminRoleID); err != nil {
 		t.Fatalf("load tenant_admin role: %v", err)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/registration-requests/"+registrationID+"/approve", tenantAdminAdminToken, map[string]any{
@@ -831,12 +831,12 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	var bindingCount int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings
 		WHERE tenant_id = $1::uuid AND subject_type = 'user' AND subject_id = $2::uuid AND role_id = $3::uuid`,
-		tenantA.ID, approvedUserID, tenantAdminRoleID).Scan(&bindingCount); err != nil || bindingCount != 1 {
+		tenantA.ID(), approvedUserID, tenantAdminRoleID).Scan(&bindingCount); err != nil || bindingCount != 1 {
 		t.Fatalf("registration role binding count = %d err=%v", bindingCount, err)
 	}
 	var membershipCount int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM memberships
-		WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, tenantA.ID, approvedUserID).Scan(&membershipCount); err != nil || membershipCount != 1 {
+		WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, tenantA.ID(), approvedUserID).Scan(&membershipCount); err != nil || membershipCount != 1 {
 		t.Fatalf("registration membership count = %d err=%v", membershipCount, err)
 	}
 
@@ -845,14 +845,14 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if err := app.DB.QueryRow(ctx, `INSERT INTO user_registration_requests
 		(id, email, display_name, requested_tenant_id, status, email_verified_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 'Foreign Request', $2::uuid, 'pending_review', now(), now(), now())
-		RETURNING id::text`, "foreign-"+suffix+"@example.com", tenantB.ID).Scan(&foreignRegistrationID); err != nil {
+		RETURNING id::text`, "foreign-"+suffix+"@example.com", tenantB.ID()).Scan(&foreignRegistrationID); err != nil {
 		t.Fatalf("insert foreign registration: %v", err)
 	}
 	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/registration-requests/"+foreignRegistrationID, tenantAdminAdminToken, nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("cross-tenant registration detail status = %d, want 403", status)
 	}
-	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/registration-requests?tenant_id="+url.QueryEscape(tenantB.ID), tenantAdminAdminToken, nil)
+	status, _ = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/registration-requests?tenant_id="+url.QueryEscape(tenantB.ID()), tenantAdminAdminToken, nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("cross-tenant registration list status = %d, want 403", status)
 	}
@@ -862,7 +862,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if err := app.DB.QueryRow(ctx, `INSERT INTO user_registration_requests
 		(id, email, display_name, requested_tenant_id, status, email_verified_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 'Reject Me', $2::uuid, 'pending_review', now(), now(), now())
-		RETURNING id::text`, "reject-"+suffix+"@example.com", tenantA.ID).Scan(&rejectRegistrationID); err != nil {
+		RETURNING id::text`, "reject-"+suffix+"@example.com", tenantA.ID()).Scan(&rejectRegistrationID); err != nil {
 		t.Fatalf("insert rejected registration: %v", err)
 	}
 	status, payload = apiJSON(t, http.MethodPost, server.URL+"/v1/admin/registration-requests/"+rejectRegistrationID+"/reject", tenantAdminAdminToken, map[string]any{"reason": "not eligible"})
@@ -954,8 +954,8 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if tenantCID == "" || tenantC["status"] != "active" {
 		t.Fatalf("unexpected created tenant: %+v", tenantC)
 	}
-	status, payload = apiJSON(t, http.MethodGet, tenantsURL+"/"+tenantA.ID, tenantAdminAdminToken, nil)
-	if status != http.StatusOK || dataObject(t, payload)["id"] != tenantA.ID {
+	status, payload = apiJSON(t, http.MethodGet, tenantsURL+"/"+tenantA.ID(), tenantAdminAdminToken, nil)
+	if status != http.StatusOK || dataObject(t, payload)["id"] != tenantA.ID() {
 		t.Fatalf("tenant detail status = %d payload=%v", status, payload)
 	}
 	status, _ = apiJSON(t, http.MethodGet, tenantsURL+"/"+tenantCID, tenantAdminAdminToken, nil)
@@ -979,13 +979,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 		t.Fatalf("create member candidate: %v", err)
 	}
 	var tenantBRoleID, tenantBMemberRoleID string
-	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'tenant_admin'`, tenantB.ID).Scan(&tenantBRoleID); err != nil {
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'tenant_admin'`, tenantB.ID()).Scan(&tenantBRoleID); err != nil {
 		t.Fatalf("load tenantB tenant_admin role: %v", err)
 	}
-	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantB.ID).Scan(&tenantBMemberRoleID); err != nil {
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantB.ID()).Scan(&tenantBMemberRoleID); err != nil {
 		t.Fatalf("load tenantB member role: %v", err)
 	}
-	membersURL := tenantsURL + "/" + tenantB.ID + "/members"
+	membersURL := tenantsURL + "/" + tenantB.ID() + "/members"
 	status, payload = apiJSON(t, http.MethodPost, membersURL, platformAdminAdminToken, map[string]any{
 		"user_id": memberCandidate.ID, "role_ids": []string{tenantBRoleID},
 	})
@@ -1010,11 +1010,11 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	var tenantAdminBindings, memberBindings int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
-		tenantB.ID, memberCandidate.ID, tenantBRoleID).Scan(&tenantAdminBindings); err != nil {
+		tenantB.ID(), memberCandidate.ID, tenantBRoleID).Scan(&tenantAdminBindings); err != nil {
 		t.Fatalf("count old bindings: %v", err)
 	}
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid AND role_id = $3::uuid`,
-		tenantB.ID, memberCandidate.ID, tenantBMemberRoleID).Scan(&memberBindings); err != nil {
+		tenantB.ID(), memberCandidate.ID, tenantBMemberRoleID).Scan(&memberBindings); err != nil {
 		t.Fatalf("count member bindings: %v", err)
 	}
 	if tenantAdminBindings != 0 || memberBindings != 1 {
@@ -1030,16 +1030,16 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	var remainingBindings int
 	if err := app.DB.QueryRow(ctx, `SELECT COUNT(*) FROM role_bindings WHERE tenant_id = $1::uuid AND subject_id = $2::uuid`,
-		tenantB.ID, memberCandidate.ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
+		tenantB.ID(), memberCandidate.ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
 		t.Fatalf("remaining member bindings = %d err=%v", remainingBindings, err)
 	}
 
 	// Invitation list/create/revoke.
 	var tenantAMemberRoleID string
-	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantA.ID).Scan(&tenantAMemberRoleID); err != nil {
+	if err := app.DB.QueryRow(ctx, `SELECT id::text FROM roles WHERE tenant_id = $1::uuid AND code = 'member'`, tenantA.ID()).Scan(&tenantAMemberRoleID); err != nil {
 		t.Fatalf("load tenantA member role: %v", err)
 	}
-	invitationsURL := tenantsURL + "/" + tenantA.ID + "/invitations"
+	invitationsURL := tenantsURL + "/" + tenantA.ID() + "/invitations"
 	inviteEmail := "invite-" + suffix + "@example.com"
 	status, payload = apiJSON(t, http.MethodPost, invitationsURL, tenantAdminAdminToken, map[string]any{
 		"email": inviteEmail, "role_ids": []string{tenantAMemberRoleID}, "expires_in": 3600,

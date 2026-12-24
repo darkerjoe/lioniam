@@ -31,7 +31,7 @@ type fakeTenants struct {
 }
 
 func (f *fakeTenants) Create(_ context.Context, tenant domain.Tenant) error {
-	f.byID[tenant.ID] = tenant
+	f.byID[tenant.ID()] = tenant
 	return nil
 }
 
@@ -45,7 +45,7 @@ func (f *fakeTenants) FindByID(_ context.Context, id string) (domain.Tenant, err
 
 func (f *fakeTenants) FindBySlug(_ context.Context, slug string) (domain.Tenant, error) {
 	for _, tenant := range f.byID {
-		if tenant.Slug == slug {
+		if tenant.Slug() == slug {
 			return tenant, nil
 		}
 	}
@@ -53,14 +53,14 @@ func (f *fakeTenants) FindBySlug(_ context.Context, slug string) (domain.Tenant,
 }
 
 func (f *fakeTenants) Update(_ context.Context, tenant domain.Tenant) error {
-	f.byID[tenant.ID] = tenant
+	f.byID[tenant.ID()] = tenant
 	return nil
 }
 
 func (f *fakeTenants) List(_ context.Context, status string, _, _ int) ([]domain.Tenant, int64, error) {
 	result := make([]domain.Tenant, 0, len(f.byID))
 	for _, tenant := range f.byID {
-		if status == "" || string(tenant.Status) == status {
+		if status == "" || string(tenant.Status()) == status {
 			result = append(result, tenant)
 		}
 	}
@@ -252,11 +252,11 @@ func TestInviteRateLimited(t *testing.T) {
 		t.Fatalf("CreateTenant: %v", err)
 	}
 	for _, email := range []string{"invite1@example.com", "invite2@example.com"} {
-		if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: email, InvitedByUserID: "admin-1"}); err != nil {
+		if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID(), Email: email, InvitedByUserID: "admin-1"}); err != nil {
 			t.Fatalf("Invite %s: %v", email, err)
 		}
 	}
-	if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: "invite3@example.com", InvitedByUserID: "admin-1"}); err == nil {
+	if _, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID(), Email: "invite3@example.com", InvitedByUserID: "admin-1"}); err == nil {
 		t.Fatal("expected invitation rate limit")
 	}
 }
@@ -302,13 +302,13 @@ func TestJoinTenantAssignsMemberRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTenant: %v", err)
 	}
-	if err := svc.JoinTenant(ctx, tenant.ID, "user-1", now); err != nil {
+	if err := svc.JoinTenant(ctx, tenant.ID(), "user-1", now); err != nil {
 		t.Fatalf("JoinTenant: %v", err)
 	}
 	if len(memberships.items) != 1 || !memberships.items[0].IsHome {
 		t.Fatalf("unexpected memberships: %+v", memberships.items)
 	}
-	if roles.assignedTenant != tenant.ID || roles.assignedUser != "user-1" {
+	if roles.assignedTenant != tenant.ID() || roles.assignedUser != "user-1" {
 		t.Fatalf("member role assignment = %+v", roles)
 	}
 }
@@ -341,7 +341,7 @@ func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTenant: %v", err)
 	}
-	result, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID, Email: "new@example.com", InvitedByUserID: "admin-1"})
+	result, err := svc.Invite(ctx, InviteInput{TenantID: tenant.ID(), Email: "new@example.com", InvitedByUserID: "admin-1"})
 	if err != nil {
 		t.Fatalf("Invite: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 	if len(memberships.items) != 1 {
 		t.Fatalf("memberships = %d, want 1", len(memberships.items))
 	}
-	if membership := memberships.items[0]; !membership.IsHome || membership.TenantID != tenant.ID || membership.UserID != "user-1" {
+	if membership := memberships.items[0]; !membership.IsHome || membership.TenantID != tenant.ID() || membership.UserID != "user-1" {
 		t.Fatalf("unexpected membership: %+v", membership)
 	}
 	if invitations.byID[invitation.ID].Status != domain.InvitationAccepted {

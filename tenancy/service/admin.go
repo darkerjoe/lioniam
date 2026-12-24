@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
@@ -26,7 +25,7 @@ import (
 
 type UpdateTenantInput struct {
 	Name        *string
-	Settings    []byte
+	Settings    *domain.TenantSettings
 	Status      *string
 	ActorUserID string
 }
@@ -61,38 +60,26 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, input Updat
 		if err != nil {
 			return err
 		}
-		if input.Name != nil {
-			name := strings.TrimSpace(*input.Name)
-			if name == "" || utf8.RuneCountInString(name) > 100 {
-				return fmt.Errorf("tenant name must be 1-100 characters")
-			}
-			tenant.Name = name
-		}
-		if input.Settings != nil {
-			var settings map[string]any
-			if err := json.Unmarshal(input.Settings, &settings); err != nil {
-				return fmt.Errorf("tenant settings must be a JSON object")
-			}
-			tenant.Settings = input.Settings
-		}
+		update := domain.TenantUpdate{Name: input.Name, Settings: input.Settings, UpdatedAt: now}
 		if input.Status != nil {
 			status := domain.TenantStatus(*input.Status)
-			if status != domain.TenantActive && status != domain.TenantDisabled {
-				return fmt.Errorf("invalid tenant status")
-			}
-			tenant.Status = status
+			update.Status = &status
 		}
-		tenant.UpdatedAt = now
-		if err := s.opts.Tenants.Update(txCtx, tenant); err != nil {
+		updated, err := tenant.Update(update)
+		if err != nil {
+			return err
+		}
+		if err := s.opts.Tenants.Update(txCtx, updated); err != nil {
 			return err
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			TenantID: tenant.ID, ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
-			Action: "tenant.updated", TargetType: "tenant", TargetID: tenant.ID, Result: "success",
-			Metadata: auditMetadata(map[string]any{"status": tenant.Status}),
+			TenantID: updated.ID(), ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
+			Action: "tenant.updated", TargetType: "tenant", TargetID: updated.ID(), Result: "success",
+			Metadata: auditMetadata(map[string]any{"status": updated.Status()}),
 		}); err != nil {
 			return err
 		}
+		tenant = updated
 		result = tenant
 		return nil
 	})
@@ -177,7 +164,7 @@ func (s *Service) AddMember(ctx context.Context, input AddMemberInput) (domain.M
 		if err != nil {
 			return err
 		}
-		if tenant.Status != domain.TenantActive {
+		if tenant.Status() != domain.TenantActive {
 			return fmt.Errorf("tenant is not active")
 		}
 		existing, err := s.opts.Memberships.FindByTenantUser(txCtx, input.TenantID, user.ID)
