@@ -54,13 +54,15 @@ func (s *AuthService) UpdateUserProfile(ctx context.Context, userID, actorUserID
 			}
 		}
 	}
-	var profileClaims []byte
+	var profileClaims domain.ProfileClaims
+	profileClaimsSet := false
 	if input.ProfileClaims != nil {
-		normalized, err := domain.ValidateProfileClaims(input.ProfileClaims)
+		parsed, err := domain.ParseProfileClaims(input.ProfileClaims)
 		if err != nil {
 			return domain.User{}, domain.ErrBadRequest(err.Error())
 		}
-		profileClaims = normalized
+		profileClaims = parsed
+		profileClaimsSet = true
 	}
 	now := s.now()
 	var updated domain.User
@@ -78,7 +80,7 @@ func (s *AuthService) UpdateUserProfile(ctx context.Context, userID, actorUserID
 		if input.Timezone != nil {
 			user.Timezone = timezone
 		}
-		if input.ProfileClaims != nil {
+		if profileClaimsSet {
 			user.ProfileClaims = profileClaims
 		}
 		user.UpdatedAt = now

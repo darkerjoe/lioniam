@@ -65,7 +65,7 @@ type User struct {
 	Email           string
 	EmailVerifiedAt *time.Time
 	DisplayName     string
-	ProfileClaims   []byte
+	ProfileClaims   ProfileClaims
 	Locale          string
 	Timezone        string
 	Status          UserStatus

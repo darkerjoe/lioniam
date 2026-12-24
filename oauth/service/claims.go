@@ -175,11 +175,8 @@ func profileClaimValue(user identitydomain.User, claim string) (any, bool) {
 		}
 		return user.UpdatedAt.Unix(), true
 	}
-	var values map[string]string
-	if len(user.ProfileClaims) > 0 && json.Unmarshal(user.ProfileClaims, &values) == nil {
-		if value := values[claim]; value != "" {
-			return value, true
-		}
+	if value, ok := user.ProfileClaims.Value(claim); ok {
+		return value, true
 	}
 	return nil, false
 }

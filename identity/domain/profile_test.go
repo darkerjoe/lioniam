@@ -2,17 +2,19 @@ package domain
 
 import "testing"
 
-func TestValidateProfileClaims(t *testing.T) {
-	normalized, err := ValidateProfileClaims([]byte(`{"given_name":" OAuth ","family_name":"Profile","nickname":""}`))
+func TestParseProfileClaims(t *testing.T) {
+	claims, err := ParseProfileClaims([]byte(`{"given_name":" OAuth ","family_name":"Profile","nickname":""}`))
 	if err != nil {
-		t.Fatalf("validate profile claims: %v", err)
+		t.Fatalf("parse profile claims: %v", err)
 	}
-	if string(normalized) != `{"family_name":"Profile","given_name":"OAuth"}` {
-		t.Fatalf("normalized profile claims = %s", normalized)
+	if claims.GivenName != "OAuth" || claims.FamilyName != "Profile" || claims.Nickname != "" {
+		t.Fatalf("unexpected normalized profile claims: %+v", claims)
 	}
-	empty, err := ValidateProfileClaims(nil)
-	if err != nil || string(empty) != "{}" {
-		t.Fatalf("empty profile claims = %s err=%v", empty, err)
+	if value, ok := claims.Value("given_name"); !ok || value != "OAuth" {
+		t.Fatalf("profile claim value = %q ok=%v", value, ok)
+	}
+	if empty, err := ParseProfileClaims(nil); err != nil || empty != (ProfileClaims{}) {
+		t.Fatalf("empty profile claims = %+v err=%v", empty, err)
 	}
 	for _, raw := range []string{
 		`{"roles":["admin"]}`,
@@ -20,7 +22,7 @@ func TestValidateProfileClaims(t *testing.T) {
 		`{"given_name":123}`,
 		`{"given_name":"x"} trailing`,
 	} {
-		if _, err := ValidateProfileClaims([]byte(raw)); err == nil {
+		if _, err := ParseProfileClaims([]byte(raw)); err == nil {
 			t.Fatalf("profile claims %q should be rejected", raw)
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -19,18 +18,9 @@ const (
 	maxAllowedScopes     = 128
 )
 
-var (
-	slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`)
-	// reservedSlugs 禁止普通客户端占用系统或协议路径。系统应用在初始化时放行。
-	reservedSlugs = map[string]struct{}{
-		"admin": {}, "api": {}, "auth": {}, "dashboard": {}, "healthz": {},
-		"iam": {}, "login": {}, "logout": {}, "oauth2": {}, "openid": {},
-		"readyz": {}, "system": {}, "well-known": {},
-	}
-	allowedGrantTypes = map[string]struct{}{
-		"authorization_code": {}, "refresh_token": {}, "client_credentials": {},
-	}
-)
+var allowedGrantTypes = map[string]struct{}{
+	"authorization_code": {}, "refresh_token": {}, "client_credentials": {},
+}
 
 type Status string
 
@@ -88,16 +78,9 @@ func ParseAuthMethod(value string) (AuthMethod, error) {
 
 // ParseSlug 统一 slug 的规范化与校验规则。系统应用可在构造时显式跳过保留字检查。
 func ParseSlug(value string, allowReserved bool) (string, error) {
-	slug := strings.ToLower(strings.TrimSpace(value))
-	if slug == "" || len(slug) > maxSlugLength || !slugPattern.MatchString(slug) {
-		return "", platformdomain.Validation("slug", "application.slug.invalid", "slug must use lowercase letters, digits and hyphens, start and end with a letter or digit, and be at most 64 characters")
-	}
-	if !allowReserved {
-		if _, reserved := reservedSlugs[slug]; reserved {
-			return "", platformdomain.Validation("slug", "application.slug.reserved", fmt.Sprintf("slug %q is reserved", slug))
-		}
-	}
-	return slug, nil
+	return platformdomain.ParseSlug(value, platformdomain.SlugOptions{
+		Field: "slug", CodePrefix: "application", MaxLength: maxSlugLength, AllowReserved: allowReserved,
+	})
 }
 
 // ValidateRedirectURIs 校验 Redirect URI / Post Logout Redirect URI 列表。
