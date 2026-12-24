@@ -333,12 +333,12 @@ CI 还包含：
 - 本地演练：`m5-backup-restore.bat` 备份/恢复、`m5-fault-drill.bat` 数据库故障 fail-closed 与恢复、`m5-perf-smoke.bat` 登录/token/introspection/runtime authorize/soak 性能基线（登录 p95=1.382s、token p95=160.7ms、introspect p95=7.0ms；4×50 单条 authorize p95=10.52ms、principals/resolve p95=5.95ms；单个 batch-100 p95=133.73ms，2 个并发 batch p95=82.85ms，100 条异构 batch（100 个不同 ResourceID）p95=127.90ms；5 分钟 token/introspection soak 95456 轮 0 错误，p95=20.15ms）；batch-100 混合 allow/deny 顺序回归、SMTP 拨号失败/MAIL FROM 451/取消路径已有测试；真实 163 SMTP 465 隐式 TLS 发送成功、错误授权码认证失败、Worker/Outbox 认证失败后保留事件并在认证恢复后重试发布已验证；Outbox Worker 重试与并发 refresh token 兑换（4 并发仅 1 成功，CI 竞态已修复）通过真实数据库集成测试；
 - 真实后端 E2E：认证前端 3 个用例、管理后台登录/登出 1 个用例通过；管理后台 E2E 断言 access token 不写入 localStorage/sessionStorage/cookie；
 - 前端安全头：`deploy/nginx/lioniam.conf` 参考配置；`m5-csp-smoke.bat` 已验证生产构建在 CSP/XFO/nosniff/Referrer-Policy 下运行 mock E2E（7 passed / 4 skipped）；`m5-nginx-smoke.bat` 在真实 Nginx 1.30.9 上验证了 HSTS/CSP/XFO/nosniff/Referrer-Policy、静态资源长缓存、根重定向与 SPA fallback，生产 TLS/域名仍待部署验证；
-- 领域模型加固第一阶段：`Application` 字段私有化并通过构造/更新方法维护不变量，状态转换集中到聚合，Redirect URI/grant/scope/PKCE/slug 校验进入领域，`ClaimPolicy`/`Branding` 改为强类型值对象，新增 `platform/domain` 错误分类和防御性复制工具；提交 `bc9d113`；后端完整验证通过，管理员真实浏览器登录与应用列表加载冒烟通过；
+- 领域模型加固第一阶段：`Application`、`Tenant`、`User`、`ApplicationRequest` 字段私有化并通过构造/更新方法维护不变量，状态转换集中到聚合，Redirect URI/grant/scope/PKCE/slug 校验进入领域，`ClaimPolicy`/`Branding`/`TenantSettings`/`ProfileClaims`/`CatalogDraft` 改为强类型值对象，新增 `platform/domain` 错误分类、共享 slug 检查和防御性复制工具；提交 `bc9d113` 至 `4f3dd3b`；后端完整验证通过；
 - 依赖安全加固：Go 工具链升级到 1.26.12、`golang.org/x/net` 升级到 v0.64.0 后 `govulncheck ./...` 无漏洞；`gosec` 退出码 0；前端 `react-router-dom` 升级到 7.18.5 后 `pnpm audit`（含 devDependencies）无已知漏洞；
 - 日志脱敏：access log 集成测试断言不含密码、session token、client secret、access token；
 - 待完成：官方 hosted OpenID Foundation 认证（本地预检已完成）、独立第三方渗透测试、生产 TLS/域名/密钥恢复与完整灾备、目标硬件压测、首个试点应用验收；安全评审、内部授权测试与试点清单见项目文档 `17`/`18`/`20`/`22`。
 
-**远端 CI 对 `ed43a8d`（及文档提交 `d34292f`）已全绿（用户确认）；最新代码提交 `bc9d113` 待重跑 CI。M5 正式发布门禁仍受官方 hosted 认证、独立第三方渗透测试与试点应用验收阻塞；本地 OIDF Basic OP/Config OP 预检已无 FAILED。**
+**远端 CI 对 `ed43a8d`（及文档提交 `d34292f`）已全绿（用户确认）；最新代码提交 `4f3dd3b` 待重跑 CI。M5 正式发布门禁仍受官方 hosted 认证、独立第三方渗透测试与试点应用验收阻塞；本地 OIDF Basic OP/Config OP 预检已无 FAILED。**
 
 ## 验证记录
 
@@ -362,6 +362,6 @@ CI 还包含：
 - Runtime/Admin 集成测试（Principal、角色权限、平台管理员、默认拒绝、批量、策略版本、资源 ACL；管理员上下文、角色/绑定管理与权限限制；管理 ACL；应用创建/更新/启停、凭据生命周期、目录登记、接入申请审批/拒绝；审计查询与平台管理员授予/撤销；用户启停与注册审核/跨租户拒绝；租户创建/更新、成员添加/角色替换/移除、邀请创建/撤销；authorize 决策审计）通过；
 - Go SDK 独立模块 `go vet ./...`、`go test -race ./...` 通过；
 - `web/admin` typecheck/build/lint 通过；管理员登录与主流程 E2E 通过（6 passed，4 个真实后端用例按环境跳过）；
-- 远端 CI 对 `ed43a8d`（及文档提交 `d34292f`）已确认全绿；最新代码提交 `bc9d113` 待重跑确认；
+- 远端 CI 对 `ed43a8d`（及文档提交 `d34292f`）已确认全绿；最新代码提交 `4f3dd3b` 待重跑确认；
 - OIDF 本地预检：Basic OP 35 个模块 0 FAILED（27 PASSED / 0 WARNING / 4 REVIEW / 4 SKIPPED），Config OP 1 个 PASSED；`auth_time` 一致性、request object 拒绝、授权码复用撤销、UserInfo POST body、ACR、email claim 策略、客户端 claim mapper、claims 参数白名单、标准 profile claims、管理后台 claim policy/用户资料 UI 与 PKCE 开关均有回归测试；迁移 `0015_user_profile_claims` 完成完整 up/down/up；`gosec`/`govulncheck` 通过。
 - 本地配置样例见 `deploy/config.example.env`。
