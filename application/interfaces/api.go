@@ -25,7 +25,6 @@ import (
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
-	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/darkerjoe/lioniam/platform/response"
 )
 
@@ -543,19 +542,8 @@ var (
 )
 
 func (a *API) fail(err error) core.Reply {
-	if domainErr, ok := platformdomain.As(err); ok {
-		switch domainErr.Kind {
-		case platformdomain.KindValidation:
-			return response.Fail(http.StatusBadRequest, 40000, domainErr.Error())
-		case platformdomain.KindConflict:
-			return response.Fail(http.StatusConflict, 44003, domainErr.Error())
-		case platformdomain.KindNotFound:
-			return response.Fail(http.StatusNotFound, 40400, domainErr.Error())
-		case platformdomain.KindForbidden:
-			return response.Fail(http.StatusForbidden, 40300, domainErr.Error())
-		case platformdomain.KindInvalidState:
-			return response.Fail(http.StatusConflict, 45001, domainErr.Error())
-		}
+	if reply, ok := response.FailDomain(err); ok {
+		return reply
 	}
 	switch {
 	case errors.Is(err, errUnauthorized):

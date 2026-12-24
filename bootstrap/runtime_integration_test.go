@@ -935,6 +935,12 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 
 	// Tenant administration.
 	tenantsURL := server.URL + "/v1/admin/tenants"
+	status, payload = apiJSON(t, http.MethodPost, tenantsURL, platformAdminAdminToken, map[string]any{
+		"name": "Reserved Tenant", "slug": "admin",
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("reserved tenant slug status = %d payload=%v, want 400", status, payload)
+	}
 	status, payload = apiJSON(t, http.MethodGet, tenantsURL, platformAdminAdminToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("tenant list status = %d payload=%v", status, payload)

@@ -341,6 +341,9 @@ var (
 )
 
 func (a *API) fail(err error) core.Reply {
+	if reply, ok := response.FailDomain(err); ok {
+		return reply
+	}
 	var domainErr *identitydomain.Error
 	if errors.As(err, &domainErr) {
 		return response.Fail(domainErr.HTTPStatus, domainErr.Code, domainErr.Message)
