@@ -120,14 +120,22 @@ test('管理后台用户停用与角色、应用、租户页面主流程', async
   await page.getByRole('button', { name: /确\s*定/ }).click();
   await expect.poll(() => disabled).toBe(true);
 
-  await page.getByRole('menuitem', { name: '角色与授权' }).click();
+  const openMenuItem = async (group: string, item: string) => {
+    const target = page.getByRole('menuitem', { name: item, exact: true });
+    if (!(await target.isVisible().catch(() => false))) {
+      await page.getByRole('menuitem', { name: group, exact: true }).click();
+    }
+    await target.click();
+  };
+
+  await openMenuItem('应用与授权', '角色与授权');
   await expect(page.getByText('Owner', { exact: true })).toBeVisible();
   await expect(page.getByText('系统角色', { exact: true })).toBeVisible();
 
-  await page.getByRole('menuitem', { name: '应用' }).click();
+  await openMenuItem('应用与授权', '应用');
   await expect(page.getByRole('button', { name: '创建应用' })).toBeVisible();
 
-  await page.getByRole('menuitem', { name: '租户' }).click();
+  await openMenuItem('身份与租户', '租户');
   await expect(page.getByText('E2E Tenant').first()).toBeVisible();
   await expect(page.getByRole('button', { name: '添加成员' })).toBeVisible();
 });
