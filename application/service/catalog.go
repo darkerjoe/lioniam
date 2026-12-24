@@ -12,7 +12,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -149,52 +148,4 @@ func (s *Service) RegisterPermission(ctx context.Context, input RegisterPermissi
 		return domain.Permission{}, err
 	}
 	return result, nil
-}
-
-func normalizePermissionCatalog(raw []byte) ([]byte, domain.CatalogDraft, error) {
-	draft := domain.CatalogDraft{}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, draft, nil
-	}
-	if err := json.Unmarshal(raw, &draft); err != nil {
-		return nil, domain.CatalogDraft{}, fmt.Errorf("%w: %v", domain.ErrInvalidCatalog, err)
-	}
-	resourceKeys := make(map[string]struct{}, len(draft.ResourceTypes))
-	for _, item := range draft.ResourceTypes {
-		if !catalogKeyPattern.MatchString(item.Key) {
-			return nil, domain.CatalogDraft{}, fmt.Errorf("%w: resource type key %q is invalid", domain.ErrInvalidCatalog, item.Key)
-		}
-		if _, exists := resourceKeys[item.Key]; exists {
-			return nil, domain.CatalogDraft{}, fmt.Errorf("%w: duplicate resource type %q", domain.ErrInvalidCatalog, item.Key)
-		}
-		resourceKeys[item.Key] = struct{}{}
-	}
-	permissionKeys := make(map[string]struct{}, len(draft.Permissions))
-	for _, item := range draft.Permissions {
-		if !catalogKeyPattern.MatchString(item.Resource) || !catalogKeyPattern.MatchString(item.Action) {
-			return nil, domain.CatalogDraft{}, fmt.Errorf("%w: permission %q/%q is invalid", domain.ErrInvalidCatalog, item.Resource, item.Action)
-		}
-		if _, exists := resourceKeys[item.Resource]; !exists {
-			return nil, domain.CatalogDraft{}, fmt.Errorf("%w: permission references unregistered resource type %q", domain.ErrInvalidCatalog, item.Resource)
-		}
-		key := item.Resource + "." + item.Action
-		if _, exists := permissionKeys[key]; exists {
-			return nil, domain.CatalogDraft{}, fmt.Errorf("%w: duplicate permission %q", domain.ErrInvalidCatalog, key)
-		}
-		permissionKeys[key] = struct{}{}
-	}
-	if len(draft.ResourceTypes) == 0 && len(draft.Permissions) == 0 {
-		return nil, draft, nil
-	}
-	if draft.ResourceTypes == nil {
-		draft.ResourceTypes = []domain.CatalogResourceType{}
-	}
-	if draft.Permissions == nil {
-		draft.Permissions = []domain.CatalogPermission{}
-	}
-	normalized, err := json.Marshal(draft)
-	if err != nil {
-		return nil, domain.CatalogDraft{}, err
-	}
-	return normalized, draft, nil
 }

@@ -696,30 +696,30 @@ func secretResponse(secret applicationservice.SecretView) map[string]any {
 }
 
 func requestResponse(request applicationdomain.ApplicationRequest) map[string]any {
-	catalog := json.RawMessage(request.PermissionCatalog)
-	if len(request.PermissionCatalog) == 0 {
-		catalog = json.RawMessage(`null`)
+	catalog, err := json.Marshal(request.PermissionCatalog())
+	if err != nil {
+		catalog = []byte(`{}`)
 	}
 	var reviewer any
-	if request.ReviewerUserID != "" {
-		reviewer = request.ReviewerUserID
+	if request.ReviewerUserID() != "" {
+		reviewer = request.ReviewerUserID()
 	}
 	var rejectReason any
-	if request.RejectReason != "" {
-		rejectReason = request.RejectReason
+	if request.RejectReason() != "" {
+		rejectReason = request.RejectReason()
 	}
 	var createdApp any
-	if request.CreatedAppID != "" {
-		createdApp = request.CreatedAppID
+	if request.CreatedAppID() != "" {
+		createdApp = request.CreatedAppID()
 	}
 	return map[string]any{
-		"id": request.ID, "applicant_user_id": request.ApplicantUserID, "name": request.Name,
-		"slug": request.Slug, "redirect_uris": request.RedirectURIs,
-		"post_logout_redirect_uris": request.PostLogoutRedirectURIs,
-		"allowed_grant_types":       request.AllowedGrantTypes, "allowed_scopes": request.AllowedScopes,
-		"permission_catalog": catalog, "status": request.Status, "reviewer_user_id": reviewer,
-		"reviewed_at": request.ReviewedAt, "reject_reason": rejectReason,
-		"created_app_id": createdApp, "created_at": request.CreatedAt, "updated_at": request.UpdatedAt,
+		"id": request.ID(), "applicant_user_id": request.ApplicantUserID(), "name": request.Name(),
+		"slug": request.Slug(), "redirect_uris": request.RedirectURIs(),
+		"post_logout_redirect_uris": request.PostLogoutRedirectURIs(),
+		"allowed_grant_types":       request.AllowedGrantTypes(), "allowed_scopes": request.AllowedScopes(),
+		"permission_catalog": json.RawMessage(catalog), "status": request.Status(), "reviewer_user_id": reviewer,
+		"reviewed_at": request.ReviewedAt(), "reject_reason": rejectReason,
+		"created_app_id": createdApp, "created_at": request.CreatedAt(), "updated_at": request.UpdatedAt(),
 	}
 }
 

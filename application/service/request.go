@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
@@ -55,35 +54,7 @@ type RejectRequestInput struct {
 }
 
 func (s *Service) CreateRequest(ctx context.Context, input CreateRequestInput) (domain.ApplicationRequest, error) {
-	name := strings.TrimSpace(input.Name)
-	slug, err := domain.ParseSlug(input.Slug, false)
-	if err != nil {
-		return domain.ApplicationRequest{}, err
-	}
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return domain.ApplicationRequest{}, platformdomain.Validation("name", "application_request.name.invalid", "application request name must be 1-100 characters")
-	}
-	if strings.TrimSpace(input.ApplicantUserID) == "" {
-		return domain.ApplicationRequest{}, platformdomain.Validation("applicant_user_id", "application_request.applicant.required", "applicant user id is required")
-	}
-	if _, err := s.opts.Apps.FindBySlug(ctx, slug); err == nil {
-		return domain.ApplicationRequest{}, platformdomain.Conflict("application", "slug", "application.slug_conflict", fmt.Sprintf("application slug %q already exists", slug), domain.ErrAlreadyExists)
-	} else if !errors.Is(err, domain.ErrNotFound) {
-		return domain.ApplicationRequest{}, err
-	}
-	if err := domain.ValidateRedirectURIs("redirect_uris", input.RedirectURIs); err != nil {
-		return domain.ApplicationRequest{}, err
-	}
-	if err := domain.ValidateRedirectURIs("post_logout_redirect_uris", input.PostLogoutRedirectURIs); err != nil {
-		return domain.ApplicationRequest{}, err
-	}
-	if err := domain.ValidateGrantTypes(input.AllowedGrantTypes); err != nil {
-		return domain.ApplicationRequest{}, err
-	}
-	if err := domain.ValidateScopes(input.AllowedScopes); err != nil {
-		return domain.ApplicationRequest{}, err
-	}
-	catalog, _, err := normalizePermissionCatalog(input.PermissionCatalog)
+	catalog, err := domain.ParseCatalogDraft(input.PermissionCatalog)
 	if err != nil {
 		return domain.ApplicationRequest{}, err
 	}
@@ -92,23 +63,31 @@ func (s *Service) CreateRequest(ctx context.Context, input CreateRequestInput) (
 		return domain.ApplicationRequest{}, err
 	}
 	now := s.now()
-	request := domain.ApplicationRequest{
-		ID: id, ApplicantUserID: input.ApplicantUserID, Name: name, Slug: slug,
-		RedirectURIs: nonNilStrings(input.RedirectURIs), PostLogoutRedirectURIs: nonNilStrings(input.PostLogoutRedirectURIs),
-		AllowedGrantTypes: nonNilStrings(input.AllowedGrantTypes), AllowedScopes: nonNilStrings(input.AllowedScopes),
+	request, err := domain.NewApplicationRequest(domain.NewApplicationRequestParams{
+		ID: id, ApplicantUserID: input.ApplicantUserID, Name: input.Name, Slug: input.Slug,
+		RedirectURIs: input.RedirectURIs, PostLogoutRedirectURIs: input.PostLogoutRedirectURIs,
+		AllowedGrantTypes: input.AllowedGrantTypes, AllowedScopes: input.AllowedScopes,
 		PermissionCatalog: catalog, Status: domain.RequestPendingReview, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.ApplicationRequest{}, err
+	}
+	if _, err := s.opts.Apps.FindBySlug(ctx, request.Slug()); err == nil {
+		return domain.ApplicationRequest{}, platformdomain.Conflict("application", "slug", "application.slug_conflict", fmt.Sprintf("application slug %q already exists", request.Slug()), domain.ErrAlreadyExists)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return domain.ApplicationRequest{}, err
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Requests.Create(txCtx, request); err != nil {
 			return err
 		}
-		metadata, err := json.Marshal(map[string]any{"name": name, "slug": slug})
+		metadata, err := json.Marshal(map[string]any{"name": request.Name(), "slug": request.Slug()})
 		if err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: actorType(input.ApplicantUserID), ActorID: input.ApplicantUserID,
-			Action: "application_request.created", TargetType: "application_request", TargetID: request.ID,
+			Action: "application_request.created", TargetType: "application_request", TargetID: request.ID(),
 			Result: "success", Metadata: metadata,
 		})
 	}); err != nil {
@@ -125,31 +104,28 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 	if err != nil {
 		return ApproveRequestResult{}, err
 	}
-	if request.Status != domain.RequestPendingReview {
-		return ApproveRequestResult{}, fmt.Errorf("%w: application request is %s", domain.ErrInvalidState, request.Status)
+	if request.Status() != domain.RequestPendingReview {
+		return ApproveRequestResult{}, platformdomain.InvalidState("application_request", "application_request.invalid_state", fmt.Sprintf("application request is %s", request.Status()), domain.ErrInvalidState)
 	}
 	if err := s.authorizeReview(ctx, request, input.ReviewerUserID, "approve"); err != nil {
 		return ApproveRequestResult{}, err
 	}
-	_, draft, err := normalizePermissionCatalog(request.PermissionCatalog)
-	if err != nil {
-		return ApproveRequestResult{}, err
-	}
+	draft := request.PermissionCatalog()
 	var result ApproveRequestResult
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		current, err := s.opts.Requests.FindByIDForUpdate(txCtx, request.ID)
+		current, err := s.opts.Requests.FindByIDForUpdate(txCtx, request.ID())
 		if err != nil {
 			return err
 		}
-		if current.Status != domain.RequestPendingReview {
-			return fmt.Errorf("%w: application request is %s", domain.ErrInvalidState, current.Status)
+		if current.Status() != domain.RequestPendingReview {
+			return platformdomain.InvalidState("application_request", "application_request.invalid_state", fmt.Sprintf("application request is %s", current.Status()), domain.ErrInvalidState)
 		}
 		app, secret, err := s.Create(txCtx, CreateInput{
-			Name: current.Name, Slug: current.Slug, ClientType: domain.ClientConfidential,
+			Name: current.Name(), Slug: current.Slug(), ClientType: domain.ClientConfidential,
 			TokenEndpointAuthMethod: domain.AuthMethodBasic,
-			AllowedGrantTypes:       current.AllowedGrantTypes, RedirectURIs: current.RedirectURIs,
-			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs, AllowedScopes: current.AllowedScopes,
-			Branding: domain.Branding{DisplayName: current.Name}, CreatedByUserID: input.ReviewerUserID,
+			AllowedGrantTypes:       current.AllowedGrantTypes(), RedirectURIs: current.RedirectURIs(),
+			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs(), AllowedScopes: current.AllowedScopes(),
+			Branding: domain.Branding{DisplayName: current.Name()}, CreatedByUserID: input.ReviewerUserID,
 		})
 		if err != nil {
 			return err
@@ -170,12 +146,11 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 			}
 		}
 		now := s.now()
-		current.Status = domain.RequestApproved
-		current.ReviewerUserID = input.ReviewerUserID
-		current.ReviewedAt = &now
-		current.CreatedAppID = app.AppID()
-		current.UpdatedAt = now
-		if err := s.opts.Requests.Update(txCtx, current); err != nil {
+		approved, err := current.Approve(input.ReviewerUserID, app.AppID(), now)
+		if err != nil {
+			return err
+		}
+		if err := s.opts.Requests.Update(txCtx, approved); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "slug": app.Slug()})
@@ -184,12 +159,12 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
 			AppID: app.AppID(), ActorType: actorType(input.ReviewerUserID), ActorID: input.ReviewerUserID,
-			Action: "application_request.approved", TargetType: "application_request", TargetID: current.ID,
+			Action: "application_request.approved", TargetType: "application_request", TargetID: approved.ID(),
 			Result: "success", Metadata: metadata,
 		}); err != nil {
 			return err
 		}
-		result = ApproveRequestResult{Request: current, App: app, Secret: secret}
+		result = ApproveRequestResult{Request: approved, App: app, Secret: secret}
 		return nil
 	}); err != nil {
 		return ApproveRequestResult{}, err
@@ -209,27 +184,26 @@ func (s *Service) RejectRequest(ctx context.Context, input RejectRequestInput) e
 	if err != nil {
 		return err
 	}
-	if request.Status != domain.RequestPendingReview {
-		return fmt.Errorf("%w: application request is %s", domain.ErrInvalidState, request.Status)
+	if request.Status() != domain.RequestPendingReview {
+		return platformdomain.InvalidState("application_request", "application_request.invalid_state", fmt.Sprintf("application request is %s", request.Status()), domain.ErrInvalidState)
 	}
 	if err := s.authorizeReview(ctx, request, input.ReviewerUserID, "reject"); err != nil {
 		return err
 	}
 	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		current, err := s.opts.Requests.FindByIDForUpdate(txCtx, request.ID)
+		current, err := s.opts.Requests.FindByIDForUpdate(txCtx, request.ID())
 		if err != nil {
 			return err
 		}
-		if current.Status != domain.RequestPendingReview {
-			return fmt.Errorf("%w: application request is %s", domain.ErrInvalidState, current.Status)
+		if current.Status() != domain.RequestPendingReview {
+			return platformdomain.InvalidState("application_request", "application_request.invalid_state", fmt.Sprintf("application request is %s", current.Status()), domain.ErrInvalidState)
 		}
 		now := s.now()
-		current.Status = domain.RequestRejected
-		current.ReviewerUserID = input.ReviewerUserID
-		current.ReviewedAt = &now
-		current.RejectReason = reason
-		current.UpdatedAt = now
-		if err := s.opts.Requests.Update(txCtx, current); err != nil {
+		rejected, err := current.Reject(input.ReviewerUserID, reason, now)
+		if err != nil {
+			return err
+		}
+		if err := s.opts.Requests.Update(txCtx, rejected); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"reason": reason})
@@ -238,7 +212,7 @@ func (s *Service) RejectRequest(ctx context.Context, input RejectRequestInput) e
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: actorType(input.ReviewerUserID), ActorID: input.ReviewerUserID,
-			Action: "application_request.rejected", TargetType: "application_request", TargetID: current.ID,
+			Action: "application_request.rejected", TargetType: "application_request", TargetID: rejected.ID(),
 			Result: "success", Metadata: metadata,
 		})
 	})
@@ -300,14 +274,14 @@ func (s *Service) authorizeReview(ctx context.Context, request domain.Applicatio
 		metadata, _ := json.Marshal(map[string]any{"operation": operation, "reason": reason})
 		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
 			ActorType: actorType(reviewerUserID), ActorID: reviewerUserID,
-			Action: "application_request.review_denied", TargetType: "application_request", TargetID: request.ID,
+			Action: "application_request.review_denied", TargetType: "application_request", TargetID: request.ID(),
 			Result: "denied", Reason: reason, Metadata: metadata,
 		}); err != nil {
 			return err
 		}
 		return domainErr
 	}
-	if request.ApplicantUserID == reviewerUserID {
+	if request.ApplicantUserID() == reviewerUserID {
 		return deny("self_review", domain.ErrSelfReview)
 	}
 	if s.opts.Reviewers == nil {

@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -74,21 +73,21 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRequest: %v", err)
 	}
-	if request.Status != applicationdomain.RequestPendingReview || request.ID == "" {
+	if request.Status() != applicationdomain.RequestPendingReview || request.ID() == "" {
 		t.Fatalf("unexpected request: %+v", request)
 	}
-	var draft applicationdomain.CatalogDraft
-	if err := json.Unmarshal(request.PermissionCatalog, &draft); err != nil || len(draft.ResourceTypes) != 1 || len(draft.Permissions) != 2 {
-		t.Fatalf("unexpected normalized catalog: %s err=%v", request.PermissionCatalog, err)
+	draft := request.PermissionCatalog()
+	if len(draft.ResourceTypes) != 1 || len(draft.Permissions) != 2 {
+		t.Fatalf("unexpected normalized catalog: %+v", draft)
 	}
 
-	if _, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{RequestID: request.ID, ReviewerUserID: applicant.ID}); !errors.Is(err, applicationdomain.ErrSelfReview) {
+	if _, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{RequestID: request.ID(), ReviewerUserID: applicant.ID}); !errors.Is(err, applicationdomain.ErrSelfReview) {
 		t.Fatalf("self approval error = %v, want ErrSelfReview", err)
 	}
 	if count := auditCount(t, app.DB, "application_request.review_denied", "denied", "self_review"); count < 1 {
 		t.Fatalf("self review denied audit count = %d, want at least 1", count)
 	}
-	approved, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{RequestID: request.ID, ReviewerUserID: reviewer.ID})
+	approved, err := app.Apps.ApproveRequest(ctx, applicationservice.ApproveRequestInput{RequestID: request.ID(), ReviewerUserID: reviewer.ID})
 	if err != nil {
 		t.Fatalf("ApproveRequest: %v", err)
 	}
@@ -99,8 +98,8 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if _, err := app.Apps.AuthenticateClient(ctx, approved.App.AppID(), approved.Secret, string(applicationdomain.AuthMethodBasic)); err != nil {
 		t.Fatalf("approved client authentication failed: %v", err)
 	}
-	storedRequest, err := applicationinfra.NewRequestStore(app.DB).FindByID(ctx, request.ID)
-	if err != nil || storedRequest.Status != applicationdomain.RequestApproved || storedRequest.CreatedAppID != approved.App.AppID() || storedRequest.ReviewerUserID != reviewer.ID || storedRequest.ReviewedAt == nil {
+	storedRequest, err := applicationinfra.NewRequestStore(app.DB).FindByID(ctx, request.ID())
+	if err != nil || storedRequest.Status() != applicationdomain.RequestApproved || storedRequest.CreatedAppID() != approved.App.AppID() || storedRequest.ReviewerUserID() != reviewer.ID || storedRequest.ReviewedAt() == nil {
 		t.Fatalf("unexpected stored request: %+v err=%v", storedRequest, err)
 	}
 	resourceTypes, err := applicationinfra.NewCatalogStore(app.DB).ListResourceTypes(ctx, approved.App.AppID())
@@ -166,17 +165,17 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRequest reject: %v", err)
 	}
-	if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{RequestID: rejectRequest.ID, ReviewerUserID: applicant.ID, Reason: "not eligible"}); !errors.Is(err, applicationdomain.ErrForbidden) {
+	if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{RequestID: rejectRequest.ID(), ReviewerUserID: applicant.ID, Reason: "not eligible"}); !errors.Is(err, applicationdomain.ErrForbidden) {
 		t.Fatalf("non-admin reject error = %v, want ErrForbidden", err)
 	}
 	if count := auditCount(t, app.DB, "application_request.review_denied", "denied", "not_platform_admin"); count == 0 {
 		t.Fatal("missing not_platform_admin denied audit")
 	}
-	if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{RequestID: rejectRequest.ID, ReviewerUserID: reviewer.ID, Reason: "not eligible"}); err != nil {
+	if err := app.Apps.RejectRequest(ctx, applicationservice.RejectRequestInput{RequestID: rejectRequest.ID(), ReviewerUserID: reviewer.ID, Reason: "not eligible"}); err != nil {
 		t.Fatalf("RejectRequest: %v", err)
 	}
-	rejected, err := applicationinfra.NewRequestStore(app.DB).FindByID(ctx, rejectRequest.ID)
-	if err != nil || rejected.Status != applicationdomain.RequestRejected || rejected.RejectReason != "not eligible" || rejected.ReviewerUserID != reviewer.ID || rejected.ReviewedAt == nil {
+	rejected, err := applicationinfra.NewRequestStore(app.DB).FindByID(ctx, rejectRequest.ID())
+	if err != nil || rejected.Status() != applicationdomain.RequestRejected || rejected.RejectReason() != "not eligible" || rejected.ReviewerUserID() != reviewer.ID || rejected.ReviewedAt() == nil {
 		t.Fatalf("unexpected rejected request: %+v err=%v", rejected, err)
 	}
 

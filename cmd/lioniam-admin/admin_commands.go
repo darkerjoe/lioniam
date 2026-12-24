@@ -502,7 +502,7 @@ func createApplicationRequest(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("application request ready: id=%s status=%s slug=%s\n", request.ID, request.Status, request.Slug)
+		fmt.Printf("application request ready: id=%s status=%s slug=%s\n", request.ID(), request.Status(), request.Slug())
 		return nil
 	})
 }
@@ -521,7 +521,7 @@ func listApplicationRequests(args []string) error {
 			return err
 		}
 		for _, request := range requests {
-			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", request.ID, request.Status, request.Slug, request.Name, request.ApplicantUserID)
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", request.ID(), request.Status(), request.Slug(), request.Name(), request.ApplicantUserID())
 		}
 		return nil
 	})
@@ -549,7 +549,7 @@ func approveApplicationRequest(args []string) error {
 			return err
 		}
 		fmt.Printf("application request approved: request_id=%s app_id=%s client_id=%s slug=%s\n",
-			result.Request.ID, result.App.AppID(), result.App.AppID(), result.App.Slug())
+			result.Request.ID(), result.App.AppID(), result.App.AppID(), result.App.Slug())
 		if result.Secret != "" {
 			fmt.Printf("client_secret=%s\n", result.Secret)
 			fmt.Println("client_secret is shown once; store it securely and do not commit it")

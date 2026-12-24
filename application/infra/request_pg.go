@@ -13,8 +13,10 @@ package infra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
@@ -31,20 +33,20 @@ func NewRequestStore(pool *pgxpool.Pool) *RequestStore {
 }
 
 func (s *RequestStore) Create(ctx context.Context, request domain.ApplicationRequest) error {
-	var catalog any
-	if len(request.PermissionCatalog) > 0 {
-		catalog = string(request.PermissionCatalog)
+	catalog, err := json.Marshal(request.PermissionCatalog())
+	if err != nil {
+		return fmt.Errorf("application request: encode permission catalog: %w", err)
 	}
-	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO application_requests (
+	_, err = database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO application_requests (
 		id, applicant_user_id, name, slug, redirect_uris, post_logout_redirect_uris,
 		allowed_grant_types, allowed_scopes, permission_catalog, status,
 		reviewer_user_id, reviewed_at, reject_reason, created_app_id, created_at, updated_at
 	) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10,
 		NULLIF($11, '')::uuid, $12, NULLIF($13, ''), NULLIF($14, '')::uuid, $15, $16)`,
-		request.ID, request.ApplicantUserID, request.Name, request.Slug, request.RedirectURIs,
-		request.PostLogoutRedirectURIs, request.AllowedGrantTypes, request.AllowedScopes, catalog,
-		request.Status, request.ReviewerUserID, request.ReviewedAt, request.RejectReason,
-		request.CreatedAppID, request.CreatedAt, request.UpdatedAt)
+		request.ID(), request.ApplicantUserID(), request.Name(), request.Slug(), request.RedirectURIs(),
+		request.PostLogoutRedirectURIs(), request.AllowedGrantTypes(), request.AllowedScopes(), string(catalog),
+		request.Status(), request.ReviewerUserID(), request.ReviewedAt(), request.RejectReason(),
+		request.CreatedAppID(), request.CreatedAt(), request.UpdatedAt())
 	if err != nil {
 		return fmt.Errorf("application request: create: %w", err)
 	}
@@ -64,8 +66,8 @@ func (s *RequestStore) Update(ctx context.Context, request domain.ApplicationReq
 		status = $2, reviewer_user_id = NULLIF($3, '')::uuid, reviewed_at = $4,
 		reject_reason = NULLIF($5, ''), created_app_id = NULLIF($6, '')::uuid, updated_at = $7
 		WHERE id = $1::uuid`,
-		request.ID, request.Status, request.ReviewerUserID, request.ReviewedAt,
-		request.RejectReason, request.CreatedAppID, request.UpdatedAt)
+		request.ID(), request.Status(), request.ReviewerUserID(), request.ReviewedAt(),
+		request.RejectReason(), request.CreatedAppID(), request.UpdatedAt())
 	if err != nil {
 		return fmt.Errorf("application request: update: %w", err)
 	}
@@ -117,18 +119,36 @@ type requestScanner interface {
 }
 
 func scanRequest(row requestScanner) (domain.ApplicationRequest, error) {
-	var request domain.ApplicationRequest
+	var id, applicantUserID, name, slug, status, reviewerUserID, rejectReason, createdAppID string
+	var redirectURIs, postLogoutRedirectURIs, allowedGrantTypes, allowedScopes []string
+	var catalogRaw []byte
+	var reviewedAt *time.Time
+	var createdAt, updatedAt time.Time
 	err := row.Scan(
-		&request.ID, &request.ApplicantUserID, &request.Name, &request.Slug, &request.RedirectURIs,
-		&request.PostLogoutRedirectURIs, &request.AllowedGrantTypes, &request.AllowedScopes,
-		&request.PermissionCatalog, &request.Status, &request.ReviewerUserID, &request.ReviewedAt,
-		&request.RejectReason, &request.CreatedAppID, &request.CreatedAt, &request.UpdatedAt,
+		&id, &applicantUserID, &name, &slug, &redirectURIs,
+		&postLogoutRedirectURIs, &allowedGrantTypes, &allowedScopes,
+		&catalogRaw, &status, &reviewerUserID, &reviewedAt,
+		&rejectReason, &createdAppID, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ApplicationRequest{}, domain.ErrRequestNotFound
 		}
 		return domain.ApplicationRequest{}, fmt.Errorf("application request: scan: %w", err)
+	}
+	catalog, err := domain.ParseCatalogDraft(catalogRaw)
+	if err != nil {
+		return domain.ApplicationRequest{}, fmt.Errorf("application request: scan permission catalog: %w", err)
+	}
+	request, err := domain.NewApplicationRequest(domain.NewApplicationRequestParams{
+		ID: id, ApplicantUserID: applicantUserID, Name: name, Slug: slug,
+		RedirectURIs: redirectURIs, PostLogoutRedirectURIs: postLogoutRedirectURIs,
+		AllowedGrantTypes: allowedGrantTypes, AllowedScopes: allowedScopes, PermissionCatalog: catalog,
+		Status: domain.RequestStatus(status), ReviewerUserID: reviewerUserID, ReviewedAt: reviewedAt,
+		RejectReason: rejectReason, CreatedAppID: createdAppID, CreatedAt: createdAt, UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return domain.ApplicationRequest{}, fmt.Errorf("application request: rebuild: %w", err)
 	}
 	return request, nil
 }

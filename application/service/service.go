@@ -382,13 +382,6 @@ func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret
 	return domain.Application{}, domain.ErrInvalidClient
 }
 
-func nonNilStrings(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return values
-}
-
 func (s *Service) now() time.Time {
 	return s.opts.Clock.Now().UTC()
 }
