@@ -447,7 +447,7 @@ func TestSelfReviewDeniedIsAudited(t *testing.T) {
 	}
 	_, err = svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "req-1", ReviewerUserID: reviewerID})
 	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.Code != 40300 {
+	if !ok || appErr.BusinessCode != 40300 {
 		t.Fatalf("expected forbidden self-review, got %T %v", err, err)
 	}
 	if len(audit.events) != 1 || audit.events[0].Action != "registration.approval_denied" || audit.events[0].Result != "denied" || audit.events[0].Reason != "self_review" {
@@ -494,14 +494,14 @@ func TestRegistrationRateLimited(t *testing.T) {
 			if i == 0 {
 				t.Fatalf("first Register: %v", err)
 			}
-			if appErr, ok := err.(*domain.Error); !ok || appErr.Code != 41005 {
+			if appErr, ok := err.(*domain.Error); !ok || appErr.BusinessCode != 41005 {
 				t.Fatalf("attempt %d: unexpected error %v", i+1, err)
 			}
 		}
 	}
 	_, err := svc.Register(ctx, RegisterInput{Email: "register-limit@example.com", DisplayName: "Limit"})
 	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.Code != 42900 {
+	if !ok || appErr.BusinessCode != 42900 {
 		t.Fatalf("expected rate limit, got %T %v", err, err)
 	}
 }
@@ -519,7 +519,7 @@ func TestPasswordResetRateLimited(t *testing.T) {
 	}
 	err := svc.RequestPasswordReset(ctx, "reset-limit@example.com", "")
 	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.Code != 42900 {
+	if !ok || appErr.BusinessCode != 42900 {
 		t.Fatalf("expected rate limit, got %T %v", err, err)
 	}
 }
@@ -540,7 +540,7 @@ func TestLoginRateLimitedAfterFailures(t *testing.T) {
 		t.Fatal("expected rate limited login")
 	}
 	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.Code != 42900 {
+	if !ok || appErr.BusinessCode != 42900 {
 		t.Fatalf("expected rate limit error, got %T %v", err, err)
 	}
 }

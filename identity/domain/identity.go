@@ -340,29 +340,40 @@ type RegistrationRequest struct {
 	ExpiresAt         *time.Time
 }
 
-// Error 是身份上下文的业务错误，带业务码与 HTTP 状态。
-type Error struct {
-	Code       int
-	HTTPStatus int
-	Message    string
-	Cause      error
-}
+// Error 复用平台结构化错误模型，同时保留身份上下文的历史业务码与 HTTP 状态。
+type Error = platformdomain.Error
 
-func (e *Error) Error() string {
-	if e.Cause != nil {
-		return fmt.Sprintf("[%d] %s: %v", e.Code, e.Message, e.Cause)
+// NewError 创建带数字业务码和 HTTP 状态的身份错误。
+func NewError(code, status int, message string) *Error {
+	kind := platformdomain.KindInternal
+	switch status {
+	case 400:
+		kind = platformdomain.KindValidation
+	case 401:
+		kind = platformdomain.KindUnauthenticated
+	case 403:
+		kind = platformdomain.KindForbidden
+	case 404:
+		kind = platformdomain.KindNotFound
+	case 409:
+		kind = platformdomain.KindConflict
+	case 429:
+		kind = platformdomain.KindRateLimited
 	}
-	return fmt.Sprintf("[%d] %s", e.Code, e.Message)
+	return &Error{
+		Kind: kind, Code: fmt.Sprintf("identity.%d", code), HTTPStatus: status,
+		BusinessCode: code, Message: message,
+	}
 }
-
-func (e *Error) Unwrap() error { return e.Cause }
 
 func newError(code, status int, message string) *Error {
-	return &Error{Code: code, HTTPStatus: status, Message: message}
+	return NewError(code, status, message)
 }
 
 func newErrorf(code, status int, message string, cause error) *Error {
-	return &Error{Code: code, HTTPStatus: status, Message: message, Cause: cause}
+	err := NewError(code, status, message)
+	err.Cause = cause
+	return err
 }
 
 // 业务错误码（对齐 05-接口契约）。
@@ -415,8 +426,11 @@ func ErrUnavailable(message string) *Error {
 	return newError(50300, 503, message)
 }
 
-// IsNotFound 用于仓储返回未找到的辅助判断。
-var ErrNotFound = errors.New("identity: not found")
+// IsNotFound 用于仓储返回未找到的辅助判断；同时携带统一的 404 业务语义。
+var ErrNotFound = &platformdomain.Error{
+	Kind: platformdomain.KindNotFound, Code: "identity.not_found", Message: "资源不存在",
+	BusinessCode: 40400, HTTPStatus: 404, Cause: errors.New("identity: not found"),
+}
 
 // UserRepository 是用户仓储端口。
 type UserRepository interface {

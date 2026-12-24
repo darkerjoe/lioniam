@@ -344,10 +344,6 @@ func (a *API) fail(err error) core.Reply {
 	if reply, ok := response.FailDomain(err); ok {
 		return reply
 	}
-	var domainErr *identitydomain.Error
-	if errors.As(err, &domainErr) {
-		return response.Fail(domainErr.HTTPStatus, domainErr.Code, domainErr.Message)
-	}
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return response.Fail(http.StatusUnauthorized, 40100, "未认证或令牌无效")

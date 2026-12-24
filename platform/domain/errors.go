@@ -20,22 +20,27 @@ import (
 type Kind string
 
 const (
-	KindValidation   Kind = "validation"
-	KindConflict     Kind = "conflict"
-	KindNotFound     Kind = "not_found"
-	KindForbidden    Kind = "forbidden"
-	KindInvalidState Kind = "invalid_state"
+	KindValidation      Kind = "validation"
+	KindConflict        Kind = "conflict"
+	KindNotFound        Kind = "not_found"
+	KindForbidden       Kind = "forbidden"
+	KindUnauthenticated Kind = "unauthenticated"
+	KindInvalidState    Kind = "invalid_state"
+	KindRateLimited     Kind = "rate_limited"
+	KindInternal        Kind = "internal"
 )
 
 // Error 是跨聚合复用的结构化领域错误。Code 是稳定业务码，Message 是对外可读信息，
 // Cause 保留原哨兵错误，便于旧调用方继续使用 errors.Is。
 type Error struct {
-	Kind     Kind
-	Code     string
-	Resource string
-	Field    string
-	Message  string
-	Cause    error
+	Kind         Kind
+	Code         string
+	Resource     string
+	Field        string
+	Message      string
+	HTTPStatus   int
+	BusinessCode int
+	Cause        error
 }
 
 func (e *Error) Error() string {

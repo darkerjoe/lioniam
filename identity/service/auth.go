@@ -402,7 +402,7 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			return err
 		}
 		if request.Status != domain.RegistrationPendingReview {
-			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
+			return domain.NewError(45001, 409, "registration request has already been processed")
 		}
 		if err := s.ensureNotSelfReview(txCtx, request.Email, input.ReviewerUserID); err != nil {
 			if errors.Is(err, errSelfReview) {
@@ -437,7 +437,7 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 				return err
 			}
 		} else if user.Status() != domain.UserPending {
-			return &domain.Error{Code: 41005, HTTPStatus: 409, Message: "email is already registered"}
+			return domain.NewError(41005, 409, "email is already registered")
 		}
 		tenantID := strings.TrimSpace(input.TenantID)
 		if tenantID == "" {
@@ -519,7 +519,7 @@ func (s *AuthService) RejectRegistration(ctx context.Context, requestID, reviewe
 			return err
 		}
 		if request.Status != domain.RegistrationPendingReview {
-			return &domain.Error{Code: 45001, HTTPStatus: 409, Message: "registration request has already been processed"}
+			return domain.NewError(45001, 409, "registration request has already been processed")
 		}
 		if err := s.ensureNotSelfReview(txCtx, request.Email, reviewerUserID); err != nil {
 			if errors.Is(err, errSelfReview) {
@@ -746,7 +746,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult,
 		return LoginResult{}, domain.ErrInternal(userErr)
 	}
 	var credential domain.Credential
-	credentialErr := domain.ErrNotFound
+	var credentialErr error = domain.ErrNotFound
 	if userErr == nil {
 		credential, credentialErr = s.opts.Credentials.FindByUserID(ctx, user.ID(), "password")
 	}

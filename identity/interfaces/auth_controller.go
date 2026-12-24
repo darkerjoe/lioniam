@@ -25,6 +25,7 @@ import (
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/crypto"
+	"github.com/darkerjoe/lioniam/platform/response"
 )
 
 const (
@@ -58,7 +59,7 @@ func (c *AuthController) Session(ctx *mvc.Context) error {
 			data["user"] = authUser(current.User)
 		} else {
 			var appErr *domain.Error
-			if !errors.As(err, &appErr) || appErr.Code == 41003 {
+			if !errors.As(err, &appErr) || appErr.BusinessCode == 41003 {
 				c.clearCookie(ctx, SessionCookieName)
 			}
 		}
@@ -78,7 +79,7 @@ func (c *AuthController) Flow(ctx *mvc.Context) error {
 	flow, err := c.FlowService.Get(ctx.Request.Ctx(), requestID, time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, oauthservice.ErrFlowNotFound) {
-			return c.fail(ctx, &domain.Error{Code: 41004, HTTPStatus: http.StatusNotFound, Message: "authorization request not found"})
+			return c.fail(ctx, domain.NewError(41004, http.StatusNotFound, "authorization request not found"))
 		}
 		return c.fail(ctx, domain.ErrInternal(err))
 	}
@@ -228,11 +229,8 @@ func (c *AuthController) fail(ctx *mvc.Context, err error) error {
 	status := http.StatusInternalServerError
 	code := 50000
 	message := "internal server error"
-	var appErr *domain.Error
-	if errors.As(err, &appErr) {
-		status = appErr.HTTPStatus
-		code = appErr.Code
-		message = appErr.Message
+	if mappedStatus, mappedCode, mappedMessage, ok := response.DomainErrorParts(err); ok {
+		status, code, message = mappedStatus, mappedCode, mappedMessage
 	}
 	return c.write(ctx, status, code, message, nil)
 }
