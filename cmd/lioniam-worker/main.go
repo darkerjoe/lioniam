@@ -103,7 +103,7 @@ func run() error {
 				}
 				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: text})
 			default:
-				if strings.HasPrefix(event.EventType, "application.") || strings.HasPrefix(event.EventType, "application_request.") || strings.HasPrefix(event.EventType, "user.") {
+				if strings.HasPrefix(event.EventType, "application.") || strings.HasPrefix(event.EventType, "application_request.") || strings.HasPrefix(event.EventType, "user.") || strings.HasPrefix(event.EventType, "tenant.") {
 					if err := applicationProjector.Handle(ctx, event); err != nil {
 						return fmt.Errorf("project domain event: %w", err)
 					}

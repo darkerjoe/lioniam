@@ -1178,6 +1178,27 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("user domain events payload = %+v", payload)
 	}
+	var tenantHistoryEvent auditdomain.OutboxEvent
+	var tenantHistoryPayload []byte
+	if err := app.DB.QueryRow(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, available_at, attempts
+		FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'tenant.created'
+		ORDER BY created_at LIMIT 1`, tenantA.ID()).Scan(
+		&tenantHistoryEvent.ID, &tenantHistoryEvent.EventType, &tenantHistoryEvent.AggregateType,
+		&tenantHistoryEvent.AggregateID, &tenantHistoryPayload, &tenantHistoryEvent.AvailableAt, &tenantHistoryEvent.Attempts,
+	); err != nil {
+		t.Fatalf("find tenant outbox event: %v", err)
+	}
+	tenantHistoryEvent.Payload = json.RawMessage(tenantHistoryPayload)
+	if err := historyProjector.Handle(ctx, tenantHistoryEvent); err != nil {
+		t.Fatalf("project tenant event: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/domain-events?aggregate_type=tenant&aggregate_id="+tenantA.ID(), platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("tenant domain events status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
+		t.Fatalf("tenant domain events payload = %+v", payload)
+	}
 
 	// The last platform administrator cannot be removed.
 	var platformAdminCount int

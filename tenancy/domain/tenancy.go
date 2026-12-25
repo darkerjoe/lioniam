@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/google/uuid"
 )
@@ -47,6 +48,7 @@ type Tenant struct {
 	createdAt time.Time
 	updatedAt time.Time
 	deletedAt *time.Time
+	events    []event.Event
 }
 
 type NewTenantParams struct {
@@ -130,7 +132,51 @@ func (t Tenant) Update(input TenantUpdate) (Tenant, error) {
 	if err := updated.validate(); err != nil {
 		return Tenant{}, err
 	}
+	if updated.name != t.name {
+		updated = updated.withEvent(TenantUpdated{tenantEventBase{
+			data: newTenantEventData(updated, input.UpdatedAt), occurredOn: input.UpdatedAt,
+		}})
+	}
+	if updated.status != t.status {
+		var statusEvent event.Event = TenantEnabledEvent{tenantEventBase{
+			data: newTenantEventData(updated, input.UpdatedAt), occurredOn: input.UpdatedAt,
+		}}
+		if updated.status == TenantDisabled {
+			statusEvent = TenantDisabledEvent{tenantEventBase{
+				data: newTenantEventData(updated, input.UpdatedAt), occurredOn: input.UpdatedAt,
+			}}
+		}
+		updated = updated.withEvent(statusEvent)
+	}
 	return updated, nil
+}
+
+// RecordCreated 记录租户创建事件。构造函数同时用于仓储重建，因此创建事件由创建用例显式记录。
+func (t Tenant) RecordCreated(occurredOn time.Time) Tenant {
+	if occurredOn.IsZero() {
+		occurredOn = t.updatedAt
+	}
+	return t.withEvent(TenantCreated{tenantEventBase{
+		data: newTenantEventData(t, occurredOn), occurredOn: occurredOn,
+	}})
+}
+
+// Events 返回聚合已记录的领域事件副本。
+func (t Tenant) Events() []event.Event {
+	return platformdomain.CloneSlice(t.events)
+}
+
+// ClearEvents 返回清空事件后的聚合副本。
+func (t Tenant) ClearEvents() Tenant {
+	t.events = nil
+	return t
+}
+
+func (t Tenant) withEvent(domainEvent event.Event) Tenant {
+	events := make([]event.Event, len(t.events), len(t.events)+1)
+	copy(events, t.events)
+	t.events = append(events, domainEvent)
+	return t
 }
 
 func (t Tenant) ID() string           { return t.id }

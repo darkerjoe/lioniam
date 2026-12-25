@@ -348,11 +348,21 @@ func TestInviteAndAcceptCreatesMembership(t *testing.T) {
 	if result.Token == "" || result.InvitationID == "" {
 		t.Fatalf("unexpected invite result: %+v", result)
 	}
-	if len(outbox.events) != 1 || outbox.events[0].EventType != auditdomain.EventEmailSend {
+	var emailEvent *auditdomain.OutboxEvent
+	tenantCreated := false
+	for i := range outbox.events {
+		switch outbox.events[i].EventType {
+		case auditdomain.EventEmailSend:
+			emailEvent = &outbox.events[i]
+		case "tenant.created":
+			tenantCreated = true
+		}
+	}
+	if !tenantCreated || emailEvent == nil {
 		t.Fatalf("unexpected outbox events: %+v", outbox.events)
 	}
 	var payload auditdomain.EmailSendPayload
-	if err := json.Unmarshal(outbox.events[0].Payload, &payload); err != nil {
+	if err := json.Unmarshal(emailEvent.Payload, &payload); err != nil {
 		t.Fatalf("email payload: %v", err)
 	}
 	if payload.Text != "" || payload.TextCiphertext == "" {

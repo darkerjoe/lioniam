@@ -134,8 +134,12 @@ func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (do
 	if err != nil {
 		return domain.Tenant{}, err
 	}
+	tenant = tenant.RecordCreated(now)
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Tenants.Create(txCtx, tenant); err != nil {
+			return err
+		}
+		if err := s.enqueueTenantEvents(txCtx, tenant, input.ActorUserID); err != nil {
 			return err
 		}
 		if s.opts.Roles != nil {

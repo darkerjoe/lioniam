@@ -71,6 +71,9 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, input Updat
 		if err := s.opts.Tenants.Update(txCtx, updated); err != nil {
 			return err
 		}
+		if err := s.enqueueTenantEvents(txCtx, updated, input.ActorUserID); err != nil {
+			return err
+		}
 		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
 			TenantID: updated.ID(), ActorType: actorTypeFor(input.ActorUserID), ActorID: input.ActorUserID,
 			Action: "tenant.updated", TargetType: "tenant", TargetID: updated.ID(), Result: "success",
