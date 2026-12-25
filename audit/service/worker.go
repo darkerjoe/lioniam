@@ -24,18 +24,23 @@ import (
 // EventHandler 处理一条 Outbox 事件。
 type EventHandler func(ctx context.Context, event domain.OutboxEvent) error
 
+// RetentionCleanup 清理超过保留期的读模型数据。
+type RetentionCleanup func(ctx context.Context, before time.Time) (int64, error)
+
 // Worker 周期性拉取并投递 Outbox 事件。
 type Worker struct {
-	Repository      domain.OutboxRepository
-	Handler         EventHandler
-	Logger          *slog.Logger
-	Interval        time.Duration
-	BatchSize       int
-	WorkerID        string
-	Lease           time.Duration
-	Retention       time.Duration
-	CleanupInterval time.Duration
-	lastCleanup     time.Time
+	Repository       domain.OutboxRepository
+	Handler          EventHandler
+	Logger           *slog.Logger
+	Interval         time.Duration
+	BatchSize        int
+	WorkerID         string
+	Lease            time.Duration
+	Retention        time.Duration
+	HistoryRetention time.Duration
+	CleanupInterval  time.Duration
+	HistoryCleanup   RetentionCleanup
+	lastCleanup      time.Time
 }
 
 // Run 启动轮询；ctx 取消后返回。
@@ -77,18 +82,37 @@ func (w *Worker) CleanupOnce(ctx context.Context) (int64, error) {
 	if retention <= 0 {
 		retention = 7 * 24 * time.Hour
 	}
-	deleted, err := w.Repository.CleanupPublished(ctx, time.Now().UTC().Add(-retention))
+	now := time.Now().UTC()
+	deleted, err := w.Repository.CleanupPublished(ctx, now.Add(-retention))
 	if err != nil {
 		if w.Logger != nil {
 			w.Logger.Error("outbox: cleanup failed", "err", err)
 		}
 		return 0, err
 	}
-	w.lastCleanup = time.Now()
+	totalDeleted := deleted
 	if deleted > 0 && w.Logger != nil {
 		w.Logger.Info("outbox: published events cleaned", "deleted", deleted)
 	}
-	return deleted, nil
+	if w.HistoryCleanup != nil {
+		historyRetention := w.HistoryRetention
+		if historyRetention <= 0 {
+			historyRetention = 30 * 24 * time.Hour
+		}
+		historyDeleted, err := w.HistoryCleanup(ctx, now.Add(-historyRetention))
+		if err != nil {
+			if w.Logger != nil {
+				w.Logger.Error("domain event history: cleanup failed", "err", err)
+			}
+			return totalDeleted, err
+		}
+		totalDeleted += historyDeleted
+		if historyDeleted > 0 && w.Logger != nil {
+			w.Logger.Info("domain event history cleaned", "deleted", historyDeleted)
+		}
+	}
+	w.lastCleanup = time.Now()
+	return totalDeleted, nil
 }
 
 // ProcessOnce 执行一次拉取与投递，返回处理的事件数。

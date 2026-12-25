@@ -273,7 +273,8 @@ func (a *API) AdminApplicationEvents(ctx context.Context, invocation core.Invoca
 	if err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 	}
-	events, total, err := a.Service.ListApplicationEvents(ctx, appID, size, (page-1)*size)
+	eventType := strings.TrimSpace(r.URL.Query().Get("event_type"))
+	events, total, err := a.Service.ListApplicationEvents(ctx, appID, eventType, size, (page-1)*size)
 	if err != nil {
 		return a.fail(err), nil
 	}
@@ -323,7 +324,8 @@ func (a *API) AdminDomainEvents(ctx context.Context, invocation core.Invocation)
 	if err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 	}
-	events, total, err := a.Service.ListAggregateEvents(ctx, aggregateType, aggregateID, size, (page-1)*size)
+	eventType := strings.TrimSpace(r.URL.Query().Get("event_type"))
+	events, total, err := a.Service.ListAggregateEvents(ctx, aggregateType, aggregateID, eventType, size, (page-1)*size)
 	if err != nil {
 		return a.fail(err), nil
 	}
@@ -353,7 +355,8 @@ func (a *API) AdminApplicationRequestEvents(ctx context.Context, invocation core
 	if err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 	}
-	events, total, err := a.Service.ListAggregateEvents(ctx, "application_request", requestID, size, (page-1)*size)
+	eventType := strings.TrimSpace(r.URL.Query().Get("event_type"))
+	events, total, err := a.Service.ListAggregateEvents(ctx, "application_request", requestID, eventType, size, (page-1)*size)
 	if err != nil {
 		return a.fail(err), nil
 	}

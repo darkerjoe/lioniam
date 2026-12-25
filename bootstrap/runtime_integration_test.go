@@ -1136,6 +1136,13 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if events, ok := payload["data"].([]any); !ok || len(events) != 1 {
 		t.Fatalf("application events payload = %+v", payload)
 	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/applications/"+serviceApp.AppID()+"/events?event_type=application.updated", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("filtered application events status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) != 0 {
+		t.Fatalf("filtered application events payload = %+v", payload)
+	}
 	var requestEvent auditdomain.OutboxEvent
 	var requestPayload []byte
 	if err := app.DB.QueryRow(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, available_at, attempts

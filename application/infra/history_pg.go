@@ -39,8 +39,8 @@ func (s *EventHistoryStore) Record(ctx context.Context, record domain.EventHisto
 	return nil
 }
 
-// List 按聚合分页读取事件历史，最新事件在前。
-func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
+// List 按聚合分页读取事件历史，可按事件类型过滤，最新事件在前。
+func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID, eventType string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -52,12 +52,14 @@ func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID
 	}
 	var total int64
 	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM domain_event_history
-		WHERE aggregate_type = $1 AND aggregate_id = $2::uuid`, aggregateType, aggregateID).Scan(&total); err != nil {
+		WHERE aggregate_type = $1 AND aggregate_id = $2::uuid AND ($3 = '' OR event_type = $3)`,
+		aggregateType, aggregateID, eventType).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("domain event history: count: %w", err)
 	}
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text, event_type, payload, occurred_at, projected_at
-		FROM domain_event_history WHERE aggregate_type = $1 AND aggregate_id = $2::uuid
-		ORDER BY occurred_at DESC, event_id DESC LIMIT $3 OFFSET $4`, aggregateType, aggregateID, limit, offset)
+		FROM domain_event_history
+		WHERE aggregate_type = $1 AND aggregate_id = $2::uuid AND ($3 = '' OR event_type = $3)
+		ORDER BY occurred_at DESC, event_id DESC LIMIT $4 OFFSET $5`, aggregateType, aggregateID, eventType, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("domain event history: list: %w", err)
 	}
@@ -76,4 +78,16 @@ func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID
 		return nil, 0, fmt.Errorf("domain event history: rows: %w", err)
 	}
 	return result, total, nil
+}
+
+// Cleanup 删除 occurred_at 早于 before 的历史事件。
+func (s *EventHistoryStore) Cleanup(ctx context.Context, before time.Time) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM domain_event_history WHERE occurred_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("domain event history: cleanup: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

@@ -20,5 +20,6 @@ type EventHistoryRecord struct {
 // EventHistoryRepository 是领域事件历史读模型的仓储端口。
 type EventHistoryRepository interface {
 	Record(ctx context.Context, record EventHistoryRecord) error
-	List(ctx context.Context, aggregateType, aggregateID string, limit, offset int) ([]EventHistoryRecord, int64, error)
+	List(ctx context.Context, aggregateType, aggregateID, eventType string, limit, offset int) ([]EventHistoryRecord, int64, error)
+	Cleanup(ctx context.Context, before time.Time) (int64, error)
 }

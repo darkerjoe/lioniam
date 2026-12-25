@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditservice "github.com/darkerjoe/lioniam/audit/service"
@@ -202,5 +204,33 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	}
 	if cleanupExists {
 		t.Fatal("published event older than retention was not cleaned")
+	}
+
+	historyID := ids.MustNew()
+	historyAggregateID := ids.MustNew()
+	t.Cleanup(func() {
+		_, _ = app.DB.Exec(context.Background(), `DELETE FROM domain_event_history WHERE event_id = $1::uuid`, historyID)
+	})
+	historyStore := applicationinfra.NewEventHistoryStore(app.DB)
+	if err := historyStore.Record(ctx, applicationdomain.EventHistoryRecord{
+		EventID: historyID, AggregateType: "test", AggregateID: historyAggregateID,
+		EventType: "test.old", Payload: json.RawMessage(`{}`), OccurredAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("record history event: %v", err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE domain_event_history SET occurred_at = now() - interval '2 hours' WHERE event_id = $1::uuid`, historyID); err != nil {
+		t.Fatalf("age history event: %v", err)
+	}
+	worker.HistoryRetention = time.Hour
+	worker.HistoryCleanup = historyStore.Cleanup
+	if _, err := worker.CleanupOnce(ctx); err != nil {
+		t.Fatalf("CleanupOnce history: %v", err)
+	}
+	var historyExists bool
+	if err := app.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM domain_event_history WHERE event_id = $1::uuid)`, historyID).Scan(&historyExists); err != nil {
+		t.Fatalf("query cleaned history event: %v", err)
+	}
+	if historyExists {
+		t.Fatal("history event older than retention was not cleaned")
 	}
 }

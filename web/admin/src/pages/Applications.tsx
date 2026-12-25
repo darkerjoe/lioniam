@@ -91,6 +91,10 @@ export function Applications() {
   const [drawerError, setDrawerError] = useState('');
   const [secrets, setSecrets] = useState<AppSecret[]>([]);
   const [events, setEvents] = useState<ApplicationEvent[]>([]);
+  const [eventsPage, setEventsPage] = useState(1);
+  const [eventsSize, setEventsSize] = useState(20);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [eventTypeFilter, setEventTypeFilter] = useState('');
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [resourceTypes, setResourceTypes] = useState<ResourceType[]>([]);
   const [rejectTarget, setRejectTarget] = useState<ApplicationRequest | null>(null);
@@ -241,20 +245,43 @@ export function Applications() {
     setDetailApp(app);
     setDrawerTab('secrets');
     setDrawerError('');
+    setEventsPage(1);
+    setEventTypeFilter('');
+    setEventsTotal(0);
     setDrawerLoading(true);
     try {
       const [secretList, eventPage, permissionList, resourceTypeList] = await Promise.all([
         listApplicationSecrets(app.app_id),
-        listApplicationEvents(app.app_id, { page: 1, size: 20 }),
+        listApplicationEvents(app.app_id, { page: 1, size: eventsSize }),
         listPermissions({ appId: app.app_id }),
         listResourceTypes(app.app_id),
       ]);
       setSecrets(secretList);
       setEvents(eventPage.items);
+      setEventsTotal(eventPage.meta.total);
       setPermissions(permissionList);
       setResourceTypes(resourceTypeList);
       resourceTypeForm.resetFields();
       permissionForm.resetFields();
+    } catch (cause) {
+      setDrawerError(errorMessage(cause));
+    } finally {
+      setDrawerLoading(false);
+    }
+  };
+
+  const loadEventHistory = async (page: number, size: number, eventType: string) => {
+    if (!detailApp) {
+      return;
+    }
+    setDrawerLoading(true);
+    setDrawerError('');
+    try {
+      const result = await listApplicationEvents(detailApp.app_id, {
+        page, size, event_type: eventType.trim() || undefined,
+      });
+      setEvents(result.items);
+      setEventsTotal(result.meta.total);
     } catch (cause) {
       setDrawerError(errorMessage(cause));
     } finally {
@@ -732,31 +759,73 @@ export function Applications() {
                   key: 'events',
                   label: '事件历史',
                   children: (
-                    <Table
-                      rowKey="event_id"
-                      loading={drawerLoading}
-                      dataSource={events}
-                      pagination={false}
-                      size="small"
-                      expandable={{
-                        expandedRowRender: (record: ApplicationEvent) => (
-                          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                            {JSON.stringify(record.payload, null, 2)}
-                          </pre>
-                        ),
-                      }}
-                      columns={[
-                        { title: '事件类型', dataIndex: 'event_type', key: 'event_type' },
-                        {
-                          title: '发生时间', dataIndex: 'occurred_at', key: 'occurred_at',
-                          render: (value: string) => formatDateTime(value),
-                        },
-                        {
-                          title: '投影时间', dataIndex: 'projected_at', key: 'projected_at',
-                          render: (value: string) => formatDateTime(value),
-                        },
-                      ]}
-                    />
+                    <>
+                      <Space style={{ marginBottom: 12 }} wrap>
+                        <Input
+                          allowClear
+                          placeholder="事件类型，例如 application.created"
+                          value={eventTypeFilter}
+                          onChange={(event) => setEventTypeFilter(event.target.value)}
+                          onPressEnter={() => {
+                            setEventsPage(1);
+                            void loadEventHistory(1, eventsSize, eventTypeFilter);
+                          }}
+                          style={{ width: 320 }}
+                        />
+                        <Button
+                          onClick={() => {
+                            setEventsPage(1);
+                            void loadEventHistory(1, eventsSize, eventTypeFilter);
+                          }}
+                        >
+                          查询
+                        </Button>
+                        <Button
+                          onClick={() => {
+                            setEventTypeFilter('');
+                            setEventsPage(1);
+                            void loadEventHistory(1, eventsSize, '');
+                          }}
+                        >
+                          重置
+                        </Button>
+                      </Space>
+                      <Table
+                        rowKey="event_id"
+                        loading={drawerLoading}
+                        dataSource={events}
+                        pagination={{
+                          current: eventsPage,
+                          pageSize: eventsSize,
+                          total: eventsTotal,
+                          showSizeChanger: true,
+                          onChange: (page, size) => {
+                            setEventsPage(page);
+                            setEventsSize(size);
+                            void loadEventHistory(page, size, eventTypeFilter);
+                          },
+                        }}
+                        size="small"
+                        expandable={{
+                          expandedRowRender: (record: ApplicationEvent) => (
+                            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                              {JSON.stringify(record.payload, null, 2)}
+                            </pre>
+                          ),
+                        }}
+                        columns={[
+                          { title: '事件类型', dataIndex: 'event_type', key: 'event_type' },
+                          {
+                            title: '发生时间', dataIndex: 'occurred_at', key: 'occurred_at',
+                            render: (value: string) => formatDateTime(value),
+                          },
+                          {
+                            title: '投影时间', dataIndex: 'projected_at', key: 'projected_at',
+                            render: (value: string) => formatDateTime(value),
+                          },
+                        ]}
+                      />
+                    </>
                   ),
                 },
                 {

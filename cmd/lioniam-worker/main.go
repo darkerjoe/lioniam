@@ -77,15 +77,18 @@ func run() error {
 		return err
 	}
 
+	historyStore := applicationinfra.NewEventHistoryStore(pool)
 	applicationProjector := &applicationprojection.HistoryProjector{
-		History: applicationinfra.NewEventHistoryStore(pool),
+		History: historyStore,
 	}
 	worker := &auditservice.Worker{
-		Repository: auditinfra.NewOutboxStore(pool),
-		Logger:     logger,
-		Interval:   2 * time.Second,
-		BatchSize:  20,
-		WorkerID:   ids.MustNew(),
+		Repository:       auditinfra.NewOutboxStore(pool),
+		Logger:           logger,
+		Interval:         2 * time.Second,
+		BatchSize:        20,
+		HistoryRetention: 30 * 24 * time.Hour,
+		HistoryCleanup:   historyStore.Cleanup,
+		WorkerID:         ids.MustNew(),
 		Handler: func(ctx context.Context, event auditdomain.OutboxEvent) error {
 			switch event.EventType {
 			case auditdomain.EventEmailSend:

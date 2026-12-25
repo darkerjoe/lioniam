@@ -305,7 +305,7 @@ export function disableApplication(appId: string) {
   return apiRequest<Application>(`/v1/admin/applications/${encodeURIComponent(appId)}/disable`, { method: 'POST' });
 }
 
-export function listApplicationEvents(appId: string, params: PageParams = {}) {
+export function listApplicationEvents(appId: string, params: ({ event_type?: string } & PageParams) = {}) {
   return apiPage<ApplicationEvent>(withQuery(`/v1/admin/applications/${encodeURIComponent(appId)}/events`, params));
 }
 
