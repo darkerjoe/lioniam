@@ -21,6 +21,7 @@ import (
 	"github.com/darkerjoe/liongo/ddd"
 	applicationinterfaces "github.com/darkerjoe/lioniam/application/interfaces"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
+	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditinterfaces "github.com/darkerjoe/lioniam/audit/interfaces"
 	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
@@ -177,6 +178,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 
 	metrics := liongo.NewMetricsRegistry()
+	metrics.RegisterCollector(auditinfra.NewOutboxCollector(auditinfra.NewOutboxStore(pool), logger))
 	app, err := liongo.New(liongo.Options{
 		APIUseRoute:     true,
 		Fallback:        mvcDispatcher,

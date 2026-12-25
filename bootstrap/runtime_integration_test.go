@@ -1199,6 +1199,18 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("tenant domain events payload = %+v", payload)
 	}
+	metricsResponse, err := http.Get(server.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("get metrics: %v", err)
+	}
+	metricsBody, err := io.ReadAll(metricsResponse.Body)
+	_ = metricsResponse.Body.Close()
+	if err != nil {
+		t.Fatalf("read metrics: %v", err)
+	}
+	if metricsResponse.StatusCode != http.StatusOK || !bytes.Contains(metricsBody, []byte("lioniam_outbox_pending")) {
+		t.Fatalf("metrics status=%d body=%s", metricsResponse.StatusCode, string(metricsBody))
+	}
 
 	// The last platform administrator cannot be removed.
 	var platformAdminCount int

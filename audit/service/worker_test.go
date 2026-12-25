@@ -33,6 +33,10 @@ func (f *fakeOutbox) MarkFailed(_ context.Context, id, _ string, _ error) error 
 	return nil
 }
 
+func (f *fakeOutbox) CleanupPublished(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
+}
+
 func TestWorkerProcessOnceSuccessAndFailure(t *testing.T) {
 	repo := &fakeOutbox{events: []domain.OutboxEvent{{ID: "ok"}, {ID: "bad"}}}
 	worker := &Worker{

@@ -143,6 +143,41 @@ func (s *OutboxStore) MarkFailed(ctx context.Context, id, workerID string, cause
 	return nil
 }
 
+// CleanupPublished 删除 before 之前已发布的历史事件。
+func (s *OutboxStore) CleanupPublished(ctx context.Context, before time.Time) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM outbox_events WHERE published_at IS NOT NULL AND published_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("audit outbox: cleanup published: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Stats 返回 Outbox 队列的当前积压、领取和租约过期情况。
+func (s *OutboxStore) Stats(ctx context.Context) (domain.OutboxStats, error) {
+	if s == nil || s.pool == nil {
+		return domain.OutboxStats{}, nil
+	}
+	var stats domain.OutboxStats
+	err := s.pool.QueryRow(ctx, `SELECT
+		COUNT(*) FILTER (WHERE published_at IS NULL),
+		COUNT(*) FILTER (WHERE published_at IS NULL AND claimed_until > now()),
+		COUNT(*) FILTER (WHERE published_at IS NULL AND claimed_until IS NOT NULL AND claimed_until <= now()),
+		COUNT(*) FILTER (WHERE published_at IS NULL AND available_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())),
+		COALESCE(EXTRACT(EPOCH FROM (now() - MIN(available_at) FILTER (
+			WHERE published_at IS NULL AND available_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())
+		))), 0)
+		FROM outbox_events`).Scan(
+		&stats.Pending, &stats.Claimed, &stats.ExpiredClaims, &stats.Due, &stats.OldestDueAgeSeconds,
+	)
+	if err != nil {
+		return domain.OutboxStats{}, fmt.Errorf("audit outbox: stats: %w", err)
+	}
+	return stats, nil
+}
+
 // Enqueue 写入一条 Outbox 事件；业务事务可用此实现，M1 先保留最小接口。
 func (s *OutboxStore) Enqueue(ctx context.Context, event domain.OutboxEvent) error {
 	if s == nil || s.pool == nil {

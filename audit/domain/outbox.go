@@ -48,4 +48,14 @@ type OutboxRepository interface {
 	FetchPending(ctx context.Context, limit int) ([]OutboxEvent, error)
 	MarkPublished(ctx context.Context, id, workerID string) error
 	MarkFailed(ctx context.Context, id, workerID string, cause error) error
+	CleanupPublished(ctx context.Context, before time.Time) (int64, error)
+}
+
+// OutboxStats 是 Outbox 队列的运维观测快照。
+type OutboxStats struct {
+	Pending             int64
+	Claimed             int64
+	ExpiredClaims       int64
+	Due                 int64
+	OldestDueAgeSeconds float64
 }

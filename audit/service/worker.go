@@ -26,13 +26,16 @@ type EventHandler func(ctx context.Context, event domain.OutboxEvent) error
 
 // Worker 周期性拉取并投递 Outbox 事件。
 type Worker struct {
-	Repository domain.OutboxRepository
-	Handler    EventHandler
-	Logger     *slog.Logger
-	Interval   time.Duration
-	BatchSize  int
-	WorkerID   string
-	Lease      time.Duration
+	Repository      domain.OutboxRepository
+	Handler         EventHandler
+	Logger          *slog.Logger
+	Interval        time.Duration
+	BatchSize       int
+	WorkerID        string
+	Lease           time.Duration
+	Retention       time.Duration
+	CleanupInterval time.Duration
+	lastCleanup     time.Time
 }
 
 // Run 启动轮询；ctx 取消后返回。
@@ -44,7 +47,12 @@ func (w *Worker) Run(ctx context.Context) error {
 	if interval <= 0 {
 		interval = time.Second
 	}
+	cleanupInterval := w.CleanupInterval
+	if cleanupInterval <= 0 {
+		cleanupInterval = 10 * time.Minute
+	}
 	w.ProcessOnce(ctx)
+	_, _ = w.CleanupOnce(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -53,8 +61,34 @@ func (w *Worker) Run(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			w.ProcessOnce(ctx)
+			if time.Since(w.lastCleanup) >= cleanupInterval {
+				_, _ = w.CleanupOnce(ctx)
+			}
 		}
 	}
+}
+
+// CleanupOnce 删除超过保留期的已发布事件，返回删除数量。
+func (w *Worker) CleanupOnce(ctx context.Context) (int64, error) {
+	if w == nil || w.Repository == nil {
+		return 0, nil
+	}
+	retention := w.Retention
+	if retention <= 0 {
+		retention = 7 * 24 * time.Hour
+	}
+	deleted, err := w.Repository.CleanupPublished(ctx, time.Now().UTC().Add(-retention))
+	if err != nil {
+		if w.Logger != nil {
+			w.Logger.Error("outbox: cleanup failed", "err", err)
+		}
+		return 0, err
+	}
+	w.lastCleanup = time.Now()
+	if deleted > 0 && w.Logger != nil {
+		w.Logger.Info("outbox: published events cleaned", "deleted", deleted)
+	}
+	return deleted, nil
 }
 
 // ProcessOnce 执行一次拉取与投递，返回处理的事件数。

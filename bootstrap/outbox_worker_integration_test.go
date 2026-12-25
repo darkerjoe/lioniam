@@ -152,7 +152,55 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	if !foundReclaimed {
 		t.Fatal("worker-b did not reclaim the expired lease")
 	}
+	stats, err := store.Stats(ctx)
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if stats.Claimed < 1 {
+		t.Fatalf("claimed stats = %+v, want at least one claimed event", stats)
+	}
 	if err := store.MarkPublished(ctx, claimID, "worker-b"); err != nil {
 		t.Fatalf("MarkPublished claimed event: %v", err)
+	}
+
+	cleanupID := ids.MustNew()
+	t.Cleanup(func() {
+		_, _ = app.DB.Exec(context.Background(), `DELETE FROM outbox_events WHERE id = $1::uuid`, cleanupID)
+	})
+	if err := store.Enqueue(ctx, auditdomain.OutboxEvent{
+		ID: cleanupID, EventType: auditdomain.EventEmailSend, AggregateType: "test", AggregateID: cleanupID, Payload: payload,
+		AvailableAt: time.Now().UTC().Add(-3 * time.Hour),
+	}); err != nil {
+		t.Fatalf("Enqueue cleanup event: %v", err)
+	}
+	cleanupEvents, err := store.ClaimPending(ctx, "worker-cleanup", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("Claim cleanup event: %v", err)
+	}
+	foundCleanup := false
+	for _, event := range cleanupEvents {
+		if event.ID == cleanupID {
+			foundCleanup = true
+		}
+	}
+	if !foundCleanup {
+		t.Fatal("worker-cleanup did not claim the cleanup event")
+	}
+	if err := store.MarkPublished(ctx, cleanupID, "worker-cleanup"); err != nil {
+		t.Fatalf("MarkPublished cleanup event: %v", err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET published_at = now() - interval '2 hours' WHERE id = $1::uuid`, cleanupID); err != nil {
+		t.Fatalf("age cleanup event: %v", err)
+	}
+	worker.Retention = time.Hour
+	if _, err := worker.CleanupOnce(ctx); err != nil {
+		t.Fatalf("CleanupOnce: %v", err)
+	}
+	var cleanupExists bool
+	if err := app.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM outbox_events WHERE id = $1::uuid)`, cleanupID).Scan(&cleanupExists); err != nil {
+		t.Fatalf("query cleaned event: %v", err)
+	}
+	if cleanupExists {
+		t.Fatal("published event older than retention was not cleaned")
 	}
 }
