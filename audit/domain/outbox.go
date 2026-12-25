@@ -43,7 +43,9 @@ type EmailSendPayload struct {
 
 // OutboxRepository 提供待投递事件的读取与状态更新。
 type OutboxRepository interface {
+	// ClaimPending 抢占到期事件并设置租约，多 Worker 可安全并发拉取。
+	ClaimPending(ctx context.Context, workerID string, limit int, lease time.Duration) ([]OutboxEvent, error)
 	FetchPending(ctx context.Context, limit int) ([]OutboxEvent, error)
-	MarkPublished(ctx context.Context, id string) error
-	MarkFailed(ctx context.Context, id string, cause error) error
+	MarkPublished(ctx context.Context, id, workerID string) error
+	MarkFailed(ctx context.Context, id, workerID string, cause error) error
 }

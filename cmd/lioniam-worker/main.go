@@ -28,6 +28,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/darkerjoe/lioniam/platform/logging"
 	"github.com/darkerjoe/lioniam/platform/mail"
 )
@@ -83,6 +84,7 @@ func run() error {
 		Logger:     logger,
 		Interval:   2 * time.Second,
 		BatchSize:  20,
+		WorkerID:   ids.MustNew(),
 		Handler: func(ctx context.Context, event auditdomain.OutboxEvent) error {
 			switch event.EventType {
 			case auditdomain.EventEmailSend:

@@ -13,7 +13,9 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/darkerjoe/lioniam/audit/domain"
@@ -29,6 +31,8 @@ type Worker struct {
 	Logger     *slog.Logger
 	Interval   time.Duration
 	BatchSize  int
+	WorkerID   string
+	Lease      time.Duration
 }
 
 // Run 启动轮询；ctx 取消后返回。
@@ -58,10 +62,18 @@ func (w *Worker) ProcessOnce(ctx context.Context) int {
 	if w == nil || w.Repository == nil {
 		return 0
 	}
-	events, err := w.Repository.FetchPending(ctx, w.BatchSize)
+	workerID := w.WorkerID
+	if workerID == "" {
+		workerID = fmt.Sprintf("worker-%d-%d", os.Getpid(), time.Now().UnixNano())
+	}
+	lease := w.Lease
+	if lease <= 0 {
+		lease = 2 * time.Minute
+	}
+	events, err := w.Repository.ClaimPending(ctx, workerID, w.BatchSize, lease)
 	if err != nil {
 		if w.Logger != nil {
-			w.Logger.Error("outbox: fetch failed", "err", err)
+			w.Logger.Error("outbox: claim failed", "worker_id", workerID, "err", err)
 		}
 		return 0
 	}
@@ -76,14 +88,14 @@ func (w *Worker) ProcessOnce(ctx context.Context) int {
 		}
 		if handleErr != nil {
 			if w.Logger != nil {
-				w.Logger.Error("outbox: event failed", "event_id", event.ID, "event_type", event.EventType, "err", handleErr)
+				w.Logger.Error("outbox: event failed", "event_id", event.ID, "event_type", event.EventType, "worker_id", workerID, "err", handleErr)
 			}
-			_ = w.Repository.MarkFailed(ctx, event.ID, handleErr)
+			_ = w.Repository.MarkFailed(ctx, event.ID, workerID, handleErr)
 			continue
 		}
-		if err := w.Repository.MarkPublished(ctx, event.ID); err != nil {
+		if err := w.Repository.MarkPublished(ctx, event.ID, workerID); err != nil {
 			if w.Logger != nil {
-				w.Logger.Error("outbox: mark published failed", "event_id", event.ID, "err", err)
+				w.Logger.Error("outbox: mark published failed", "event_id", event.ID, "worker_id", workerID, "err", err)
 			}
 			continue
 		}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,7 +33,7 @@ func NewOutboxStore(pool *pgxpool.Pool) *OutboxStore {
 	return &OutboxStore{pool: pool}
 }
 
-// FetchPending 读取当前到期且未发布的事件（至少一次投递；M1 不做跨实例抢占锁）。
+// FetchPending 读取当前到期且未发布的事件；不修改领取状态，供测试/巡检使用。
 func (s *OutboxStore) FetchPending(ctx context.Context, limit int) ([]domain.OutboxEvent, error) {
 	if s == nil || s.pool == nil {
 		return nil, nil
@@ -49,6 +50,47 @@ func (s *OutboxStore) FetchPending(ctx context.Context, limit int) ([]domain.Out
 		return nil, fmt.Errorf("audit outbox: fetch pending: %w", err)
 	}
 	defer rows.Close()
+	return scanOutboxRows(rows)
+}
+
+// ClaimPending 使用 FOR UPDATE SKIP LOCKED 抢占到期事件并设置租约。
+// 单条 UPDATE 提交抢占结果，多个 Worker 可以安全并发运行；租约过期后未完成事件可被重新领取。
+func (s *OutboxStore) ClaimPending(ctx context.Context, workerID string, limit int, lease time.Duration) ([]domain.OutboxEvent, error) {
+	if s == nil || s.pool == nil {
+		return nil, nil
+	}
+	if workerID == "" {
+		return nil, fmt.Errorf("audit outbox: worker id is required")
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if lease <= 0 {
+		lease = 2 * time.Minute
+	}
+	rows, err := s.pool.Query(ctx, `WITH candidates AS (
+			SELECT id FROM outbox_events
+			WHERE published_at IS NULL
+			  AND available_at <= now()
+			  AND (claimed_until IS NULL OR claimed_until <= now())
+			ORDER BY available_at
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE outbox_events e
+		SET claimed_by = $1, claimed_until = now() + make_interval(secs => $3)
+		FROM candidates c
+		WHERE e.id = c.id
+		RETURNING e.id::text, e.event_type, e.aggregate_type, e.aggregate_id, e.payload, e.created_at, e.available_at, e.attempts`,
+		workerID, limit, lease.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("audit outbox: claim pending: %w", err)
+	}
+	defer rows.Close()
+	return scanOutboxRows(rows)
+}
+
+func scanOutboxRows(rows pgx.Rows) ([]domain.OutboxEvent, error) {
 	var events []domain.OutboxEvent
 	for rows.Next() {
 		var event domain.OutboxEvent
@@ -65,12 +107,14 @@ func (s *OutboxStore) FetchPending(ctx context.Context, limit int) ([]domain.Out
 	return events, nil
 }
 
-// MarkPublished 标记事件已发布。
-func (s *OutboxStore) MarkPublished(ctx context.Context, id string) error {
+// MarkPublished 标记当前 Worker 领取的事件已发布。
+func (s *OutboxStore) MarkPublished(ctx context.Context, id, workerID string) error {
 	if s == nil || s.pool == nil {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE outbox_events SET published_at = now() WHERE id = $1::uuid`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE outbox_events
+		SET published_at = now(), claimed_by = NULL, claimed_until = NULL
+		WHERE id = $1::uuid AND published_at IS NULL AND claimed_by = $2`, id, workerID)
 	if err != nil {
 		return fmt.Errorf("audit outbox: mark published: %w", err)
 	}
@@ -78,7 +122,7 @@ func (s *OutboxStore) MarkPublished(ctx context.Context, id string) error {
 }
 
 // MarkFailed 记录失败并设置下一次尝试时间（指数退避，上限 5 分钟）。
-func (s *OutboxStore) MarkFailed(ctx context.Context, id string, cause error) error {
+func (s *OutboxStore) MarkFailed(ctx context.Context, id, workerID string, cause error) error {
 	if s == nil || s.pool == nil {
 		return nil
 	}
@@ -88,9 +132,11 @@ func (s *OutboxStore) MarkFailed(ctx context.Context, id string, cause error) er
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE outbox_events
 		SET attempts = attempts + 1,
-		    last_error = $2,
-		    available_at = now() + make_interval(secs => LEAST(300, 5 * power(2, LEAST(attempts, 6))))
-		WHERE id = $1::uuid`, id, message)
+		    last_error = $3,
+		    available_at = now() + make_interval(secs => LEAST(300, 5 * power(2, LEAST(attempts, 6)))),
+		    claimed_by = NULL,
+		    claimed_until = NULL
+		WHERE id = $1::uuid AND claimed_by = $2`, id, workerID, message)
 	if err != nil {
 		return fmt.Errorf("audit outbox: mark failed: %w", err)
 	}

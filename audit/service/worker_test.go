@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/darkerjoe/lioniam/audit/domain"
 )
@@ -14,16 +15,20 @@ type fakeOutbox struct {
 	failed    []string
 }
 
+func (f *fakeOutbox) ClaimPending(context.Context, string, int, time.Duration) ([]domain.OutboxEvent, error) {
+	return f.events, nil
+}
+
 func (f *fakeOutbox) FetchPending(context.Context, int) ([]domain.OutboxEvent, error) {
 	return f.events, nil
 }
 
-func (f *fakeOutbox) MarkPublished(_ context.Context, id string) error {
+func (f *fakeOutbox) MarkPublished(_ context.Context, id, _ string) error {
 	f.published = append(f.published, id)
 	return nil
 }
 
-func (f *fakeOutbox) MarkFailed(_ context.Context, id string, _ error) error {
+func (f *fakeOutbox) MarkFailed(_ context.Context, id, _ string, _ error) error {
 	f.failed = append(f.failed, id)
 	return nil
 }
@@ -32,6 +37,7 @@ func TestWorkerProcessOnceSuccessAndFailure(t *testing.T) {
 	repo := &fakeOutbox{events: []domain.OutboxEvent{{ID: "ok"}, {ID: "bad"}}}
 	worker := &Worker{
 		Repository: repo,
+		WorkerID:   "test-worker",
 		Handler: func(_ context.Context, event domain.OutboxEvent) error {
 			if event.ID == "bad" {
 				return errors.New("boom")

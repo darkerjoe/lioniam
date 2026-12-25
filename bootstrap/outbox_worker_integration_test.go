@@ -101,4 +101,55 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	if attempts != 1 || publishedAt == nil {
 		t.Fatalf("published event state attempts=%d published=%v", attempts, publishedAt)
 	}
+
+	claimID := ids.MustNew()
+	t.Cleanup(func() {
+		_, _ = app.DB.Exec(context.Background(), `DELETE FROM outbox_events WHERE id = $1::uuid`, claimID)
+	})
+	if err := store.Enqueue(ctx, auditdomain.OutboxEvent{
+		ID: claimID, EventType: auditdomain.EventEmailSend, AggregateType: "test", AggregateID: claimID, Payload: payload,
+	}); err != nil {
+		t.Fatalf("Enqueue claim event: %v", err)
+	}
+	first, err := store.ClaimPending(ctx, "worker-a", 1000, time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimPending worker-a: %v", err)
+	}
+	foundFirst := false
+	for _, event := range first {
+		if event.ID == claimID {
+			foundFirst = true
+		}
+	}
+	if !foundFirst {
+		t.Fatal("worker-a did not claim the due event")
+	}
+	second, err := store.ClaimPending(ctx, "worker-b", 1000, time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimPending worker-b: %v", err)
+	}
+	for _, event := range second {
+		if event.ID == claimID {
+			t.Fatal("worker-b claimed an event held by worker-a")
+		}
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET claimed_until = now() - interval '1 second' WHERE id = $1::uuid`, claimID); err != nil {
+		t.Fatalf("expire claim lease: %v", err)
+	}
+	reclaimed, err := store.ClaimPending(ctx, "worker-b", 1000, time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimPending expired lease: %v", err)
+	}
+	foundReclaimed := false
+	for _, event := range reclaimed {
+		if event.ID == claimID {
+			foundReclaimed = true
+		}
+	}
+	if !foundReclaimed {
+		t.Fatal("worker-b did not reclaim the expired lease")
+	}
+	if err := store.MarkPublished(ctx, claimID, "worker-b"); err != nil {
+		t.Fatalf("MarkPublished claimed event: %v", err)
+	}
 }
