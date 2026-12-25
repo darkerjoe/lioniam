@@ -235,6 +235,16 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if _, err := app.Apps.SetApplicationStatus(ctx, eventApp.AppID(), applicationdomain.StatusActive, reviewer.ID()); err != nil {
 		t.Fatalf("enable event app: %v", err)
 	}
+	eventSecretRecord, err := app.Apps.CreateSecret(ctx, eventApp.AppID(), reviewer.ID())
+	if err != nil {
+		t.Fatalf("create event app secret: %v", err)
+	}
+	if err := app.Apps.RetireSecret(ctx, eventApp.AppID(), eventSecretRecord.Secret.ID, reviewer.ID()); err != nil {
+		t.Fatalf("retire event app secret: %v", err)
+	}
+	if err := app.Apps.RevokeSecret(ctx, eventApp.AppID(), eventSecretRecord.Secret.ID, reviewer.ID()); err != nil {
+		t.Fatalf("revoke event app secret: %v", err)
+	}
 	rows, err := app.DB.Query(ctx, `SELECT event_type, payload::text FROM outbox_events
 		WHERE aggregate_type = 'application' AND aggregate_id = $1 ORDER BY created_at, event_type`, eventApp.AppID())
 	if err != nil {
@@ -248,7 +258,8 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 			t.Fatalf("scan application outbox event: %v", err)
 		}
 		eventTypes[eventType] = true
-		if eventSecret != "" && strings.Contains(payload, eventSecret) {
+		if (eventSecret != "" && strings.Contains(payload, eventSecret)) ||
+			(eventSecretRecord.RawSecret != "" && strings.Contains(payload, eventSecretRecord.RawSecret)) {
 			rows.Close()
 			t.Fatal("application outbox payload leaked the raw client secret")
 		}
@@ -258,7 +269,10 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 		t.Fatalf("iterate application outbox events: %v", err)
 	}
 	rows.Close()
-	for _, eventType := range []string{"application.created", "application.updated", "application.disabled", "application.enabled"} {
+	for _, eventType := range []string{
+		"application.created", "application.updated", "application.disabled", "application.enabled",
+		"application.secret.created", "application.secret.retired", "application.secret.revoked",
+	} {
 		if !eventTypes[eventType] {
 			t.Fatalf("missing application outbox event %s, got %+v", eventType, eventTypes)
 		}

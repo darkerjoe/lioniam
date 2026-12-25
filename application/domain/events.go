@@ -74,6 +74,69 @@ func newApplicationEventData(app Application, occurredOn time.Time) ApplicationE
 	}
 }
 
+// ApplicationSecretEventData 是应用凭据生命周期事件快照，不包含明文或哈希。
+type ApplicationSecretEventData struct {
+	AppID        string       `json:"app_id"`
+	SecretID     string       `json:"secret_id"`
+	SecretPrefix string       `json:"secret_prefix"`
+	Status       SecretStatus `json:"status"`
+	OccurredAt   time.Time    `json:"occurred_at"`
+}
+
+type applicationSecretEventBase struct {
+	data       ApplicationSecretEventData
+	occurredOn time.Time
+}
+
+func (e applicationSecretEventBase) GetDesc() string          { return "application secret lifecycle event" }
+func (e applicationSecretEventBase) GetAttr() any             { return e.data }
+func (e applicationSecretEventBase) GetOccurredOn() time.Time { return e.occurredOn }
+
+// ApplicationSecretCreated 是应用凭据创建事件。
+type ApplicationSecretCreated struct{ applicationSecretEventBase }
+
+func (ApplicationSecretCreated) GetName() string         { return "ApplicationSecretCreated" }
+func (ApplicationSecretCreated) OutboxEventType() string { return "application.secret.created" }
+
+// ApplicationSecretRetired 是应用凭据退役事件。
+type ApplicationSecretRetired struct{ applicationSecretEventBase }
+
+func (ApplicationSecretRetired) GetName() string         { return "ApplicationSecretRetired" }
+func (ApplicationSecretRetired) OutboxEventType() string { return "application.secret.retired" }
+
+// ApplicationSecretRevoked 是应用凭据撤销事件。
+type ApplicationSecretRevoked struct{ applicationSecretEventBase }
+
+func (ApplicationSecretRevoked) GetName() string         { return "ApplicationSecretRevoked" }
+func (ApplicationSecretRevoked) OutboxEventType() string { return "application.secret.revoked" }
+
+func newApplicationSecretEventData(appID, secretID, prefix string, status SecretStatus, occurredOn time.Time) ApplicationSecretEventData {
+	return ApplicationSecretEventData{
+		AppID: appID, SecretID: secretID, SecretPrefix: prefix, Status: status, OccurredAt: occurredOn,
+	}
+}
+
+// NewApplicationSecretCreatedEvent 创建应用凭据创建事件。
+func NewApplicationSecretCreatedEvent(appID, secretID, prefix string, status SecretStatus, occurredOn time.Time) ApplicationSecretCreated {
+	return ApplicationSecretCreated{applicationSecretEventBase{
+		data: newApplicationSecretEventData(appID, secretID, prefix, status, occurredOn), occurredOn: occurredOn,
+	}}
+}
+
+// NewApplicationSecretRetiredEvent 创建应用凭据退役事件。
+func NewApplicationSecretRetiredEvent(appID, secretID, prefix string, status SecretStatus, occurredOn time.Time) ApplicationSecretRetired {
+	return ApplicationSecretRetired{applicationSecretEventBase{
+		data: newApplicationSecretEventData(appID, secretID, prefix, status, occurredOn), occurredOn: occurredOn,
+	}}
+}
+
+// NewApplicationSecretRevokedEvent 创建应用凭据撤销事件。
+func NewApplicationSecretRevokedEvent(appID, secretID, prefix string, status SecretStatus, occurredOn time.Time) ApplicationSecretRevoked {
+	return ApplicationSecretRevoked{applicationSecretEventBase{
+		data: newApplicationSecretEventData(appID, secretID, prefix, status, occurredOn), occurredOn: occurredOn,
+	}}
+}
+
 // ApplicationEvent 是带 Outbox 类型映射的应用领域事件。
 type ApplicationEvent interface {
 	event.Event

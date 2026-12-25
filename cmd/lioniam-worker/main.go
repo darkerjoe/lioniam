@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -101,12 +102,13 @@ func run() error {
 					text = decrypted
 				}
 				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: text})
-			case "application.created", "application.updated", "application.disabled", "application.enabled":
-				if err := applicationProjector.Handle(ctx, event); err != nil {
-					return fmt.Errorf("project application event: %w", err)
-				}
-				return nil
 			default:
+				if strings.HasPrefix(event.EventType, "application.") {
+					if err := applicationProjector.Handle(ctx, event); err != nil {
+						return fmt.Errorf("project application event: %w", err)
+					}
+					return nil
+				}
 				logger.Warn("outbox: unknown event type ignored", "event_id", event.ID, "event_type", event.EventType)
 				return nil
 			}

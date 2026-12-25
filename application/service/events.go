@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
@@ -18,7 +19,11 @@ type applicationOutboxPayload struct {
 }
 
 func (s *Service) enqueueApplicationEvents(ctx context.Context, app domain.Application, actorUserID string) error {
-	for _, domainEvent := range app.Events() {
+	return s.enqueueDomainEvents(ctx, "application", app.AppID(), app.Events(), actorUserID)
+}
+
+func (s *Service) enqueueDomainEvents(ctx context.Context, aggregateType, aggregateID string, events []event.Event, actorUserID string) error {
+	for _, domainEvent := range events {
 		eventType := domainEvent.GetName()
 		if typed, ok := domainEvent.(domain.ApplicationEvent); ok {
 			eventType = typed.OutboxEventType()
@@ -39,7 +44,7 @@ func (s *Service) enqueueApplicationEvents(ctx context.Context, app domain.Appli
 			availableAt = s.now()
 		}
 		if err := s.opts.Outbox.Enqueue(ctx, auditdomain.OutboxEvent{
-			ID: eventID, EventType: eventType, AggregateType: "application", AggregateID: app.AppID(),
+			ID: eventID, EventType: eventType, AggregateType: aggregateType, AggregateID: aggregateID,
 			Payload: payload, AvailableAt: availableAt,
 		}); err != nil {
 			return err

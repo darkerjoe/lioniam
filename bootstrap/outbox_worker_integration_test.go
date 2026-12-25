@@ -52,12 +52,14 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	payload, _ := json.Marshal(auditdomain.EmailSendPayload{To: []string{"retry@example.com"}, Subject: "SMTP retry"})
 	if err := store.Enqueue(ctx, auditdomain.OutboxEvent{
 		ID: id, EventType: auditdomain.EventEmailSend, AggregateType: "test", AggregateID: id, Payload: payload,
+		AvailableAt: time.Now().UTC().Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 
 	worker := &auditservice.Worker{
 		Repository: store,
+		BatchSize:  1,
 		Handler: func(context.Context, auditdomain.OutboxEvent) error {
 			return errors.New("smtp unavailable")
 		},
@@ -87,7 +89,7 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	}
 
 	// 模拟退避时间已到；这是唯一手工改时间的步骤，用于让测试在秒级完成。
-	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET available_at = now() - interval '1 second' WHERE id = $1::uuid`, id); err != nil {
+	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET available_at = now() - interval '1 hour' WHERE id = $1::uuid`, id); err != nil {
 		t.Fatalf("make event due: %v", err)
 	}
 	worker.Handler = func(context.Context, auditdomain.OutboxEvent) error { return nil }
@@ -108,10 +110,11 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	})
 	if err := store.Enqueue(ctx, auditdomain.OutboxEvent{
 		ID: claimID, EventType: auditdomain.EventEmailSend, AggregateType: "test", AggregateID: claimID, Payload: payload,
+		AvailableAt: time.Now().UTC().Add(-2 * time.Hour),
 	}); err != nil {
 		t.Fatalf("Enqueue claim event: %v", err)
 	}
-	first, err := store.ClaimPending(ctx, "worker-a", 1000, time.Minute)
+	first, err := store.ClaimPending(ctx, "worker-a", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("ClaimPending worker-a: %v", err)
 	}
@@ -124,7 +127,7 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	if !foundFirst {
 		t.Fatal("worker-a did not claim the due event")
 	}
-	second, err := store.ClaimPending(ctx, "worker-b", 1000, time.Minute)
+	second, err := store.ClaimPending(ctx, "worker-b", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("ClaimPending worker-b: %v", err)
 	}
@@ -136,7 +139,7 @@ func TestOutboxWorkerRetryIntegration(t *testing.T) {
 	if _, err := app.DB.Exec(ctx, `UPDATE outbox_events SET claimed_until = now() - interval '1 second' WHERE id = $1::uuid`, claimID); err != nil {
 		t.Fatalf("expire claim lease: %v", err)
 	}
-	reclaimed, err := store.ClaimPending(ctx, "worker-b", 1000, time.Minute)
+	reclaimed, err := store.ClaimPending(ctx, "worker-b", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("ClaimPending expired lease: %v", err)
 	}

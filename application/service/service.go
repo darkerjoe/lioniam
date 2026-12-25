@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/clock"
@@ -155,6 +156,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 				return err
 			}
 			if err := s.enqueueApplicationEvents(txCtx, app, input.CreatedByUserID); err != nil {
+				return err
+			}
+			if err := s.enqueueDomainEvents(txCtx, "application", app.AppID(), []event.Event{
+				domain.NewApplicationSecretCreatedEvent(app.AppID(), secretRecord.ID, secretRecord.SecretPrefix, secretRecord.Status, now),
+			}, input.CreatedByUserID); err != nil {
 				return err
 			}
 			metadata, err := json.Marshal(map[string]any{"slug": app.Slug(), "client_type": string(app.ClientType())})

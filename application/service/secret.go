@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/crypto"
@@ -76,6 +77,11 @@ func (s *Service) CreateSecret(ctx context.Context, appID, actorUserID string) (
 		if err := s.opts.Secrets.Create(txCtx, secret); err != nil {
 			return err
 		}
+		if err := s.enqueueDomainEvents(txCtx, "application", app.AppID(), []event.Event{
+			domain.NewApplicationSecretCreatedEvent(app.AppID(), secret.ID, secret.SecretPrefix, secret.Status, now),
+		}, actorUserID); err != nil {
+			return err
+		}
 		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "secret_prefix": prefix})
 		if err != nil {
 			return err
@@ -124,7 +130,13 @@ func (s *Service) RetireSecret(ctx context.Context, appID, secretID, actorUserID
 		if secret.Status != domain.SecretActive {
 			return fmt.Errorf("%w: app secret is %s", domain.ErrInvalidState, secret.Status)
 		}
-		if err := s.opts.Secrets.Retire(txCtx, appID, secretID, s.now()); err != nil {
+		now := s.now()
+		if err := s.opts.Secrets.Retire(txCtx, appID, secretID, now); err != nil {
+			return err
+		}
+		if err := s.enqueueDomainEvents(txCtx, "application", appID, []event.Event{
+			domain.NewApplicationSecretRetiredEvent(appID, secretID, secret.SecretPrefix, domain.SecretRetired, now),
+		}, actorUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"app_id": appID, "secret_prefix": secret.SecretPrefix})
@@ -154,7 +166,13 @@ func (s *Service) RevokeSecret(ctx context.Context, appID, secretID, actorUserID
 		if secret.Status == domain.SecretRevoked {
 			return nil
 		}
-		if err := s.opts.Secrets.Revoke(txCtx, appID, secretID, s.now()); err != nil {
+		now := s.now()
+		if err := s.opts.Secrets.Revoke(txCtx, appID, secretID, now); err != nil {
+			return err
+		}
+		if err := s.enqueueDomainEvents(txCtx, "application", appID, []event.Event{
+			domain.NewApplicationSecretRevokedEvent(appID, secretID, secret.SecretPrefix, domain.SecretRevoked, now),
+		}, actorUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"app_id": appID, "secret_prefix": secret.SecretPrefix})
