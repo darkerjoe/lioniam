@@ -178,6 +178,30 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	if err != nil || rejected.Status() != applicationdomain.RequestRejected || rejected.RejectReason() != "not eligible" || rejected.ReviewerUserID() != reviewer.ID() || rejected.ReviewedAt() == nil {
 		t.Fatalf("unexpected rejected request: %+v err=%v", rejected, err)
 	}
+	requestEventRows, err := app.DB.Query(ctx, `SELECT event_type FROM outbox_events
+		WHERE aggregate_type = 'application_request' AND aggregate_id IN ($1, $2)`, request.ID(), rejectRequest.ID())
+	if err != nil {
+		t.Fatalf("query application request outbox events: %v", err)
+	}
+	requestEventTypes := map[string]bool{}
+	for requestEventRows.Next() {
+		var eventType string
+		if err := requestEventRows.Scan(&eventType); err != nil {
+			requestEventRows.Close()
+			t.Fatalf("scan application request outbox event: %v", err)
+		}
+		requestEventTypes[eventType] = true
+	}
+	if err := requestEventRows.Err(); err != nil {
+		requestEventRows.Close()
+		t.Fatalf("iterate application request outbox events: %v", err)
+	}
+	requestEventRows.Close()
+	for _, eventType := range []string{"application_request.created", "application_request.approved", "application_request.rejected"} {
+		if !requestEventTypes[eventType] {
+			t.Fatalf("missing application request outbox event %s, got %+v", eventType, requestEventTypes)
+		}
+	}
 
 	catalogApp, _, err := app.Apps.Create(ctx, applicationservice.CreateInput{
 		Name: "Catalog App", Slug: "catalog-" + suffix, ClientType: applicationdomain.ClientPublic,

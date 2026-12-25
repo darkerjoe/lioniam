@@ -72,6 +72,7 @@ func (s *Service) CreateRequest(ctx context.Context, input CreateRequestInput) (
 	if err != nil {
 		return domain.ApplicationRequest{}, err
 	}
+	request = request.RecordCreated(now)
 	if _, err := s.opts.Apps.FindBySlug(ctx, request.Slug()); err == nil {
 		return domain.ApplicationRequest{}, platformdomain.Conflict("application", "slug", "application.slug_conflict", fmt.Sprintf("application slug %q already exists", request.Slug()), domain.ErrAlreadyExists)
 	} else if !errors.Is(err, domain.ErrNotFound) {
@@ -79,6 +80,9 @@ func (s *Service) CreateRequest(ctx context.Context, input CreateRequestInput) (
 	}
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Requests.Create(txCtx, request); err != nil {
+			return err
+		}
+		if err := s.enqueueDomainEvents(txCtx, "application_request", request.ID(), request.Events(), input.ApplicantUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"name": request.Name(), "slug": request.Slug()})
@@ -153,6 +157,9 @@ func (s *Service) ApproveRequest(ctx context.Context, input ApproveRequestInput)
 		if err := s.opts.Requests.Update(txCtx, approved); err != nil {
 			return err
 		}
+		if err := s.enqueueDomainEvents(txCtx, "application_request", approved.ID(), approved.Events(), input.ReviewerUserID); err != nil {
+			return err
+		}
 		metadata, err := json.Marshal(map[string]any{"app_id": app.AppID(), "slug": app.Slug()})
 		if err != nil {
 			return err
@@ -204,6 +211,9 @@ func (s *Service) RejectRequest(ctx context.Context, input RejectRequestInput) e
 			return err
 		}
 		if err := s.opts.Requests.Update(txCtx, rejected); err != nil {
+			return err
+		}
+		if err := s.enqueueDomainEvents(txCtx, "application_request", rejected.ID(), rejected.Events(), input.ReviewerUserID); err != nil {
 			return err
 		}
 		metadata, err := json.Marshal(map[string]any{"reason": reason})

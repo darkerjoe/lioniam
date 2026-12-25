@@ -284,12 +284,48 @@ func (a *API) AdminApplicationEvents(ctx context.Context, invocation core.Invoca
 	return pageReply(items, page, size, total), nil
 }
 
-func applicationEventResponse(event applicationdomain.ApplicationEventRecord) map[string]any {
+func eventHistoryResponse(event applicationdomain.EventHistoryRecord) map[string]any {
 	return map[string]any{
-		"event_id": event.EventID, "app_id": event.AppID, "event_type": event.EventType,
-		"payload": json.RawMessage(event.Payload), "occurred_at": event.OccurredAt,
-		"projected_at": event.ProjectedAt,
+		"event_id": event.EventID, "aggregate_type": event.AggregateType, "aggregate_id": event.AggregateID,
+		"event_type": event.EventType, "payload": json.RawMessage(event.Payload),
+		"occurred_at": event.OccurredAt, "projected_at": event.ProjectedAt,
 	}
+}
+
+func applicationEventResponse(event applicationdomain.EventHistoryRecord) map[string]any {
+	response := eventHistoryResponse(event)
+	response["app_id"] = event.AggregateID
+	return response
+}
+
+func (a *API) AdminApplicationRequestEvents(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
+	if a.Service == nil || a.Tokens == nil {
+		return response.Fail(http.StatusServiceUnavailable, 50300, "application service unavailable"), nil
+	}
+	r, err := rawRequest(invocation)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	if _, err := a.authenticateAdmin(ctx, r); err != nil {
+		return a.fail(err), nil
+	}
+	requestID := pathParam(invocation, "id")
+	if _, err := a.Service.GetRequest(ctx, requestID); err != nil {
+		return a.fail(err), nil
+	}
+	page, size, err := parsePagination(r)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	events, total, err := a.Service.ListAggregateEvents(ctx, "application_request", requestID, size, (page-1)*size)
+	if err != nil {
+		return a.fail(err), nil
+	}
+	items := make([]map[string]any, 0, len(events))
+	for _, event := range events {
+		items = append(items, eventHistoryResponse(event))
+	}
+	return pageReply(items, page, size, total), nil
 }
 
 func (a *API) AdminDisableApplication(ctx context.Context, invocation core.Invocation) (core.Reply, error) {

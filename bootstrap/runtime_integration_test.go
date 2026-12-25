@@ -1112,6 +1112,27 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if events, ok := payload["data"].([]any); !ok || len(events) != 1 {
 		t.Fatalf("application events payload = %+v", payload)
 	}
+	var requestEvent auditdomain.OutboxEvent
+	var requestPayload []byte
+	if err := app.DB.QueryRow(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, available_at, attempts
+		FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'application_request.approved'
+		ORDER BY created_at LIMIT 1`, userRequestID).Scan(
+		&requestEvent.ID, &requestEvent.EventType, &requestEvent.AggregateType,
+		&requestEvent.AggregateID, &requestPayload, &requestEvent.AvailableAt, &requestEvent.Attempts,
+	); err != nil {
+		t.Fatalf("find application request outbox event: %v", err)
+	}
+	requestEvent.Payload = json.RawMessage(requestPayload)
+	if err := historyProjector.Handle(ctx, requestEvent); err != nil {
+		t.Fatalf("project application request event: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/application-requests/"+userRequestID+"/events", platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("application request events status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
+		t.Fatalf("application request events payload = %+v", payload)
+	}
 
 	// The last platform administrator cannot be removed.
 	var platformAdminCount int

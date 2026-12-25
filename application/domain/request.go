@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/google/uuid"
 )
@@ -50,6 +51,7 @@ type ApplicationRequest struct {
 	createdAppID           string
 	createdAt              time.Time
 	updatedAt              time.Time
+	events                 []event.Event
 }
 
 type NewApplicationRequestParams struct {
@@ -168,7 +170,9 @@ func (r ApplicationRequest) Approve(reviewerUserID, createdAppID string, now tim
 	if err := updated.validate(); err != nil {
 		return ApplicationRequest{}, err
 	}
-	return updated, nil
+	return updated.withEvent(ApplicationRequestApproved{applicationRequestEventBase{
+		data: newApplicationRequestEventData(updated, now), occurredOn: now,
+	}}), nil
 }
 
 func (r ApplicationRequest) Reject(reviewerUserID, reason string, now time.Time) (ApplicationRequest, error) {
@@ -188,7 +192,37 @@ func (r ApplicationRequest) Reject(reviewerUserID, reason string, now time.Time)
 	if err := updated.validate(); err != nil {
 		return ApplicationRequest{}, err
 	}
-	return updated, nil
+	return updated.withEvent(ApplicationRequestRejected{applicationRequestEventBase{
+		data: newApplicationRequestEventData(updated, now), occurredOn: now,
+	}}), nil
+}
+
+// RecordCreated 记录申请提交事件。构造函数同时用于仓储重建，因此创建事件由创建用例显式记录。
+func (r ApplicationRequest) RecordCreated(occurredOn time.Time) ApplicationRequest {
+	if occurredOn.IsZero() {
+		occurredOn = r.updatedAt
+	}
+	return r.withEvent(ApplicationRequestCreated{applicationRequestEventBase{
+		data: newApplicationRequestEventData(r, occurredOn), occurredOn: occurredOn,
+	}})
+}
+
+// Events 返回聚合已记录的领域事件副本。
+func (r ApplicationRequest) Events() []event.Event {
+	return platformdomain.CloneSlice(r.events)
+}
+
+// ClearEvents 返回清空事件后的聚合副本。
+func (r ApplicationRequest) ClearEvents() ApplicationRequest {
+	r.events = nil
+	return r
+}
+
+func (r ApplicationRequest) withEvent(domainEvent event.Event) ApplicationRequest {
+	events := make([]event.Event, len(r.events), len(r.events)+1)
+	copy(events, r.events)
+	r.events = append(events, domainEvent)
+	return r
 }
 
 func (r ApplicationRequest) ID() string              { return r.id }

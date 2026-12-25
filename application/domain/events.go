@@ -137,6 +137,54 @@ func NewApplicationSecretRevokedEvent(appID, secretID, prefix string, status Sec
 	}}
 }
 
+// ApplicationRequestEventData 是应用接入申请事件的快照。
+type ApplicationRequestEventData struct {
+	RequestID       string        `json:"request_id"`
+	ApplicantUserID string        `json:"applicant_user_id"`
+	Name            string        `json:"name"`
+	Slug            string        `json:"slug"`
+	Status          RequestStatus `json:"status"`
+	ReviewerUserID  string        `json:"reviewer_user_id,omitempty"`
+	CreatedAppID    string        `json:"created_app_id,omitempty"`
+	RejectReason    string        `json:"reject_reason,omitempty"`
+	OccurredAt      time.Time     `json:"occurred_at"`
+}
+
+type applicationRequestEventBase struct {
+	data       ApplicationRequestEventData
+	occurredOn time.Time
+}
+
+func (e applicationRequestEventBase) GetDesc() string          { return "application request lifecycle event" }
+func (e applicationRequestEventBase) GetAttr() any             { return e.data }
+func (e applicationRequestEventBase) GetOccurredOn() time.Time { return e.occurredOn }
+
+// ApplicationRequestCreated 是应用接入申请提交事件。
+type ApplicationRequestCreated struct{ applicationRequestEventBase }
+
+func (ApplicationRequestCreated) GetName() string         { return "ApplicationRequestCreated" }
+func (ApplicationRequestCreated) OutboxEventType() string { return "application_request.created" }
+
+// ApplicationRequestApproved 是应用接入申请通过事件。
+type ApplicationRequestApproved struct{ applicationRequestEventBase }
+
+func (ApplicationRequestApproved) GetName() string         { return "ApplicationRequestApproved" }
+func (ApplicationRequestApproved) OutboxEventType() string { return "application_request.approved" }
+
+// ApplicationRequestRejected 是应用接入申请拒绝事件。
+type ApplicationRequestRejected struct{ applicationRequestEventBase }
+
+func (ApplicationRequestRejected) GetName() string         { return "ApplicationRequestRejected" }
+func (ApplicationRequestRejected) OutboxEventType() string { return "application_request.rejected" }
+
+func newApplicationRequestEventData(request ApplicationRequest, occurredOn time.Time) ApplicationRequestEventData {
+	return ApplicationRequestEventData{
+		RequestID: request.ID(), ApplicantUserID: request.ApplicantUserID(), Name: request.Name(),
+		Slug: request.Slug(), Status: request.Status(), ReviewerUserID: request.ReviewerUserID(),
+		CreatedAppID: request.CreatedAppID(), RejectReason: request.RejectReason(), OccurredAt: occurredOn,
+	}
+}
+
 // ApplicationEvent 是带 Outbox 类型映射的应用领域事件。
 type ApplicationEvent interface {
 	event.Event

@@ -8,8 +8,16 @@ import (
 )
 
 // ListApplicationEvents 读取应用事件历史读模型。
-func (s *Service) ListApplicationEvents(ctx context.Context, appID string, limit, offset int) ([]domain.ApplicationEventRecord, int64, error) {
+func (s *Service) ListApplicationEvents(ctx context.Context, appID string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
 	if _, err := uuid.Parse(appID); err != nil {
+		return nil, 0, domain.ErrNotFound
+	}
+	return s.ListAggregateEvents(ctx, "application", appID, limit, offset)
+}
+
+// ListAggregateEvents 读取任意聚合类型的事件历史。调用方负责校验聚合是否存在和权限。
+func (s *Service) ListAggregateEvents(ctx context.Context, aggregateType, aggregateID string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
+	if _, err := uuid.Parse(aggregateID); err != nil {
 		return nil, 0, domain.ErrNotFound
 	}
 	if limit <= 0 {
@@ -21,5 +29,5 @@ func (s *Service) ListApplicationEvents(ctx context.Context, appID string, limit
 	if offset < 0 {
 		offset = 0
 	}
-	return s.opts.History.List(ctx, appID, limit, offset)
+	return s.opts.History.List(ctx, aggregateType, aggregateID, limit, offset)
 }

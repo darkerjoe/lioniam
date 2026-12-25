@@ -34,6 +34,7 @@ func registerApplicationRoutes(app *liongo.App, api *applicationinterfaces.API) 
 		"admin.applications.resource_types":     api.AdminResourceTypeCreate,
 		"admin.applications.permissions":        api.AdminPermissionCreate,
 		"admin.application_requests.collection": api.AdminRequestsCollection,
+		"admin.application_requests.events":     api.AdminApplicationRequestEvents,
 		"admin.application_requests.approve":    api.AdminRequestApprove,
 		"admin.application_requests.reject":     api.AdminRequestReject,
 	}
@@ -90,6 +91,10 @@ func registerApplicationRoutes(app *liongo.App, api *applicationinterfaces.API) 
 		{
 			RouteName: "admin.application_requests.collection", ActionName: "admin.application_requests.collection",
 			Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/application-requests",
+		},
+		{
+			RouteName: "admin.application_requests.events", ActionName: "admin.application_requests.events",
+			Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/application-requests/{id}/events",
 		},
 		{
 			RouteName: "admin.application_requests.approve", ActionName: "admin.application_requests.approve",
