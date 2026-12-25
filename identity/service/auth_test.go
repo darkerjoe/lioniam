@@ -29,11 +29,14 @@ func (f *fakeOutbox) Enqueue(_ context.Context, event auditdomain.OutboxEvent) e
 }
 
 func (f *fakeOutbox) lastEmail() auditdomain.EmailSendPayload {
-	if len(f.events) == 0 {
-		return auditdomain.EmailSendPayload{}
-	}
 	var payload auditdomain.EmailSendPayload
-	_ = json.Unmarshal(f.events[len(f.events)-1].Payload, &payload)
+	for i := len(f.events) - 1; i >= 0; i-- {
+		if f.events[i].EventType != auditdomain.EventEmailSend {
+			continue
+		}
+		_ = json.Unmarshal(f.events[i].Payload, &payload)
+		return payload
+	}
 	return payload
 }
 

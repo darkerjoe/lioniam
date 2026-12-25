@@ -298,6 +298,42 @@ func applicationEventResponse(event applicationdomain.EventHistoryRecord) map[st
 	return response
 }
 
+func (a *API) AdminDomainEvents(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
+	if a.Service == nil || a.Tokens == nil {
+		return response.Fail(http.StatusServiceUnavailable, 50300, "application service unavailable"), nil
+	}
+	r, err := rawRequest(invocation)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	if _, err := a.authenticateAdmin(ctx, r); err != nil {
+		return a.fail(err), nil
+	}
+	aggregateType := strings.TrimSpace(r.URL.Query().Get("aggregate_type"))
+	aggregateID := strings.TrimSpace(r.URL.Query().Get("aggregate_id"))
+	switch aggregateType {
+	case "application", "application_request", "user", "tenant":
+	default:
+		return response.Fail(http.StatusBadRequest, 40000, "aggregate_type is invalid"), nil
+	}
+	if aggregateID == "" {
+		return response.Fail(http.StatusBadRequest, 40000, "aggregate_id is required"), nil
+	}
+	page, size, err := parsePagination(r)
+	if err != nil {
+		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	events, total, err := a.Service.ListAggregateEvents(ctx, aggregateType, aggregateID, size, (page-1)*size)
+	if err != nil {
+		return a.fail(err), nil
+	}
+	items := make([]map[string]any, 0, len(events))
+	for _, event := range events {
+		items = append(items, eventHistoryResponse(event))
+	}
+	return pageReply(items, page, size, total), nil
+}
+
 func (a *API) AdminApplicationRequestEvents(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
 	if a.Service == nil || a.Tokens == nil {
 		return response.Fail(http.StatusServiceUnavailable, 50300, "application service unavailable"), nil

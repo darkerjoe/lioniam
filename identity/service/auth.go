@@ -198,8 +198,12 @@ func (s *AuthService) BootstrapActiveUser(ctx context.Context, email, displayNam
 	if err != nil {
 		return domain.User{}, domain.ErrBadRequest(err.Error())
 	}
+	user = user.RecordCreated(now)
 	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
 		if err := s.opts.Users.Create(txCtx, user); err != nil {
+			return err
+		}
+		if err := s.enqueueUserEvents(txCtx, user, "system"); err != nil {
 			return err
 		}
 		if err := s.opts.Credentials.Upsert(txCtx, domain.Credential{
@@ -433,7 +437,11 @@ func (s *AuthService) ApproveRegistration(ctx context.Context, input ApproveRegi
 			if err != nil {
 				return err
 			}
+			user = user.RecordCreated(now)
 			if err := s.opts.Users.Create(txCtx, user); err != nil {
+				return err
+			}
+			if err := s.enqueueUserEvents(txCtx, user, input.ReviewerUserID); err != nil {
 				return err
 			}
 		} else if user.Status() != domain.UserPending {
@@ -618,6 +626,9 @@ func (s *AuthService) Activate(ctx context.Context, rawToken, password string) e
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
+		if err := s.enqueueUserEvents(txCtx, user, user.ID()); err != nil {
+			return err
+		}
 		if len(token.Metadata) > 0 {
 			var metadata struct {
 				RegistrationRequestID string `json:"registration_request_id"`
@@ -681,7 +692,11 @@ func (s *AuthService) activateInvitation(ctx context.Context, tokenHash, passwor
 	if err != nil {
 		return err
 	}
+	user = user.RecordCreated(now)
 	if err := s.opts.Users.Create(ctx, user); err != nil {
+		return err
+	}
+	if err := s.enqueueUserEvents(ctx, user, userID); err != nil {
 		return err
 	}
 	if err := s.opts.Credentials.Upsert(ctx, domain.Credential{

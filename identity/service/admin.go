@@ -91,6 +91,9 @@ func (s *AuthService) UpdateUserProfile(ctx context.Context, userID, actorUserID
 		if err := s.opts.Users.Update(txCtx, updatedUser); err != nil {
 			return err
 		}
+		if err := s.enqueueUserEvents(txCtx, updatedUser, actorUserID); err != nil {
+			return err
+		}
 		updated = updatedUser
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.profile.updated",
@@ -169,6 +172,9 @@ func (s *AuthService) DisableUser(ctx context.Context, targetUserID, actorUserID
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
+		if err := s.enqueueUserEvents(txCtx, user, actorUserID); err != nil {
+			return err
+		}
 		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "user_disabled", now); err != nil {
 			return err
 		}
@@ -207,6 +213,9 @@ func (s *AuthService) EnableUser(ctx context.Context, targetUserID, actorUserID 
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
 			return err
 		}
+		if err := s.enqueueUserEvents(txCtx, user, actorUserID); err != nil {
+			return err
+		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
 			ActorType: "user", ActorID: actorUserID, Action: "user.enabled",
 			TargetType: "user", TargetID: user.ID(), Result: "success",
@@ -229,6 +238,9 @@ func (s *AuthService) RequestUserDeletion(ctx context.Context, targetUserID, act
 			return err
 		}
 		if err := s.opts.Users.Update(txCtx, user); err != nil {
+			return err
+		}
+		if err := s.enqueueUserEvents(txCtx, user, actorUserID); err != nil {
 			return err
 		}
 		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "user_deletion_requested", now); err != nil {

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/darkerjoe/liongo/ddd/event"
 	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 	"github.com/google/uuid"
 )
@@ -79,6 +80,7 @@ type User struct {
 	updatedAt       time.Time
 	disabledAt      *time.Time
 	deletedAt       *time.Time
+	events          []event.Event
 }
 
 type NewUserParams struct {
@@ -180,7 +182,9 @@ func (u User) UpdateProfile(input UserProfileUpdate) (User, error) {
 	if err := updated.validate(); err != nil {
 		return User{}, err
 	}
-	return updated, nil
+	return updated.withEvent(UserProfileUpdated{userEventBase{
+		data: newUserEventData(updated, input.UpdatedAt), occurredOn: input.UpdatedAt,
+	}}), nil
 }
 
 func (u User) Disable(now time.Time) (User, error) {
@@ -197,7 +201,9 @@ func (u User) Disable(now time.Time) (User, error) {
 	if err := updated.validate(); err != nil {
 		return User{}, err
 	}
-	return updated, nil
+	return updated.withEvent(UserDisabledEvent{userEventBase{
+		data: newUserEventData(updated, now), occurredOn: now,
+	}}), nil
 }
 
 func (u User) Enable(now time.Time) (User, error) {
@@ -214,7 +220,9 @@ func (u User) Enable(now time.Time) (User, error) {
 	if err := updated.validate(); err != nil {
 		return User{}, err
 	}
-	return updated, nil
+	return updated.withEvent(UserEnabled{userEventBase{
+		data: newUserEventData(updated, now), occurredOn: now,
+	}}), nil
 }
 
 func (u User) RequestDeletion(now time.Time) (User, error) {
@@ -228,7 +236,9 @@ func (u User) RequestDeletion(now time.Time) (User, error) {
 	if err := updated.validate(); err != nil {
 		return User{}, err
 	}
-	return updated, nil
+	return updated.withEvent(UserDeletionRequested{userEventBase{
+		data: newUserEventData(updated, now), occurredOn: now,
+	}}), nil
 }
 
 func (u User) Activate(now time.Time) (User, error) {
@@ -244,7 +254,37 @@ func (u User) Activate(now time.Time) (User, error) {
 	if err := updated.validate(); err != nil {
 		return User{}, err
 	}
-	return updated, nil
+	return updated.withEvent(UserActivated{userEventBase{
+		data: newUserEventData(updated, now), occurredOn: now,
+	}}), nil
+}
+
+// RecordCreated 记录用户创建事件。构造函数同时用于仓储重建，因此创建事件由创建用例显式记录。
+func (u User) RecordCreated(occurredOn time.Time) User {
+	if occurredOn.IsZero() {
+		occurredOn = u.updatedAt
+	}
+	return u.withEvent(UserCreated{userEventBase{
+		data: newUserEventData(u, occurredOn), occurredOn: occurredOn,
+	}})
+}
+
+// Events 返回聚合已记录的领域事件副本。
+func (u User) Events() []event.Event {
+	return platformdomain.CloneSlice(u.events)
+}
+
+// ClearEvents 返回清空事件后的聚合副本。
+func (u User) ClearEvents() User {
+	u.events = nil
+	return u
+}
+
+func (u User) withEvent(domainEvent event.Event) User {
+	events := make([]event.Event, len(u.events), len(u.events)+1)
+	copy(events, u.events)
+	u.events = append(events, domainEvent)
+	return u
 }
 
 func (u User) MarkPasswordChanged(now time.Time) (User, error) {

@@ -935,6 +935,30 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if status != http.StatusOK || dataObject(t, payload)["status"] != "pending_deletion" {
 		t.Fatalf("delete user status = %d payload=%v", status, payload)
 	}
+	userEventRows, err := app.DB.Query(ctx, `SELECT event_type FROM outbox_events
+		WHERE aggregate_type = 'user' AND aggregate_id = $1`, throwaway.ID())
+	if err != nil {
+		t.Fatalf("query user outbox events: %v", err)
+	}
+	userEventTypes := map[string]bool{}
+	for userEventRows.Next() {
+		var eventType string
+		if err := userEventRows.Scan(&eventType); err != nil {
+			userEventRows.Close()
+			t.Fatalf("scan user outbox event: %v", err)
+		}
+		userEventTypes[eventType] = true
+	}
+	if err := userEventRows.Err(); err != nil {
+		userEventRows.Close()
+		t.Fatalf("iterate user outbox events: %v", err)
+	}
+	userEventRows.Close()
+	for _, eventType := range []string{"user.created", "user.disabled", "user.enabled", "user.deletion_requested"} {
+		if !userEventTypes[eventType] {
+			t.Fatalf("missing user outbox event %s, got %+v", eventType, userEventTypes)
+		}
+	}
 
 	// Tenant administration.
 	tenantsURL := server.URL + "/v1/admin/tenants"
@@ -1132,6 +1156,27 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
 		t.Fatalf("application request events payload = %+v", payload)
+	}
+	var userHistoryEvent auditdomain.OutboxEvent
+	var userHistoryPayload []byte
+	if err := app.DB.QueryRow(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id, payload, available_at, attempts
+		FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'user.created'
+		ORDER BY created_at LIMIT 1`, throwaway.ID()).Scan(
+		&userHistoryEvent.ID, &userHistoryEvent.EventType, &userHistoryEvent.AggregateType,
+		&userHistoryEvent.AggregateID, &userHistoryPayload, &userHistoryEvent.AvailableAt, &userHistoryEvent.Attempts,
+	); err != nil {
+		t.Fatalf("find user outbox event: %v", err)
+	}
+	userHistoryEvent.Payload = json.RawMessage(userHistoryPayload)
+	if err := historyProjector.Handle(ctx, userHistoryEvent); err != nil {
+		t.Fatalf("project user event: %v", err)
+	}
+	status, payload = apiJSON(t, http.MethodGet, server.URL+"/v1/admin/domain-events?aggregate_type=user&aggregate_id="+throwaway.ID(), platformAdminAdminToken, nil)
+	if status != http.StatusOK {
+		t.Fatalf("user domain events status = %d payload=%v", status, payload)
+	}
+	if events, ok := payload["data"].([]any); !ok || len(events) == 0 {
+		t.Fatalf("user domain events payload = %+v", payload)
 	}
 
 	// The last platform administrator cannot be removed.
