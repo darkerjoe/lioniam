@@ -36,6 +36,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/database"
+	platformobservability "github.com/darkerjoe/lioniam/platform/observability"
 	tenancyinterfaces "github.com/darkerjoe/lioniam/tenancy/interfaces"
 	tenancyservice "github.com/darkerjoe/lioniam/tenancy/service"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -68,6 +69,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	if logger == nil {
 		logger = slog.Default()
 	}
+	tracer := platformobservability.NewLogTracer(logger)
 
 	var pool *pgxpool.Pool
 	if cfg.DBDSN != "" {
@@ -166,7 +168,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, err
 		}
-		auditCommands := command.NewDispatcher(command.MetricsMiddleware(metrics))
+		auditCommands := command.NewDispatcher(command.MetricsMiddleware(metrics), command.TraceMiddleware(tracer))
 		if err := command.RegisterTyped[auditservice.IngestAuditCommand](auditCommands, "audit.ingest", func(ctx context.Context, cmd auditservice.IngestAuditCommand) error {
 			return auditIngestService.Ingest(ctx, cmd)
 		}); err != nil {
@@ -175,7 +177,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, err
 		}
-		auditQueries := query.NewDispatcher(query.MetricsMiddleware(metrics))
+		auditQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 		if err := query.RegisterTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](auditQueries, "audit.list", func(ctx context.Context, q auditservice.ListAuditEventsQuery) (auditservice.ListAuditEventsResult, error) {
 			return auditQueryService.List(ctx, q.Filter)
 		}); err != nil {
@@ -203,7 +205,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		CookieSecure:       cfg.CookieSecure,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
 	}
-	mvcDispatcher, err := newMVCDispatcher(controller)
+	mvcDispatcher, err := newMVCDispatcher(controller, tracer)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -220,6 +222,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		IdleTimeout:     60 * time.Second,
 		ShutdownTimeout: 10 * time.Second,
 		Metrics:         metrics,
+		Tracer:          tracer,
 	})
 	if err != nil {
 		if pool != nil {

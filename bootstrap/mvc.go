@@ -12,16 +12,17 @@
 package bootstrap
 
 import (
+	"github.com/darkerjoe/liongo/core"
 	"github.com/darkerjoe/liongo/mvc"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
 )
 
-// newMVCDispatcher 创建 MVC 派发器并注册 auth 控制器。
-func newMVCDispatcher(controller *identityinterfaces.AuthController) (*mvc.Dispatcher, error) {
+// newMVCDispatcher creates the MVC dispatcher and registers the auth controller.
+func newMVCDispatcher(controller *identityinterfaces.AuthController, tracer core.Tracer) (*mvc.Dispatcher, error) {
 	if controller == nil {
 		controller = &identityinterfaces.AuthController{}
 	}
-	dispatcher := mvc.New(mvc.Options{})
+	dispatcher := mvc.New(mvc.Options{Tracer: tracer})
 	dispatcher.Controller("auth", controller)
 	return dispatcher, nil
 }
