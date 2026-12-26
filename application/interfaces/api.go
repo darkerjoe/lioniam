@@ -570,6 +570,15 @@ func (a *API) AdminRequestsCollection(ctx context.Context, invocation core.Invoc
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	if a.Queries != nil {
+		result, queryErr := ddquery.DispatchTyped[applicationservice.ListApplicationRequestsQuery, applicationservice.ListApplicationRequestsResult](ctx, a.Queries, applicationservice.ListApplicationRequestsQuery{
+			Status: status, Limit: size, Offset: (page - 1) * size,
+		})
+		if queryErr != nil {
+			return a.fail(queryErr), nil
+		}
+		return pageReply(result.Items, page, size, result.Total), nil
+	}
 	requests, total, err := a.Service.ListRequestsPage(ctx, applicationdomain.RequestStatus(status), size, (page-1)*size)
 	if err != nil {
 		return a.fail(err), nil

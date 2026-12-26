@@ -159,10 +159,25 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
-		if applicationQuery != nil {
+		requestQuery, queryErr := newApplicationRequestQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		if applicationQuery != nil && requestQuery != nil {
 			applicationQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 			if err := query.RegisterTyped[applicationservice.ListApplicationsQuery, applicationservice.ListApplicationsResult](applicationQueries, "application.applications.list", func(ctx context.Context, q applicationservice.ListApplicationsQuery) (applicationservice.ListApplicationsResult, error) {
 				return applicationQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[applicationservice.ListApplicationRequestsQuery, applicationservice.ListApplicationRequestsResult](applicationQueries, "application.requests.list", func(ctx context.Context, q applicationservice.ListApplicationRequestsQuery) (applicationservice.ListApplicationRequestsResult, error) {
+				return requestQuery.List(ctx, q)
 			}); err != nil {
 				if pool != nil {
 					pool.Close()

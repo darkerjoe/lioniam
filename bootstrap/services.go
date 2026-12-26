@@ -50,6 +50,13 @@ func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQue
 	return applicationservice.NewApplicationQuery(applicationinfra.NewApplicationDAO(applicationinfra.NewApplicationStore(pool)))
 }
 
+func newApplicationRequestQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationRequestQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return applicationservice.NewApplicationRequestQuery(applicationinfra.NewApplicationRequestDAO(applicationinfra.NewRequestStore(pool)))
+}
+
 func newUserQuery(pool *pgxpool.Pool) (*identityservice.UserQuery, error) {
 	if pool == nil {
 		return nil, nil
