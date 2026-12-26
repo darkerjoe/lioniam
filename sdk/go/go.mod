@@ -2,4 +2,4 @@ module github.com/darkerjoe/lioniam/sdk/go
 
 go 1.26.0
 
-require github.com/darkerjoe/liongo v0.38.0
+require github.com/darkerjoe/liongo v0.39.0

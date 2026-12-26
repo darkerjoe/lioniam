@@ -17,9 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
-	"github.com/darkerjoe/liongo/ddd/infrastructure/projection"
+	"github.com/darkerjoe/liongo/ops/admin"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/ids"
 )
@@ -41,8 +42,8 @@ func NewAuditor(writer AuditWriter) *Auditor {
 	return &Auditor{Writer: writer, Now: func() time.Time { return time.Now().UTC() }}
 }
 
-// RecordMaintenance implements projection.MaintenanceAuditor.
-func (a *Auditor) RecordMaintenance(ctx context.Context, event projection.MaintenanceEvent) error {
+// Record implements ops/admin.Auditor.
+func (a *Auditor) Record(ctx context.Context, event admin.AuditEvent) error {
 	if a == nil || a.Writer == nil {
 		return errors.New("projectionadmin: audit writer is nil")
 	}
@@ -54,18 +55,35 @@ func (a *Auditor) RecordMaintenance(ctx context.Context, event projection.Mainte
 	if occurredAt.IsZero() {
 		occurredAt = a.Now().UTC()
 	}
-	result := "success"
-	if !event.Success {
-		result = "failure"
+	component := event.Component
+	if component == "" {
+		component = "projection"
 	}
-	action := "projection." + event.Action
-	if event.Action == "" {
-		action = "projection.maintenance"
+	target := event.Projection
+	if target == "" {
+		target = event.Name
+	}
+	if target == "" {
+		target = event.Target
+	}
+	action := event.Action
+	if action == "" {
+		action = "maintenance"
+	}
+	if !strings.Contains(action, ".") {
+		action = component + "." + action
+	}
+	result := event.Result
+	if result == "" {
+		result = "success"
+		if !event.Success {
+			result = "failure"
+		}
 	}
 	metadata, err := json.Marshal(map[string]any{
-		"projection": event.Projection,
-		"action":     event.Action,
-		"request_id": event.RequestID,
+		"component": component, "projection": target, "name": event.Name,
+		"action": event.Action, "request_id": event.RequestID,
+		"operation_id": event.OperationID,
 	})
 	if err != nil {
 		return fmt.Errorf("projectionadmin: audit metadata: %w", err)
@@ -78,7 +96,7 @@ func (a *Auditor) RecordMaintenance(ctx context.Context, event projection.Mainte
 		ID: id, OccurredAt: occurredAt, TenantID: event.Identity.TenantID,
 		ActorType: actorType, ActorID: event.Identity.SubjectID,
 		ActorIP: remoteHost(event.RemoteAddr),
-		Action:  action, TargetType: "projection", TargetID: event.Projection,
+		Action:  action, TargetType: component, TargetID: target,
 		Result: result, Reason: event.Error, RequestID: event.RequestID,
 		Metadata: metadata,
 	}
@@ -86,6 +104,12 @@ func (a *Auditor) RecordMaintenance(ctx context.Context, event projection.Mainte
 		return fmt.Errorf("projectionadmin: record audit: %w", err)
 	}
 	return nil
+}
+
+// RecordMaintenance is retained for callers using the previous projection
+// maintenance API. New code should call Record.
+func (a *Auditor) RecordMaintenance(ctx context.Context, event admin.AuditEvent) error {
+	return a.Record(ctx, event)
 }
 
 func remoteHost(remote string) string {
