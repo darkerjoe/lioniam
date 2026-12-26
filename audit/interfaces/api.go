@@ -15,19 +15,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/darkerjoe/liongo/core"
+	"github.com/darkerjoe/liongo/ddd/application/command"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	auditservice "github.com/darkerjoe/lioniam/audit/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/darkerjoe/lioniam/platform/response"
-	"github.com/google/uuid"
 )
 
 type TokenVerifier interface {
@@ -40,10 +40,13 @@ type PermissionChecker interface {
 }
 
 type API struct {
-	Service *auditservice.QueryService
-	Tokens  TokenVerifier
-	Authz   PermissionChecker
-	Writer  AuditWriter
+	Service  *auditservice.QueryService
+	Queries  *ddquery.Dispatcher
+	Commands *command.Dispatcher
+	Ingest   *auditservice.IngestService
+	Tokens   TokenVerifier
+	Authz    PermissionChecker
+	Writer   AuditWriter
 }
 
 // AuditWriter stores service-ingested audit events.
@@ -110,9 +113,21 @@ func (a *API) AdminAuditEvents(ctx context.Context, invocation core.Invocation) 
 		}
 		filter.To = &parsed
 	}
-	events, total, err := a.Service.List(ctx, filter)
-	if err != nil {
-		return response.Fail(http.StatusInternalServerError, 50000, "审计查询失败"), nil
+	var (
+		events []auditdomain.AuditEvent
+		total  int64
+	)
+	if a.Queries != nil {
+		result, queryErr := ddquery.DispatchTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](ctx, a.Queries, auditservice.ListAuditEventsQuery{Filter: filter})
+		if queryErr != nil {
+			return response.Fail(http.StatusInternalServerError, 50000, "audit query failed"), nil
+		}
+		events, total = result.Events, result.Total
+	} else {
+		events, total, err = a.Service.List(ctx, filter)
+		if err != nil {
+			return response.Fail(http.StatusInternalServerError, 50000, "audit query failed"), nil
+		}
 	}
 	items := make([]map[string]any, 0, len(events))
 	for _, event := range events {
@@ -134,7 +149,7 @@ func (a *API) AdminAuditEvents(ctx context.Context, invocation core.Invocation) 
 // IngestAuditEvent accepts an audit event from a trusted LionIAM service client.
 // The caller must be a client token with the iam.audit.write scope.
 func (a *API) IngestAuditEvent(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Writer == nil || a.Tokens == nil {
+	if a.Tokens == nil || (a.Commands == nil && a.Ingest == nil && a.Writer == nil) {
 		return response.Fail(http.StatusServiceUnavailable, 50300, "audit service unavailable"), nil
 	}
 	r, err := rawRequest(invocation)
@@ -151,50 +166,32 @@ func (a *API) IngestAuditEvent(ctx context.Context, invocation core.Invocation) 
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
 	}
-	if strings.TrimSpace(body.Action) == "" || strings.TrimSpace(body.ActorType) == "" {
-		return response.Fail(http.StatusBadRequest, 40000, "action and actor_type are required"), nil
-	}
-	if body.Result == "" {
-		body.Result = "success"
-	}
-	if body.Result != "success" && body.Result != "failure" {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid result"), nil
-	}
-	if len(body.Metadata) > 0 && !json.Valid(body.Metadata) {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid metadata"), nil
-	}
-	if body.TenantID != "" {
-		if _, err := uuid.Parse(body.TenantID); err != nil {
-			return response.Fail(http.StatusBadRequest, 40000, "invalid tenant_id"), nil
-		}
-	}
-	if body.AppID != "" {
-		if _, err := uuid.Parse(body.AppID); err != nil {
-			return response.Fail(http.StatusBadRequest, 40000, "invalid app_id"), nil
-		}
-	}
-	if body.ActorIP != "" && net.ParseIP(body.ActorIP) == nil {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid actor_ip"), nil
-	}
-	if len(body.Metadata) == 0 {
-		body.Metadata = json.RawMessage(`{}`)
-	}
 	id, err := ids.New()
 	if err != nil {
 		return response.Fail(http.StatusInternalServerError, 50000, "audit id failed"), nil
 	}
-	occurredAt := time.Now().UTC()
-	if body.OccurredAt != nil {
-		occurredAt = body.OccurredAt.UTC()
-	}
-	event := auditdomain.AuditEvent{
-		ID: id, OccurredAt: occurredAt, TenantID: body.TenantID, AppID: body.AppID,
+	ingestCommand := auditservice.IngestAuditCommand{
+		ID: id, OccurredAt: body.OccurredAt, TenantID: body.TenantID, AppID: body.AppID,
 		ActorType: body.ActorType, ActorID: body.ActorID, ActorIP: body.ActorIP,
 		Action: body.Action, TargetType: body.TargetType, TargetID: body.TargetID,
 		Result: body.Result, Reason: body.Reason, RequestID: body.RequestID,
 		Metadata: body.Metadata,
 	}
-	if err := a.Writer.Record(ctx, event); err != nil {
+	if a.Commands != nil {
+		err = command.DispatchTyped(ctx, a.Commands, ingestCommand)
+	} else if a.Ingest != nil {
+		err = a.Ingest.Ingest(ctx, ingestCommand)
+	} else {
+		var ingest *auditservice.IngestService
+		ingest, err = auditservice.NewIngestService(a.Writer)
+		if err == nil {
+			err = ingest.Ingest(ctx, ingestCommand)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, auditservice.ErrInvalidAuditInput) {
+			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+		}
 		return response.Fail(http.StatusInternalServerError, 50000, "audit write failed"), nil
 	}
 	return response.OK(map[string]any{"id": id}), nil

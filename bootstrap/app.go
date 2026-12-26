@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/darkerjoe/liongo"
+	"github.com/darkerjoe/liongo/ddd/application/command"
+	"github.com/darkerjoe/liongo/ddd/application/query"
 	ddservice "github.com/darkerjoe/liongo/ddd/application/service"
 	applicationinterfaces "github.com/darkerjoe/lioniam/application/interfaces"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditinterfaces "github.com/darkerjoe/lioniam/audit/interfaces"
+	auditservice "github.com/darkerjoe/lioniam/audit/service"
 	authzinterfaces "github.com/darkerjoe/lioniam/authz/interfaces"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	identityinterfaces "github.com/darkerjoe/lioniam/identity/interfaces"
@@ -144,6 +147,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			Service: applicationService, Authz: authzService, Tokens: oauthService,
 		}
 	}
+	metrics := liongo.NewMetricsRegistry()
+	metrics.RegisterCollector(auditinfra.NewOutboxCollector(auditinfra.NewOutboxStore(pool), logger))
 	auditQueryService, err := newAuditQueryService(pool)
 	if err != nil {
 		if pool != nil {
@@ -153,9 +158,36 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	var auditAPI *auditinterfaces.API
 	if auditQueryService != nil && oauthService != nil && authzService != nil {
+		auditStore := auditinfra.NewAuditStore(pool)
+		auditIngestService, err := auditservice.NewIngestService(auditStore)
+		if err != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, err
+		}
+		auditCommands := command.NewDispatcher(command.MetricsMiddleware(metrics))
+		if err := command.RegisterTyped[auditservice.IngestAuditCommand](auditCommands, "audit.ingest", func(ctx context.Context, cmd auditservice.IngestAuditCommand) error {
+			return auditIngestService.Ingest(ctx, cmd)
+		}); err != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, err
+		}
+		auditQueries := query.NewDispatcher(query.MetricsMiddleware(metrics))
+		if err := query.RegisterTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](auditQueries, "audit.list", func(ctx context.Context, q auditservice.ListAuditEventsQuery) (auditservice.ListAuditEventsResult, error) {
+			events, total, err := auditQueryService.List(ctx, q.Filter)
+			return auditservice.ListAuditEventsResult{Events: events, Total: total}, err
+		}); err != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, err
+		}
 		auditAPI = &auditinterfaces.API{
-			Service: auditQueryService, Tokens: oauthService, Authz: authzService,
-			Writer: auditinfra.NewAuditStore(pool),
+			Service: auditQueryService, Queries: auditQueries, Commands: auditCommands,
+			Ingest: auditIngestService, Tokens: oauthService, Authz: authzService, Writer: auditStore,
 		}
 	}
 	var identityAPI *identityinterfaces.API
@@ -180,8 +212,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 
-	metrics := liongo.NewMetricsRegistry()
-	metrics.RegisterCollector(auditinfra.NewOutboxCollector(auditinfra.NewOutboxStore(pool), logger))
 	app, err := liongo.New(liongo.Options{
 		APIUseRoute:     true,
 		Fallback:        mvcDispatcher,

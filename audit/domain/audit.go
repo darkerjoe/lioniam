@@ -48,3 +48,8 @@ type AuditFilter struct {
 type AuditQueryRepository interface {
 	List(ctx context.Context, filter AuditFilter) ([]AuditEvent, int64, error)
 }
+
+// AuditWriter is the domain port for appending audit events.
+type AuditWriter interface {
+	Record(ctx context.Context, event AuditEvent) error
+}
