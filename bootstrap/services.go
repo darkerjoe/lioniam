@@ -43,6 +43,13 @@ func newServiceRegistry() *ddservice.Registry {
 	return ddservice.NewRegistry()
 }
 
+func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return applicationservice.NewApplicationQuery(applicationinfra.NewApplicationDAO(applicationinfra.NewApplicationStore(pool)))
+}
+
 func newUserQuery(pool *pgxpool.Pool) (*identityservice.UserQuery, error) {
 	if pool == nil {
 		return nil, nil

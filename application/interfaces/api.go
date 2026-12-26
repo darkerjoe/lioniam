@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/darkerjoe/liongo/core"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -38,6 +39,7 @@ type PlatformAdminChecker interface {
 
 type API struct {
 	Service *applicationservice.Service
+	Queries *ddquery.Dispatcher
 	Authz   PlatformAdminChecker
 	Tokens  TokenVerifier
 }
@@ -137,6 +139,15 @@ func (a *API) AdminApplicationsCollection(ctx context.Context, invocation core.I
 		page, size, err := parsePagination(r)
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+		}
+		if a.Queries != nil {
+			result, queryErr := ddquery.DispatchTyped[applicationservice.ListApplicationsQuery, applicationservice.ListApplicationsResult](ctx, a.Queries, applicationservice.ListApplicationsQuery{
+				Status: r.URL.Query().Get("status"), Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
 		}
 		apps, total, err := a.Service.ListApplications(ctx, r.URL.Query().Get("status"), size, (page-1)*size)
 		if err != nil {
