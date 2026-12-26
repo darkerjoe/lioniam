@@ -151,6 +151,27 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	metrics := liongo.NewMetricsRegistry()
 	metrics.RegisterCollector(auditinfra.NewOutboxCollector(auditinfra.NewOutboxStore(pool), logger))
+	if runtimeAPI != nil {
+		roleQuery, queryErr := newRoleQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		if roleQuery != nil {
+			roleQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
+			if err := query.RegisterTyped[authzservice.ListRolesQuery, authzservice.ListRolesResult](roleQueries, "authz.roles.list", func(ctx context.Context, q authzservice.ListRolesQuery) (authzservice.ListRolesResult, error) {
+				return roleQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			runtimeAPI.Queries = roleQueries
+		}
+	}
 	if applicationAPI != nil {
 		applicationQuery, queryErr := newApplicationQuery(pool)
 		if queryErr != nil {

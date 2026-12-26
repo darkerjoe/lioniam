@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/darkerjoe/liongo/core"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	authzdomain "github.com/darkerjoe/lioniam/authz/domain"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
@@ -84,6 +85,18 @@ func (a *API) AdminRolesCollection(ctx context.Context, invocation core.Invocati
 		page, size, err := parsePagination(r)
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+		}
+		if a.Queries != nil {
+			if err := a.Service.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.role.manage"); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[authzservice.ListRolesQuery, authzservice.ListRolesResult](ctx, a.Queries, authzservice.ListRolesQuery{
+				TenantID: tenantID, Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
 		}
 		roles, total, err := a.Service.ListRoles(ctx, access.SubjectID, tenantID, size, (page-1)*size)
 		if err != nil {

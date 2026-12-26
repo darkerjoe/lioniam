@@ -211,6 +211,22 @@ func (s *RoleStore) ListRoles(ctx context.Context, tenantID string, limit, offse
 	return result, total, nil
 }
 
+// FindByID loads a role without requiring the caller to know its tenant.
+// Tenant authorization remains an application/interface concern.
+func (s *RoleStore) FindByID(ctx context.Context, roleID string) (domain.Role, error) {
+	role, err := scanRole(database.Conn(ctx, s.pool).QueryRow(ctx, roleSelect+`
+		WHERE id = $1::uuid`, roleID))
+	if err != nil {
+		return domain.Role{}, err
+	}
+	permissionIDs, err := s.rolePermissionIDs(ctx, role.ID)
+	if err != nil {
+		return domain.Role{}, err
+	}
+	role.PermissionIDs = permissionIDs
+	return role, nil
+}
+
 func (s *RoleStore) FindRoleByID(ctx context.Context, tenantID, roleID string) (domain.Role, error) {
 	role, err := scanRole(database.Conn(ctx, s.pool).QueryRow(ctx, roleSelect+`
 		WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantID, roleID))

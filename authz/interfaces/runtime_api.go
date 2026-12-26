@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/darkerjoe/liongo/core"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	authzdomain "github.com/darkerjoe/lioniam/authz/domain"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -33,6 +34,7 @@ type TokenVerifier interface {
 
 type API struct {
 	Service *authzservice.Service
+	Queries *ddquery.Dispatcher
 	Tokens  TokenVerifier
 }
 
