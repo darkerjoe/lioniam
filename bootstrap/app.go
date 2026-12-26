@@ -159,10 +159,25 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
-		if roleQuery != nil {
+		platformAdminQuery, queryErr := newPlatformAdminQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		if roleQuery != nil && platformAdminQuery != nil {
 			roleQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 			if err := query.RegisterTyped[authzservice.ListRolesQuery, authzservice.ListRolesResult](roleQueries, "authz.roles.list", func(ctx context.Context, q authzservice.ListRolesQuery) (authzservice.ListRolesResult, error) {
 				return roleQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[authzservice.ListPlatformAdminsQuery, authzservice.ListPlatformAdminsResult](roleQueries, "authz.platform_admins.list", func(ctx context.Context, q authzservice.ListPlatformAdminsQuery) (authzservice.ListPlatformAdminsResult, error) {
+				return platformAdminQuery.List(ctx, q)
 			}); err != nil {
 				if pool != nil {
 					pool.Close()

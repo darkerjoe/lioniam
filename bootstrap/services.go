@@ -50,6 +50,13 @@ func newRoleQuery(pool *pgxpool.Pool) (*authzservice.RoleQuery, error) {
 	return authzservice.NewRoleQuery(authzinfra.NewRoleDAO(authzinfra.NewRoleStore(pool)))
 }
 
+func newPlatformAdminQuery(pool *pgxpool.Pool) (*authzservice.PlatformAdminQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return authzservice.NewPlatformAdminQuery(authzinfra.NewPlatformAdminDAO(authzinfra.NewPlatformAdminStore(pool)))
+}
+
 func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQuery, error) {
 	if pool == nil {
 		return nil, nil

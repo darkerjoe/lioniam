@@ -210,6 +210,16 @@ func (a *API) AdminPlatformAdminsCollection(ctx context.Context, invocation core
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if a.Queries != nil {
+			if err := a.Service.CheckPlatformAdmin(ctx, access.SubjectID); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[authzservice.ListPlatformAdminsQuery, authzservice.ListPlatformAdminsResult](ctx, a.Queries, authzservice.ListPlatformAdminsQuery{Limit: 1000})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return response.OK(result.Items), nil
+		}
 		admins, _, err := a.Service.ListPlatformAdmins(ctx, access.SubjectID, 1000, 0)
 		if err != nil {
 			return a.fail(err), nil

@@ -17,6 +17,7 @@ import (
 
 	"github.com/darkerjoe/lioniam/authz/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -84,6 +85,22 @@ func (s *PlatformAdminStore) List(ctx context.Context, limit, offset int) ([]dom
 		return nil, 0, fmt.Errorf("authz platform admin: rows: %w", err)
 	}
 	return result, total, nil
+}
+
+// FindByUserID loads one platform-admin view for the read-side DAO.
+func (s *PlatformAdminStore) FindByUserID(ctx context.Context, userID string) (domain.PlatformAdmin, error) {
+	var item domain.PlatformAdmin
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT pa.user_id::text, COALESCE(pa.granted_by_user_id::text, ''),
+		pa.created_at, u.display_name, u.email
+		FROM platform_admins pa JOIN users u ON u.id = pa.user_id
+		WHERE pa.user_id = $1::uuid`, userID).Scan(&item.UserID, &item.GrantedByUserID, &item.CreatedAt, &item.DisplayName, &item.Email)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return domain.PlatformAdmin{}, domain.ErrNotFound
+		}
+		return domain.PlatformAdmin{}, fmt.Errorf("authz platform admin: find: %w", err)
+	}
+	return item, nil
 }
 
 // IsPlatformAdmin 判断用户是否为平台管理员。
