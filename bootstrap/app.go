@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/darkerjoe/liongo"
-	"github.com/darkerjoe/liongo/ddd"
+	ddservice "github.com/darkerjoe/liongo/ddd/application/service"
 	applicationinterfaces "github.com/darkerjoe/lioniam/application/interfaces"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
@@ -47,7 +47,7 @@ type Application struct {
 	OAuth             *protocol.Handler
 	MVC               http.Handler
 	Metrics           *liongo.MetricsRegistry
-	Services          *ddd.Registry
+	Services          *ddservice.Registry
 	Auth              *identityservice.AuthService
 	Tenancy           *tenancyservice.Service
 	Authz             *authzservice.Service
@@ -153,7 +153,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	var auditAPI *auditinterfaces.API
 	if auditQueryService != nil && oauthService != nil && authzService != nil {
-		auditAPI = &auditinterfaces.API{Service: auditQueryService, Tokens: oauthService, Authz: authzService}
+		auditAPI = &auditinterfaces.API{
+			Service: auditQueryService, Tokens: oauthService, Authz: authzService,
+			Writer: auditinfra.NewAuditStore(pool),
+		}
 	}
 	var identityAPI *identityinterfaces.API
 	if authService != nil && oauthService != nil && authzService != nil {

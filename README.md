@@ -3,7 +3,7 @@
 LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、独立数据库、独立发布。当前仓库 **M4 已完成实现与本地验证，M5 安全门禁与试点进行中**：M1、M2、M3、M4 已完成；M4 已落地 authz 引擎、Runtime API、完整 Admin API、authorize 决策审计、Go SDK/`core.Authorizer` 适配器、`web/admin` 全量管理页面，以及租户隔离/越权/并发/审计系统测试与管理后台 E2E。M5 已开始补充 OAuth2/OIDC 一致性、客户端认证响应和本地启动/验证工具；外部渗透测试、正式一致性套件执行和试点应用验收仍需完成。
 
 - Go module：`github.com/darkerjoe/lioniam`
-- 框架基线：`github.com/darkerjoe/liongo v0.20.0`（import 不带 `/v8`）
+- 框架基线：`github.com/darkerjoe/liongo v0.38.0`（import 不带 `/v8`）
 - 项目设计文档（本机权威副本）：`C:\doc-workspace\lioniam`，入口为 `README.md`
 - 管理后台：基于 LionUI v0.1.0（`C:\ws-lionui`）导出的独立项目，依赖其 vendor tarball
 - 认证前端：独立 React/AntD SPA，与管理后台同仓库、独立构建
@@ -41,7 +41,7 @@ api/              OpenAPI 3.0.3 初稿（65 paths / 81 operations）
 
 ### 依赖本地框架（未推送远端时）
 
-当前 `github.com/darkerjoe/liongo v0.20.0` 在本地检出 `C:\lg-workspace\liongo`。在 `go.work` 中把它加入 workspace，并对内部模块关闭 sumdb 校验：
+当前 `github.com/darkerjoe/liongo v0.38.0` 在本地检出 `C:\lg-workspace\liongo`。在 `go.work` 中把它加入 workspace，并对内部模块关闭 sumdb 校验：
 
 ```powershell
 Copy-Item .\go.work.example .\go.work
@@ -49,7 +49,7 @@ $env:GOPRIVATE = 'github.com/darkerjoe/*'
 go test ./...
 ```
 
-> `go.work` 是本地文件，不提交；远端可获取 v0.20.0 后可直接使用 `go.mod`，无需 `go.work`。`go.work.example` 中的路径按当前机器布局填写，换机器时调整。
+> `go.work` 是本地文件，不提交；远端可获取 v0.38.0 后可直接使用 `go.mod`，无需 `go.work`。`go.work.example` 中的路径按当前机器布局填写，换机器时调整。
 
 ### 后端
 
@@ -148,6 +148,65 @@ go run ./cmd/lioniam-admin list-signing-keys
 
 无数据库时可以启动 HTTP 服务做健康/路由冒烟；Worker、认证写接口和生产模式必须有数据库。
 
+### Projection 管理鉴权与审计
+
+Liongo Projection Worker 的管理端点使用通用扩展点，不直接依赖 LionIAM：
+
+```go
+worker, err := projection.NewWorkerWithOptions(projectors, projection.WorkerOptions{
+    Addr:           ":9090",
+    AdminAuthorizer: projectionadmin.NewAuthorizer(app.OAuthSvc, app.Authz),
+    MaintenanceAuditor: projectionadmin.NewAuditor(auditinfra.NewAuditStore(app.DB)),
+})
+```
+
+授权规则：
+
+```text
+Authorization: Bearer <LionIAM access token>
+scope: iam.admin
+无租户请求头：要求平台管理员
+携带 X-LionIAM-Tenant-ID：要求 iam.projection.manage 租户权限
+```
+
+审计：
+
+```text
+POST /v1/internal/audit-events
+Authorization: Bearer <client token with iam.audit.write>
+```
+
+Liongo 的 `projection.MaintenanceEvent` 会被 `projectionadmin.Auditor` 映射为：
+
+```text
+action: projection.rebuild / projection.replay
+target_type: projection
+target_id: <projection name>
+result: success / failure
+```
+
+跨服务统一审计可使用：
+
+```go
+writer := projectionadmin.NewRemoteAuditWriter(
+    "https://iam.example.com/v1/internal/audit-events",
+    serviceToken,
+)
+auditor := projectionadmin.NewAuditor(writer)
+```
+
+新增权限迁移：
+
+```text
+ops/migrations/postgres/0020_projection_manage.up.sql
+```
+
+新增权限：
+
+```text
+iam.projection.manage
+```
+
 ### 前端
 
 ```powershell
@@ -231,11 +290,11 @@ pnpm exec playwright test tests/admin-real.spec.ts
 
 ### CI 与私有框架仓库
 
-后端 CI 需要读取 `github.com/darkerjoe/liongo` 的 `v0.20.0` tag。该仓库为私有仓库时，请在 GitHub 仓库的 Actions secrets 中新增：
+后端 CI 需要读取 `github.com/darkerjoe/liongo` 的 `v0.38.0` tag。该仓库为私有仓库时，请在 GitHub 仓库的 Actions secrets 中新增：
 
 - `LIONGO_READ_TOKEN`：细粒度 PAT，对 `darkerjoe/liongo` 具有 `Contents: Read` 权限（classic PAT 的 `repo` scope 也可以）。
 
-后端 CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.20.0` tag 到工作区 `framework/`，然后以 `GOWORK=off` 执行临时 `go mod edit -replace github.com/darkerjoe/liongo=./framework`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
+后端 CI 使用该 token 通过 `actions/checkout` 检出框架的 `v0.38.0` tag 到工作区 `framework/`，然后以 `GOWORK=off` 执行临时 `go mod edit -replace github.com/darkerjoe/liongo=./framework`，不通过 Go 私有模块的 git 下载路径。若将 `darkerjoe/liongo` 设为 public，则不配置该 secret 也可以正常检出。
 
 CI 还包含：
 
@@ -246,7 +305,7 @@ CI 还包含：
 - **前端依赖审计**：`pnpm audit`（含 devDependencies）；
 - **前端 E2E**：安装 Playwright Chromium 后运行 `pnpm test:e2e`。
 
-> 需要在框架仓库确认 `v0.20.0` tag 已推送；当前远端 tag 指向 `f860713`（main）。
+> 需要在框架仓库确认 `v0.38.0` tag 已推送；当前远端 tag 指向 `18eeab9`（main）。
 
 排查顺序：
 

@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/darkerjoe/liongo/ddd/event"
+	"github.com/darkerjoe/liongo/ddd/domain/event"
 	"github.com/darkerjoe/lioniam/application/domain"
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/crypto"

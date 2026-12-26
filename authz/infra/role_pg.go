@@ -31,6 +31,7 @@ var tenantAdminPermissions = []string{
 	"iam.role.manage",
 	"iam.grant.manage",
 	"iam.audit.read",
+	"iam.projection.manage",
 }
 
 // RoleStore 提供租户角色、权限种子与邀请绑定能力。

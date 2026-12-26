@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/darkerjoe/liongo/ddd/event"
+	"github.com/darkerjoe/liongo/ddd/domain/event"
 	platformdomain "github.com/darkerjoe/lioniam/platform/domain"
 )
 

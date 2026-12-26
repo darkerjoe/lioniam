@@ -208,8 +208,17 @@ func registerAuditRoutes(app *liongo.App, api *auditinterfaces.API) error {
 	if err := app.RegisterAction("admin.audit_events", api.AdminAuditEvents); err != nil {
 		return err
 	}
-	return app.RegisterRoute(&core.RouteSpec{
+	if err := app.RegisterAction("internal.audit_events", api.IngestAuditEvent); err != nil {
+		return err
+	}
+	if err := app.RegisterRoute(&core.RouteSpec{
 		RouteName: "admin.audit_events", ActionName: "admin.audit_events",
 		Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/audit-events",
+	}); err != nil {
+		return err
+	}
+	return app.RegisterRoute(&core.RouteSpec{
+		RouteName: "internal.audit_events", ActionName: "internal.audit_events",
+		Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/internal/audit-events",
 	})
 }

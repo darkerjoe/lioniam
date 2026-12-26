@@ -102,7 +102,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"request_uri_parameter_supported":                false,
 		"claims_parameter_supported":                     true,
 		"authorization_response_iss_parameter_supported": false,
-		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin"},
+		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access", "iam.runtime", "iam.admin", "iam.audit.write"},
 		"acr_values_supported":                           []string{oauthservice.SupportedACR},
 		"subject_types_supported":                        []string{"public"},
 		"id_token_signing_alg_values_supported":          algorithms,

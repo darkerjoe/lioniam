@@ -15,7 +15,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/darkerjoe/liongo/ddd"
+	ddservice "github.com/darkerjoe/liongo/ddd/application/service"
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
@@ -39,8 +39,8 @@ import (
 )
 
 // newServiceRegistry 创建 DDD Registry；当前阶段业务用例由 service 层直接装配。
-func newServiceRegistry() *ddd.Registry {
-	return ddd.NewRegistry()
+func newServiceRegistry() *ddservice.Registry {
+	return ddservice.NewRegistry()
 }
 
 func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service, authz *authzservice.Service) (*identityservice.AuthService, error) {

@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/darkerjoe/liongo/ddd/event"
+	"github.com/darkerjoe/liongo/ddd/domain/event"
 )
 
 // TenantEventData 是租户生命周期事件快照。

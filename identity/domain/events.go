@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/darkerjoe/liongo/ddd/event"
+	"github.com/darkerjoe/liongo/ddd/domain/event"
 )
 
 // UserEventData 是用户生命周期事件快照，不包含密码、会话、令牌或凭据。
