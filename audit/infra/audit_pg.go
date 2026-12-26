@@ -17,6 +17,7 @@ import (
 
 	auditdomain "github.com/darkerjoe/lioniam/audit/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -96,6 +97,28 @@ func (s *AuditStore) List(ctx context.Context, filter auditdomain.AuditFilter) (
 		return nil, 0, fmt.Errorf("audit: rows: %w", err)
 	}
 	return result, total, nil
+}
+
+// Get reads one audit event by ID.
+func (s *AuditStore) Get(ctx context.Context, id string) (auditdomain.AuditEvent, error) {
+	var event auditdomain.AuditEvent
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, occurred_at,
+		COALESCE(tenant_id::text, ''), COALESCE(app_id::text, ''), actor_type,
+		COALESCE(actor_id, ''), COALESCE(actor_ip::text, ''), action,
+		COALESCE(target_type, ''), COALESCE(target_id, ''), result,
+		COALESCE(reason, ''), COALESCE(request_id, ''), COALESCE(metadata, '{}'::jsonb)
+		FROM audit_events WHERE id = $1::uuid`, id).Scan(
+		&event.ID, &event.OccurredAt, &event.TenantID, &event.AppID, &event.ActorType,
+		&event.ActorID, &event.ActorIP, &event.Action, &event.TargetType, &event.TargetID,
+		&event.Result, &event.Reason, &event.RequestID, &event.Metadata,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return auditdomain.AuditEvent{}, pgx.ErrNoRows
+		}
+		return auditdomain.AuditEvent{}, fmt.Errorf("audit: get: %w", err)
+	}
+	return event, nil
 }
 
 // Record 写入审计事件；事件 ID、时间等未填字段由调用方补齐。

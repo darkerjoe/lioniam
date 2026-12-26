@@ -55,7 +55,7 @@ type AuditWriter interface {
 }
 
 func (a *API) AdminAuditEvents(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
+	if (a.Service == nil && a.Queries == nil) || a.Tokens == nil || a.Authz == nil {
 		return response.Fail(http.StatusServiceUnavailable, 50300, "audit service unavailable"), nil
 	}
 	r, err := rawRequest(invocation)
@@ -113,26 +113,20 @@ func (a *API) AdminAuditEvents(ctx context.Context, invocation core.Invocation) 
 		}
 		filter.To = &parsed
 	}
-	var (
-		events []auditdomain.AuditEvent
-		total  int64
-	)
+	var result auditservice.ListAuditEventsResult
 	if a.Queries != nil {
-		result, queryErr := ddquery.DispatchTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](ctx, a.Queries, auditservice.ListAuditEventsQuery{Filter: filter})
-		if queryErr != nil {
+		result, err = ddquery.DispatchTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](ctx, a.Queries, auditservice.ListAuditEventsQuery{Filter: filter})
+		if err != nil {
 			return response.Fail(http.StatusInternalServerError, 50000, "audit query failed"), nil
 		}
-		events, total = result.Events, result.Total
 	} else {
-		events, total, err = a.Service.List(ctx, filter)
+		result, err = a.Service.List(ctx, filter)
 		if err != nil {
 			return response.Fail(http.StatusInternalServerError, 50000, "audit query failed"), nil
 		}
 	}
-	items := make([]map[string]any, 0, len(events))
-	for _, event := range events {
-		items = append(items, auditEventResponse(event))
-	}
+	items := result.Items
+	total := result.Total
 	pages := 0
 	if total > 0 {
 		pages = int((total + int64(size) - 1) / int64(size))
@@ -278,27 +272,4 @@ func hasScope(scope, wanted string) bool {
 		}
 	}
 	return false
-}
-
-func auditEventResponse(event auditdomain.AuditEvent) map[string]any {
-	var metadata any
-	if len(event.Metadata) > 0 {
-		metadata = json.RawMessage(event.Metadata)
-	}
-	return map[string]any{
-		"id": event.ID, "occurred_at": event.OccurredAt, "tenant_id": nullableString(event.TenantID),
-		"app_id": nullableString(event.AppID), "actor_type": event.ActorType,
-		"actor_id": nullableString(event.ActorID), "actor_ip": nullableString(event.ActorIP),
-		"action": event.Action, "target_type": nullableString(event.TargetType),
-		"target_id": nullableString(event.TargetID), "result": event.Result,
-		"reason": nullableString(event.Reason), "request_id": nullableString(event.RequestID),
-		"metadata": metadata,
-	}
-}
-
-func nullableString(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
 }

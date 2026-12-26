@@ -131,7 +131,7 @@ func newAuditQueryService(pool *pgxpool.Pool) (*auditservice.QueryService, error
 	if pool == nil {
 		return nil, nil
 	}
-	return auditservice.NewQueryService(auditinfra.NewAuditStore(pool))
+	return auditservice.NewQueryService(auditinfra.NewAuditDAO(auditinfra.NewAuditStore(pool)))
 }
 
 func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {

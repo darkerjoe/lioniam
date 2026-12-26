@@ -177,8 +177,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		auditQueries := query.NewDispatcher(query.MetricsMiddleware(metrics))
 		if err := query.RegisterTyped[auditservice.ListAuditEventsQuery, auditservice.ListAuditEventsResult](auditQueries, "audit.list", func(ctx context.Context, q auditservice.ListAuditEventsQuery) (auditservice.ListAuditEventsResult, error) {
-			events, total, err := auditQueryService.List(ctx, q.Filter)
-			return auditservice.ListAuditEventsResult{Events: events, Total: total}, err
+			return auditQueryService.List(ctx, q.Filter)
 		}); err != nil {
 			if pool != nil {
 				pool.Close()
