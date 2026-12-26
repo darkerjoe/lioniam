@@ -150,6 +150,13 @@ func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {
 	})
 }
 
+func newTenantQuery(pool *pgxpool.Pool) (*tenancyservice.TenantQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return tenancyservice.NewTenantQuery(tenancyinfra.NewTenantDAO(tenancyinfra.NewTenantStore(pool)))
+}
+
 func newTenancyService(pool *pgxpool.Pool, cfg config.Config, roles tenancyservice.RoleService) (*tenancyservice.Service, error) {
 	if pool == nil {
 		return nil, nil

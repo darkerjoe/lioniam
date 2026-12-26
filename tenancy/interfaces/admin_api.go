@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/darkerjoe/liongo/core"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/response"
 	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
@@ -39,6 +40,7 @@ type PermissionChecker interface {
 
 type API struct {
 	Service *tenancyservice.Service
+	Queries *ddquery.Dispatcher
 	Authz   PermissionChecker
 	Tokens  TokenVerifier
 }
@@ -92,6 +94,15 @@ func (a *API) AdminTenantsCollection(ctx context.Context, invocation core.Invoca
 		page, size, err := parsePagination(r)
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+		}
+		if a.Queries != nil {
+			result, queryErr := ddquery.DispatchTyped[tenancyservice.ListTenantsQuery, tenancyservice.ListTenantsResult](ctx, a.Queries, tenancyservice.ListTenantsQuery{
+				Status: r.URL.Query().Get("status"), Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
 		}
 		tenants, total, err := a.Service.ListTenants(ctx, r.URL.Query().Get("status"), size, (page-1)*size)
 		if err != nil {

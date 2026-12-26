@@ -197,7 +197,26 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	var tenancyAPI *tenancyinterfaces.API
 	if tenancyService != nil && oauthService != nil && authzService != nil {
-		tenancyAPI = &tenancyinterfaces.API{Service: tenancyService, Authz: authzService, Tokens: oauthService}
+		tenantQuery, queryErr := newTenantQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		var tenancyQueries *query.Dispatcher
+		if tenantQuery != nil {
+			tenancyQueries = query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
+			if err := query.RegisterTyped[tenancyservice.ListTenantsQuery, tenancyservice.ListTenantsResult](tenancyQueries, "tenancy.list", func(ctx context.Context, q tenancyservice.ListTenantsQuery) (tenancyservice.ListTenantsResult, error) {
+				return tenantQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+		}
+		tenancyAPI = &tenancyinterfaces.API{Service: tenancyService, Queries: tenancyQueries, Authz: authzService, Tokens: oauthService}
 	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
