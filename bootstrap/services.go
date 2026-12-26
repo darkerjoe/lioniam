@@ -43,6 +43,20 @@ func newServiceRegistry() *ddservice.Registry {
 	return ddservice.NewRegistry()
 }
 
+func newUserQuery(pool *pgxpool.Pool) (*identityservice.UserQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return identityservice.NewUserQuery(identityinfra.NewUserDAO(identityinfra.NewUserStore(pool)))
+}
+
+func newRegistrationQuery(pool *pgxpool.Pool) (*identityservice.RegistrationQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return identityservice.NewRegistrationQuery(identityinfra.NewRegistrationDAO(identityinfra.NewRegistrationStore(pool)))
+}
+
 func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service, authz *authzservice.Service) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil

@@ -193,7 +193,41 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	var identityAPI *identityinterfaces.API
 	if authService != nil && oauthService != nil && authzService != nil {
-		identityAPI = &identityinterfaces.API{Service: authService, Authz: authzService, Tokens: oauthService}
+		userQuery, queryErr := newUserQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		registrationQuery, queryErr := newRegistrationQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		var identityQueries *query.Dispatcher
+		if userQuery != nil && registrationQuery != nil {
+			identityQueries = query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
+			if err := query.RegisterTyped[identityservice.ListUsersQuery, identityservice.ListUsersResult](identityQueries, "identity.users.list", func(ctx context.Context, q identityservice.ListUsersQuery) (identityservice.ListUsersResult, error) {
+				return userQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[identityservice.ListRegistrationRequestsQuery, identityservice.ListRegistrationRequestsResult](identityQueries, "identity.registrations.list", func(ctx context.Context, q identityservice.ListRegistrationRequestsQuery) (identityservice.ListRegistrationRequestsResult, error) {
+				return registrationQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+		}
+		identityAPI = &identityinterfaces.API{Service: authService, Queries: identityQueries, Authz: authzService, Tokens: oauthService}
 	}
 	var tenancyAPI *tenancyinterfaces.API
 	if tenancyService != nil && oauthService != nil && authzService != nil {

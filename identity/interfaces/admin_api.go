@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/darkerjoe/liongo/core"
+	ddquery "github.com/darkerjoe/liongo/ddd/application/query"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -38,6 +39,7 @@ type PermissionChecker interface {
 
 type API struct {
 	Service *identityservice.AuthService
+	Queries *ddquery.Dispatcher
 	Authz   PermissionChecker
 	Tokens  TokenVerifier
 }
@@ -80,6 +82,16 @@ func (a *API) AdminUsersCollection(ctx context.Context, invocation core.Invocati
 	page, size, err := parsePagination(r)
 	if err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	if a.Queries != nil {
+		result, queryErr := ddquery.DispatchTyped[identityservice.ListUsersQuery, identityservice.ListUsersResult](ctx, a.Queries, identityservice.ListUsersQuery{
+			Search: r.URL.Query().Get("query"), Status: r.URL.Query().Get("status"),
+			Limit: size, Offset: (page - 1) * size,
+		})
+		if queryErr != nil {
+			return a.fail(queryErr), nil
+		}
+		return pageReply(result.Items, page, size, result.Total), nil
 	}
 	users, total, err := a.Service.ListUsers(ctx, r.URL.Query().Get("query"), r.URL.Query().Get("status"), size, (page-1)*size)
 	if err != nil {
@@ -201,6 +213,15 @@ func (a *API) AdminRegistrationRequests(ctx context.Context, invocation core.Inv
 	page, size, err := parsePagination(r)
 	if err != nil {
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
+	}
+	if a.Queries != nil {
+		result, queryErr := ddquery.DispatchTyped[identityservice.ListRegistrationRequestsQuery, identityservice.ListRegistrationRequestsResult](ctx, a.Queries, identityservice.ListRegistrationRequestsQuery{
+			Status: r.URL.Query().Get("status"), TenantID: tenantID, Limit: size, Offset: (page - 1) * size,
+		})
+		if queryErr != nil {
+			return a.fail(queryErr), nil
+		}
+		return pageReply(result.Items, page, size, result.Total), nil
 	}
 	requests, total, err := a.Service.ListRegistrationRequests(ctx, r.URL.Query().Get("status"), tenantID, size, (page-1)*size)
 	if err != nil {
