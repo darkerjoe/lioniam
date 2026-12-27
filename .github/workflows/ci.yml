@@ -80,12 +80,26 @@ jobs:
             echo "$files"
             exit 1
           fi
+      - name: Check file headers
+        run: |
+          missing="$(git ls-files '*.go' | grep -v '^web/node_modules/' | while read -r f; do
+            if ! head -n 12 "$f" | grep -q 'Copyright (c) 2026 darkerjoe'; then
+              echo "$f"
+            fi
+          done)"
+          if [ -n "$missing" ]; then
+            echo "missing standard header:"
+            echo "$missing"
+            exit 1
+          fi
       - name: Vet
         run: go vet ./...
       - name: Test
         env:
           LIONIAM_TEST_DB_DSN: postgres://lioniam:lioniam@127.0.0.1:5432/lioniam_test?sslmode=disable
-        run: go test -race ./...
+        run: go test -race ./... -coverprofile=coverage.out -covermode=atomic
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -1
       - name: Build
         run: go build ./...
       - name: Install security scanners
