@@ -64,6 +64,13 @@ func newRoleBindingQuery(pool *pgxpool.Pool) (*authzservice.RoleBindingQuery, er
 	return authzservice.NewRoleBindingQuery(authzinfra.NewRoleBindingDAO(authzinfra.NewRoleStore(pool)))
 }
 
+func newGrantQuery(pool *pgxpool.Pool) (*authzservice.GrantQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return authzservice.NewGrantQuery(authzinfra.NewGrantDAO(authzinfra.NewAccessStore(pool)))
+}
+
 func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQuery, error) {
 	if pool == nil {
 		return nil, nil

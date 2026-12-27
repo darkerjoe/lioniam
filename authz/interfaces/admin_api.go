@@ -397,6 +397,18 @@ func (a *API) AdminGrantsCollection(ctx context.Context, invocation core.Invocat
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 		}
+		if a.Queries != nil {
+			if err := a.Service.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.grant.manage"); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[authzservice.ListAdminGrantsQuery, authzservice.ListAdminGrantsResult](ctx, a.Queries, authzservice.ListAdminGrantsQuery{
+				TenantID: tenantID, Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
+		}
 		grants, total, err := a.Service.ListAdminGrants(ctx, access.SubjectID, tenantID, size, (page-1)*size)
 		if err != nil {
 			return a.fail(err), nil

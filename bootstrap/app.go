@@ -173,7 +173,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
-		if roleQuery != nil && platformAdminQuery != nil && bindingQuery != nil {
+		grantQuery, queryErr := newGrantQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		if roleQuery != nil && platformAdminQuery != nil && bindingQuery != nil && grantQuery != nil {
 			roleQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 			if err := query.RegisterTyped[authzservice.ListRolesQuery, authzservice.ListRolesResult](roleQueries, "authz.roles.list", func(ctx context.Context, q authzservice.ListRolesQuery) (authzservice.ListRolesResult, error) {
 				return roleQuery.List(ctx, q)
@@ -193,6 +200,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			if err := query.RegisterTyped[authzservice.ListRoleBindingsQuery, authzservice.ListRoleBindingsResult](roleQueries, "authz.bindings.list", func(ctx context.Context, q authzservice.ListRoleBindingsQuery) (authzservice.ListRoleBindingsResult, error) {
 				return bindingQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[authzservice.ListAdminGrantsQuery, authzservice.ListAdminGrantsResult](roleQueries, "authz.grants.list", func(ctx context.Context, q authzservice.ListAdminGrantsQuery) (authzservice.ListAdminGrantsResult, error) {
+				return grantQuery.List(ctx, q)
 			}); err != nil {
 				if pool != nil {
 					pool.Close()
