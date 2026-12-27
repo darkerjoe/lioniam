@@ -1,3 +1,14 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: Event history read model with switchable physical table
+// +----------------------------------------------------------------------
 package infra
 
 import (
@@ -13,16 +24,29 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// EventHistoryStore 是 domain_event_history 读模型的 PostgreSQL 实现。
+const (
+	LegacyHistoryTable = "domain_event_history"
+	ShadowHistoryTable = "domain_event_history_shadow"
+)
+
+// EventHistoryStore is the PostgreSQL history read model. table selects the
+// active read model during the staged legacy -> Liongo switch.
 type EventHistoryStore struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	table string
 }
 
 func NewEventHistoryStore(pool *pgxpool.Pool) *EventHistoryStore {
-	return &EventHistoryStore{pool: pool}
+	return NewEventHistoryStoreForTable(pool, LegacyHistoryTable)
 }
 
-// Record 幂等写入事件投影；重复投递同一 event_id 不产生新行。
+func NewEventHistoryStoreForTable(pool *pgxpool.Pool, table string) *EventHistoryStore {
+	if table != ShadowHistoryTable {
+		table = LegacyHistoryTable
+	}
+	return &EventHistoryStore{pool: pool, table: table}
+}
+
 func (s *EventHistoryStore) Record(ctx context.Context, record domain.EventHistoryRecord) error {
 	if record.OccurredAt.IsZero() {
 		record.OccurredAt = time.Now().UTC()
@@ -30,7 +54,7 @@ func (s *EventHistoryStore) Record(ctx context.Context, record domain.EventHisto
 	if len(record.Payload) == 0 {
 		record.Payload = json.RawMessage(`{}`)
 	}
-	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO domain_event_history
+	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO `+s.table+`
 		(event_id, aggregate_type, aggregate_id, event_type, payload, occurred_at)
 		VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb, $6)
 		ON CONFLICT (event_id) DO NOTHING`,
@@ -41,12 +65,11 @@ func (s *EventHistoryStore) Record(ctx context.Context, record domain.EventHisto
 	return nil
 }
 
-// FindByID reads one event history record for the ReadDAO Find contract.
 func (s *EventHistoryStore) FindByID(ctx context.Context, eventID string) (domain.EventHistoryRecord, error) {
 	var record domain.EventHistoryRecord
 	var payload []byte
 	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text, event_type,
-		payload, occurred_at, projected_at FROM domain_event_history WHERE event_id = $1::uuid`, eventID).Scan(
+		payload, occurred_at, projected_at FROM `+s.table+` WHERE event_id = $1::uuid`, eventID).Scan(
 		&record.EventID, &record.AggregateType, &record.AggregateID, &record.EventType, &payload,
 		&record.OccurredAt, &record.ProjectedAt,
 	)
@@ -60,7 +83,6 @@ func (s *EventHistoryStore) FindByID(ctx context.Context, eventID string) (domai
 	return record, nil
 }
 
-// ListAll reads all projected history in pages for shadow comparison.
 func (s *EventHistoryStore) ListAll(ctx context.Context, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
 	if limit <= 0 {
 		limit = 500
@@ -72,11 +94,11 @@ func (s *EventHistoryStore) ListAll(ctx context.Context, limit, offset int) ([]d
 		offset = 0
 	}
 	var total int64
-	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM domain_event_history`).Scan(&total); err != nil {
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM `+s.table).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("domain event history: count all: %w", err)
 	}
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text,
-		event_type, payload, occurred_at, projected_at FROM domain_event_history
+		event_type, payload, occurred_at, projected_at FROM `+s.table+`
 		ORDER BY occurred_at, event_id LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("domain event history: list all: %w", err)
@@ -99,7 +121,6 @@ func (s *EventHistoryStore) ListAll(ctx context.Context, limit, offset int) ([]d
 	return records, total, nil
 }
 
-// List 按聚合分页读取事件历史，可按事件类型过滤，最新事件在前。
 func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID, eventType string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
 	if limit <= 0 {
 		limit = 20
@@ -111,13 +132,13 @@ func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID
 		offset = 0
 	}
 	var total int64
-	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM domain_event_history
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM `+s.table+`
 		WHERE aggregate_type = $1 AND aggregate_id = $2::uuid AND ($3 = '' OR event_type = $3)`,
 		aggregateType, aggregateID, eventType).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("domain event history: count: %w", err)
 	}
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text, event_type, payload, occurred_at, projected_at
-		FROM domain_event_history
+		FROM `+s.table+`
 		WHERE aggregate_type = $1 AND aggregate_id = $2::uuid AND ($3 = '' OR event_type = $3)
 		ORDER BY occurred_at DESC, event_id DESC LIMIT $4 OFFSET $5`, aggregateType, aggregateID, eventType, limit, offset)
 	if err != nil {
@@ -140,12 +161,11 @@ func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID
 	return result, total, nil
 }
 
-// Cleanup 删除 occurred_at 早于 before 的历史事件。
 func (s *EventHistoryStore) Cleanup(ctx context.Context, before time.Time) (int64, error) {
 	if s == nil || s.pool == nil {
 		return 0, nil
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM domain_event_history WHERE occurred_at < $1`, before)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM `+s.table+` WHERE occurred_at < $1`, before)
 	if err != nil {
 		return 0, fmt.Errorf("domain event history: cleanup: %w", err)
 	}

@@ -21,10 +21,21 @@ import (
 	"time"
 )
 
+const (
+	HistoryModeLegacy = "legacy"
+	HistoryModeDual   = "dual"
+	HistoryModeShadow = "shadow"
+	HistoryModeLiongo = "liongo"
+)
+
 // Config 是 LionIAM 运行时配置。
 type Config struct {
 	Env      string
 	HTTPAddr string
+
+	// HistoryMode controls the staged history projection/read-model switch:
+	// legacy, dual, shadow, or liongo. The default remains legacy.
+	HistoryMode string
 
 	OpsAdminAddr         string
 	OpsAdminTLSCert      string
@@ -80,6 +91,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Env:                   getEnv("LIONIAM_ENV", "development"),
 		HTTPAddr:              getEnv("LIONIAM_HTTP_ADDR", ":8080"),
+		HistoryMode:           getEnv("LIONIAM_HISTORY_MODE", HistoryModeLegacy),
 		OpsAdminAddr:          getEnv("LIONIAM_OPS_ADMIN_ADDR", ""),
 		OpsAdminTLSCert:       getEnv("LIONIAM_OPS_ADMIN_TLS_CERT", ""),
 		OpsAdminTLSKey:        getEnv("LIONIAM_OPS_ADMIN_TLS_KEY", ""),
@@ -130,10 +142,21 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+// HistoryReadsShadow reports whether the API should read the new shadow history.
+func (c Config) HistoryReadsShadow() bool {
+	return c.HistoryMode == HistoryModeShadow || c.HistoryMode == HistoryModeLiongo
+}
+
 // Validate 校验配置项与基础安全约束。
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.HTTPAddr) == "" {
 		return fmt.Errorf("config: LIONIAM_HTTP_ADDR is required")
+	}
+	switch c.HistoryMode {
+	case "", HistoryModeLegacy:
+	case HistoryModeDual, HistoryModeShadow, HistoryModeLiongo:
+	default:
+		return fmt.Errorf("config: LIONIAM_HISTORY_MODE must be legacy, dual, shadow, or liongo")
 	}
 	if (strings.TrimSpace(c.OpsAdminTLSCert) == "") != (strings.TrimSpace(c.OpsAdminTLSKey) == "") {
 		return fmt.Errorf("config: LIONIAM_OPS_ADMIN_TLS_CERT and LIONIAM_OPS_ADMIN_TLS_KEY must be set together")

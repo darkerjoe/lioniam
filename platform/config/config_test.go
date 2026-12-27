@@ -55,6 +55,33 @@ func TestLoadReadsOpsAdminSettings(t *testing.T) {
 	}
 }
 
+func TestHistoryModeValidation(t *testing.T) {
+	t.Setenv("LIONIAM_ENV", "development")
+	t.Setenv("LIONIAM_HTTP_ADDR", ":8080")
+	t.Setenv("LIONIAM_PUBLIC_URL", "http://localhost:8080")
+	t.Setenv("LIONIAM_DB_DSN", "")
+	t.Setenv("LIONIAM_HISTORY_MODE", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid history mode must fail validation")
+	}
+	t.Setenv("LIONIAM_HISTORY_MODE", "shadow")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.HistoryReadsShadow() {
+		t.Fatal("shadow mode must read the shadow history table")
+	}
+	t.Setenv("LIONIAM_HISTORY_MODE", "legacy")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load legacy: %v", err)
+	}
+	if cfg.HistoryReadsShadow() {
+		t.Fatal("legacy mode must keep the legacy history read path")
+	}
+}
+
 func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 	cfg := Config{
 		Env:                   "production",

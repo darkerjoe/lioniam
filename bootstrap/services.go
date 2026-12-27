@@ -78,11 +78,18 @@ func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQue
 	return applicationservice.NewApplicationQuery(applicationinfra.NewApplicationDAO(applicationinfra.NewApplicationStore(pool)))
 }
 
-func newApplicationEventQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationEventQuery, error) {
+func newHistoryStore(pool *pgxpool.Pool, cfg config.Config) *applicationinfra.EventHistoryStore {
+	if cfg.HistoryReadsShadow() {
+		return applicationinfra.NewEventHistoryStoreForTable(pool, applicationinfra.ShadowHistoryTable)
+	}
+	return applicationinfra.NewEventHistoryStore(pool)
+}
+
+func newApplicationEventQuery(pool *pgxpool.Pool, cfg config.Config) (*applicationservice.ApplicationEventQuery, error) {
 	if pool == nil {
 		return nil, nil
 	}
-	return applicationservice.NewApplicationEventQuery(applicationinfra.NewApplicationEventDAO(applicationinfra.NewEventHistoryStore(pool)))
+	return applicationservice.NewApplicationEventQuery(applicationinfra.NewApplicationEventDAO(newHistoryStore(pool, cfg)))
 }
 
 func newApplicationRequestQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationRequestQuery, error) {
@@ -155,7 +162,7 @@ func newApplicationService(pool *pgxpool.Pool, cfg config.Config) (*applications
 		SecretPepper: cfg.AppSecretPepper,
 		Audit:        auditinfra.NewAuditStore(pool),
 		Outbox:       auditinfra.NewOutboxStore(pool),
-		History:      applicationinfra.NewEventHistoryStore(pool),
+		History:      newHistoryStore(pool, cfg),
 		Reviewers:    authzinfra.NewPlatformAdminStore(pool),
 	})
 }

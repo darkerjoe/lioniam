@@ -14,12 +14,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/darkerjoe/liongo/ddd/infrastructure/projection"
+	"golang.org/x/sync/errgroup"
 
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	applicationprojection "github.com/darkerjoe/lioniam/application/projection"
@@ -77,9 +81,32 @@ func run() error {
 		return err
 	}
 
+	historyMode := cfg.HistoryMode
+	legacyHistory := historyMode == "" || historyMode == config.HistoryModeLegacy ||
+		historyMode == config.HistoryModeDual || historyMode == config.HistoryModeShadow
 	historyStore := applicationinfra.NewEventHistoryStore(pool)
 	applicationProjector := &applicationprojection.HistoryProjector{
 		History: historyStore,
+	}
+	var shadowStore *applicationinfra.ShadowHistoryStore
+	var shadowCheckpoints *applicationinfra.ShadowCheckpoints
+	historyCleanup := func(ctx context.Context, before time.Time) (int64, error) {
+		total := int64(0)
+		if legacyHistory {
+			deleted, err := historyStore.Cleanup(ctx, before)
+			if err != nil {
+				return total, err
+			}
+			total += deleted
+		}
+		if shadowStore != nil {
+			deleted, err := shadowStore.Cleanup(ctx, before)
+			if err != nil {
+				return total, err
+			}
+			total += deleted
+		}
+		return total, nil
 	}
 	worker := &auditservice.Worker{
 		Repository:       auditinfra.NewOutboxStore(pool),
@@ -87,7 +114,7 @@ func run() error {
 		Interval:         2 * time.Second,
 		BatchSize:        20,
 		HistoryRetention: 30 * 24 * time.Hour,
-		HistoryCleanup:   historyStore.Cleanup,
+		HistoryCleanup:   historyCleanup,
 		WorkerID:         ids.MustNew(),
 		Handler: func(ctx context.Context, event auditdomain.OutboxEvent) error {
 			switch event.EventType {
@@ -107,6 +134,9 @@ func run() error {
 				return sender.Send(ctx, mail.Message{To: payload.To, Subject: payload.Subject, Text: text})
 			default:
 				if strings.HasPrefix(event.EventType, "application.") || strings.HasPrefix(event.EventType, "application_request.") || strings.HasPrefix(event.EventType, "user.") || strings.HasPrefix(event.EventType, "tenant.") {
+					if !legacyHistory {
+						return nil
+					}
 					if err := applicationProjector.Handle(ctx, event); err != nil {
 						return fmt.Errorf("project domain event: %w", err)
 					}
@@ -117,6 +147,33 @@ func run() error {
 			}
 		},
 	}
-	logger.Info("lioniam-worker starting")
-	return worker.Run(ctx)
+
+	var liongoProjector *projection.Projector
+	if historyMode != "" && historyMode != config.HistoryModeLegacy {
+		shadowStore = applicationinfra.NewShadowHistoryStore(pool)
+		shadowCheckpoints = applicationinfra.NewShadowCheckpoints(pool)
+		var err error
+		liongoProjector, err = projection.NewProjector(projection.Options{
+			Store:        auditinfra.NewLiveOutboxEventStore(pool),
+			Projection:   applicationprojection.NewPersistentShadowHistoryProjection(shadowStore),
+			Checkpoints:  shadowCheckpoints,
+			BatchSize:    100,
+			PollInterval: 2 * time.Second,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	logger.Info("lioniam-worker starting", "history_mode", historyMode)
+	if liongoProjector == nil {
+		return worker.Run(ctx)
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error { return worker.Run(groupCtx) })
+	group.Go(func() error { return liongoProjector.Run(groupCtx) })
+	err = group.Wait()
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return nil
+	}
+	return err
 }

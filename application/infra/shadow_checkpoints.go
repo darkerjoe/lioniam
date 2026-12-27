@@ -80,3 +80,39 @@ func (s *ShadowCheckpoints) Rewind(ctx context.Context, projection string, posit
 func (s *ShadowCheckpoints) Reset(ctx context.Context, projection string) error {
 	return s.Rewind(ctx, projection, 0)
 }
+
+// Align computes a safe shadow checkpoint for a target history table. It finds
+// the first outbox history event missing from the target and positions the
+// checkpoint before it; otherwise it advances to the latest outbox sequence.
+func (s *ShadowCheckpoints) Align(ctx context.Context, projection, targetTable string) (int64, error) {
+	switch targetTable {
+	case LegacyHistoryTable, ShadowHistoryTable:
+	default:
+		return 0, fmt.Errorf("shadow checkpoint: invalid history target table %q", targetTable)
+	}
+	if s == nil || s.pool == nil {
+		return 0, errors.New("shadow checkpoint: pool is missing")
+	}
+	var missingSequence int64
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT o.sequence FROM outbox_events o
+		WHERE (o.event_type LIKE 'application.%' OR o.event_type LIKE 'application_request.%'
+			OR o.event_type LIKE 'user.%' OR o.event_type LIKE 'tenant.%')
+		AND NOT EXISTS (SELECT 1 FROM `+targetTable+` h WHERE h.event_id = o.id)
+		ORDER BY o.sequence LIMIT 1`).Scan(&missingSequence)
+	position := int64(0)
+	if err == nil {
+		if missingSequence > 0 {
+			position = missingSequence - 1
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("shadow checkpoint: align find missing: %w", err)
+	} else {
+		if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COALESCE(MAX(sequence), 0) FROM outbox_events`).Scan(&position); err != nil {
+			return 0, fmt.Errorf("shadow checkpoint: align max: %w", err)
+		}
+	}
+	if err := s.Rewind(ctx, projection, position); err != nil {
+		return 0, err
+	}
+	return position, nil
+}

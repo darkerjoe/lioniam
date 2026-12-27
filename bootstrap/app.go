@@ -232,7 +232,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
-		eventQuery, queryErr := newApplicationEventQuery(pool)
+		eventQuery, queryErr := newApplicationEventQuery(pool, cfg)
 		if queryErr != nil {
 			if pool != nil {
 				pool.Close()

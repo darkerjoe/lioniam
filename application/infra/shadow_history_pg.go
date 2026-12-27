@@ -99,3 +99,15 @@ func (s *ShadowHistoryStore) Clear(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Cleanup removes shadow rows older than before.
+func (s *ShadowHistoryStore) Cleanup(ctx context.Context, before time.Time) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM domain_event_history_shadow WHERE occurred_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("shadow event history: cleanup: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
