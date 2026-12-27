@@ -17,7 +17,7 @@ LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、
 ## 目录
 
 ```text
-cmd/              后端进程入口：lioniam、lioniam-worker、lioniam-migrate、lioniam-admin
+cmd/              后端进程入口：lioniam、lioniam-worker、lioniam-migrate、lioniam-admin、lioniam-ops
 bootstrap/        Liongo App、Route/Action、MVC/DDD 装配与顶层 HTTP 分区
 identity/         身份上下文（domain/infra/service/interfaces；M2 认证与注册服务）
 oauth/            OAuth2/OIDC 上下文（授权/令牌/自省/撤销/UserInfo/Logout/JWKS）
@@ -209,6 +209,23 @@ handler := registry.Handler(admin.HandlerOptions{
 ```
 
 `projectionadmin.Authorizer` 实现 `ops/admin.Authorizer`，`projectionadmin.Auditor` 实现 `ops/admin.Auditor`。
+
+Shadow history 通过独立进程暴露 ops/admin：
+
+```powershell
+$env:LIONIAM_OPS_ADMIN_ADDR = '127.0.0.1:9090'
+$env:LIONIAM_OPS_ADMIN_ALLOWED_CIDRS = '127.0.0.1/32,::1/128'
+# 生产启用 ops/admin 时必须配置 TLS cert/key
+go run ./cmd/lioniam-ops
+```
+
+挂载的组件动作：
+
+```text
+shadow/history/compare
+```
+
+默认只允许回环 CIDR；网络限制按直接 RemoteAddr 校验，不信任 X-Forwarded-For。详细说明见 [29-Shadow-Projection验证](<C:/doc-workspace/lioniam/29-Shadow-Projection验证.md>)。
 
 新增权限迁移：
 

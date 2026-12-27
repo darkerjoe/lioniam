@@ -35,6 +35,26 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	}
 }
 
+func TestLoadReadsOpsAdminSettings(t *testing.T) {
+	t.Setenv("LIONIAM_ENV", "development")
+	t.Setenv("LIONIAM_HTTP_ADDR", ":8080")
+	t.Setenv("LIONIAM_PUBLIC_URL", "http://localhost:8080")
+	t.Setenv("LIONIAM_DB_DSN", "")
+	t.Setenv("LIONIAM_OPS_ADMIN_ADDR", "127.0.0.1:9090")
+	t.Setenv("LIONIAM_OPS_ADMIN_ALLOWED_CIDRS", "127.0.0.1/32,10.20.0.0/16")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OpsAdminAddr != "127.0.0.1:9090" || len(cfg.OpsAdminAllowedCIDRs) != 2 {
+		t.Fatalf("ops config=%+v", cfg.OpsAdminAllowedCIDRs)
+	}
+	t.Setenv("LIONIAM_OPS_ADMIN_ALLOWED_CIDRS", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid ops CIDR must fail validation")
+	}
+}
+
 func TestValidateProductionRequiresTLSAndDatabase(t *testing.T) {
 	cfg := Config{
 		Env:                   "production",

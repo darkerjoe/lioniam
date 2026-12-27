@@ -13,6 +13,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,6 +25,11 @@ import (
 type Config struct {
 	Env      string
 	HTTPAddr string
+
+	OpsAdminAddr         string
+	OpsAdminTLSCert      string
+	OpsAdminTLSKey       string
+	OpsAdminAllowedCIDRs []string
 
 	PublicURL      string
 	APIAudience    string
@@ -74,6 +80,10 @@ func Load() (Config, error) {
 	cfg := Config{
 		Env:                   getEnv("LIONIAM_ENV", "development"),
 		HTTPAddr:              getEnv("LIONIAM_HTTP_ADDR", ":8080"),
+		OpsAdminAddr:          getEnv("LIONIAM_OPS_ADMIN_ADDR", ""),
+		OpsAdminTLSCert:       getEnv("LIONIAM_OPS_ADMIN_TLS_CERT", ""),
+		OpsAdminTLSKey:        getEnv("LIONIAM_OPS_ADMIN_TLS_KEY", ""),
+		OpsAdminAllowedCIDRs:  getCSV("LIONIAM_OPS_ADMIN_ALLOWED_CIDRS", "127.0.0.1/32,::1/128"),
 		PublicURL:             strings.TrimRight(getEnv("LIONIAM_PUBLIC_URL", "http://localhost:8080"), "/"),
 		APIAudience:           getEnv("LIONIAM_API_AUDIENCE", "lioniam-api"),
 		LogLevel:              getEnv("LIONIAM_LOG_LEVEL", "info"),
@@ -124,6 +134,20 @@ func Load() (Config, error) {
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.HTTPAddr) == "" {
 		return fmt.Errorf("config: LIONIAM_HTTP_ADDR is required")
+	}
+	if (strings.TrimSpace(c.OpsAdminTLSCert) == "") != (strings.TrimSpace(c.OpsAdminTLSKey) == "") {
+		return fmt.Errorf("config: LIONIAM_OPS_ADMIN_TLS_CERT and LIONIAM_OPS_ADMIN_TLS_KEY must be set together")
+	}
+	if strings.TrimSpace(c.OpsAdminAddr) != "" && c.Env == "production" && strings.TrimSpace(c.OpsAdminTLSCert) == "" {
+		return fmt.Errorf("config: ops/admin TLS is required in production")
+	}
+	if strings.TrimSpace(c.OpsAdminAddr) != "" && len(c.OpsAdminAllowedCIDRs) == 0 {
+		return fmt.Errorf("config: LIONIAM_OPS_ADMIN_ALLOWED_CIDRS is required when ops/admin is enabled")
+	}
+	for _, cidr := range c.OpsAdminAllowedCIDRs {
+		if _, _, err := net.ParseCIDR(strings.TrimSpace(cidr)); err != nil {
+			return fmt.Errorf("config: invalid LIONIAM_OPS_ADMIN_ALLOWED_CIDRS entry %q", cidr)
+		}
 	}
 	if c.PublicURL == "" {
 		return fmt.Errorf("config: LIONIAM_PUBLIC_URL is required")
@@ -189,6 +213,18 @@ func getEnv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getCSV(key, fallback string) []string {
+	value := getEnv(key, fallback)
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
 }
 
 func getSecret(key string) string {
