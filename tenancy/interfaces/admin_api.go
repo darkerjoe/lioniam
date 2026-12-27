@@ -291,6 +291,18 @@ func (a *API) AdminInvitationsCollection(ctx context.Context, invocation core.In
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 		}
+		if a.Queries != nil {
+			if err := a.Authz.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.member.manage"); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[tenancyservice.ListInvitationsQuery, tenancyservice.ListInvitationsResult](ctx, a.Queries, tenancyservice.ListInvitationsQuery{
+				TenantID: tenantID, Status: r.URL.Query().Get("status"), Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
+		}
 		invitations, total, err := a.Service.ListInvitations(ctx, tenantID, r.URL.Query().Get("status"), size, (page-1)*size)
 		if err != nil {
 			return a.fail(err), nil

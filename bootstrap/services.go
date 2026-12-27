@@ -206,6 +206,13 @@ func newAuthzService(pool *pgxpool.Pool) (*authzservice.Service, error) {
 	})
 }
 
+func newInvitationQuery(pool *pgxpool.Pool) (*tenancyservice.InvitationQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return tenancyservice.NewInvitationQuery(tenancyinfra.NewInvitationDAO(tenancyinfra.NewInvitationStore(pool)))
+}
+
 func newTenantQuery(pool *pgxpool.Pool) (*tenancyservice.TenantQuery, error) {
 	if pool == nil {
 		return nil, nil
