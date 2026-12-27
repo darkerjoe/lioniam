@@ -164,6 +164,7 @@ func run() error {
 			Checkpoints:  shadowCheckpoints,
 			BatchSize:    100,
 			PollInterval: 2 * time.Second,
+			LeaseTTL:     30 * time.Second,
 		})
 		if err != nil {
 			return err

@@ -62,6 +62,7 @@ func RunPersistentShadowHistory(ctx context.Context, store eventstore.Store, his
 	projector, err := liongoprojection.NewProjector(liongoprojection.Options{
 		Store: store, Projection: NewPersistentShadowHistoryProjection(history),
 		Checkpoints: checkpoints, BatchSize: batchSize, PollInterval: time.Millisecond,
+		LeaseTTL: 30 * time.Second,
 	})
 	if err != nil {
 		return err
