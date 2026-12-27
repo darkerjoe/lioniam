@@ -18,9 +18,8 @@ import (
 	"fmt"
 	"os"
 
-	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
-	"github.com/darkerjoe/lioniam/application/projection"
+	shadowservice "github.com/darkerjoe/lioniam/application/shadow"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	"github.com/darkerjoe/lioniam/bootstrap"
 	"github.com/darkerjoe/lioniam/platform/config"
@@ -43,39 +42,15 @@ func shadowHistory(args []string) error {
 		if app.DB == nil {
 			return fmt.Errorf("database is required for shadow-history")
 		}
-		outboxStore := auditinfra.NewOutboxEventStore(app.DB)
-		if err := outboxStore.LoadSnapshot(ctx); err != nil {
-			return err
-		}
-		var (
-			shadow []applicationdomain.EventHistoryRecord
-			err    error
+		service := shadowservice.NewService(
+			auditinfra.NewOutboxEventStore(app.DB),
+			applicationinfra.NewEventHistoryStore(app.DB),
+			applicationinfra.NewShadowHistoryStore(app.DB),
+			applicationinfra.NewShadowCheckpoints(app.DB),
 		)
-		if *persist {
-			shadowStore := applicationinfra.NewShadowHistoryStore(app.DB)
-			checkpoints := applicationinfra.NewShadowCheckpoints(app.DB)
-			if *resetShadow {
-				if err := shadowStore.Clear(ctx); err != nil {
-					return err
-				}
-				if err := checkpoints.Reset(ctx, projection.ShadowHistoryProjectionName); err != nil {
-					return err
-				}
-			}
-			if err := projection.RunPersistentShadowHistory(ctx, outboxStore, shadowStore, checkpoints, *batchSize); err != nil {
-				return err
-			}
-			shadow, err = projection.ReadAllHistory(ctx, shadowStore, *batchSize)
-			if err != nil {
-				return err
-			}
-		} else {
-			shadow, err = projection.RunShadowHistory(ctx, outboxStore, *batchSize)
-			if err != nil {
-				return err
-			}
-		}
-		report, err := projection.CompareShadowHistory(ctx, applicationinfra.NewEventHistoryStore(app.DB), shadow, *batchSize)
+		report, err := service.Run(ctx, shadowservice.Options{
+			BatchSize: *batchSize, Persist: *persist, ResetShadow: *resetShadow,
+		})
 		if err != nil {
 			return err
 		}

@@ -4,7 +4,7 @@ LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.40.2`（import 不带 `/v8`）
-- Shadow Projection：支持 `lioniam-admin shadow-history` 对 outbox snapshot 做只读 shadow，并与当前事件历史比较；支持 outbox sequence、持久 shadow checkpoint 和差异报告；详见 [29-Shadow-Projection验证](C:/doc-workspace/lioniam/29-Shadow-Projection验证.md)
+- Shadow Projection：支持 `lioniam-admin shadow-history` 对 outbox snapshot 做只读 shadow，并与当前事件历史比较；支持 outbox sequence、持久 shadow checkpoint、差异报告和 ops/admin `shadow/history/compare` 动作；详见 [29-Shadow-Projection验证](C:/doc-workspace/lioniam/29-Shadow-Projection验证.md)
 - DDD 骨架选择性接入：Audit Query/Command 使用 Liongo CQRS，Audit/Tenant/Identity/Application/Authz 查询侧使用 Liongo DTO/ReadDAO（含应用申请/事件历史、租户邀请/成员、角色、平台管理员、角色绑定、资源授权列表），已接入 Metrics/Trace 中间件；边界和后续计划见 [27-Liongo-DDD选择性接入](C:/doc-workspace/lioniam/27-Liongo-DDD选择性接入.md)
 - 项目设计文档（本机权威副本）：`C:\doc-workspace\lioniam`，入口为 `README.md`
 - 管理后台：基于 LionUI v0.1.0（`C:\ws-lionui`）导出的独立项目，依赖其 vendor tarball
