@@ -19,8 +19,10 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,11 +40,31 @@ func openOAuthCoveragePool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	if dsn == "" {
 		t.Skip("LIONIAM_TEST_DB_DSN is not set")
 	}
-	pool, err := database.Open(ctx, dsn, database.Options{ConnectTimeout: 5 * time.Second})
+	base, err := database.Open(ctx, dsn, database.Options{ConnectTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
-	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(base.Close)
+	schema := "oauth_cov_" + strings.ReplaceAll(ids.MustNew(), "-", "")
+	if _, err := base.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = base.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+	})
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	scopedDSN := dsn + separator + "options=-csearch_path%3D" + url.QueryEscape(schema)
+	pool, err := database.Open(ctx, scopedDSN, database.Options{ConnectTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("open isolated schema: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := database.MigrateUp(ctx, pool, filepath.Join("..", "..", "ops", "migrations", "postgres")); err != nil {
+		t.Fatalf("migrate isolated schema: %v", err)
+	}
 	return pool
 }
 
