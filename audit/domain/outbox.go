@@ -20,6 +20,7 @@ import (
 // OutboxEvent 是一条待投递的事务性 Outbox 事件。
 type OutboxEvent struct {
 	ID            string
+	Sequence      int64
 	EventType     string
 	AggregateType string
 	AggregateID   string

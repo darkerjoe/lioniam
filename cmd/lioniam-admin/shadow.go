@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	"github.com/darkerjoe/lioniam/application/projection"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
@@ -30,8 +31,13 @@ func shadowHistory(args []string) error {
 	batchSize := fs.Int("batch-size", 100, "projector/current-history page size")
 	asJSON := fs.Bool("json", false, "print JSON report")
 	failOnDiff := fs.Bool("fail-on-diff", true, "return non-zero when differences exist")
+	persist := fs.Bool("persist", false, "use persistent shadow table and checkpoint")
+	resetShadow := fs.Bool("reset-shadow", false, "clear persistent shadow state before running (requires -persist)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *resetShadow && !*persist {
+		return fmt.Errorf("-reset-shadow requires -persist")
 	}
 	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
 		if app.DB == nil {
@@ -41,9 +47,33 @@ func shadowHistory(args []string) error {
 		if err := outboxStore.LoadSnapshot(ctx); err != nil {
 			return err
 		}
-		shadow, err := projection.RunShadowHistory(ctx, outboxStore, *batchSize)
-		if err != nil {
-			return err
+		var (
+			shadow []applicationdomain.EventHistoryRecord
+			err    error
+		)
+		if *persist {
+			shadowStore := applicationinfra.NewShadowHistoryStore(app.DB)
+			checkpoints := applicationinfra.NewShadowCheckpoints(app.DB)
+			if *resetShadow {
+				if err := shadowStore.Clear(ctx); err != nil {
+					return err
+				}
+				if err := checkpoints.Reset(ctx, projection.ShadowHistoryProjectionName); err != nil {
+					return err
+				}
+			}
+			if err := projection.RunPersistentShadowHistory(ctx, outboxStore, shadowStore, checkpoints, *batchSize); err != nil {
+				return err
+			}
+			shadow, err = projection.ReadAllHistory(ctx, shadowStore, *batchSize)
+			if err != nil {
+				return err
+			}
+		} else {
+			shadow, err = projection.RunShadowHistory(ctx, outboxStore, *batchSize)
+			if err != nil {
+				return err
+			}
 		}
 		report, err := projection.CompareShadowHistory(ctx, applicationinfra.NewEventHistoryStore(app.DB), shadow, *batchSize)
 		if err != nil {

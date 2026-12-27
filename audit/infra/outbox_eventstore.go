@@ -63,9 +63,9 @@ func (s *OutboxEventStore) LoadSnapshot(ctx context.Context) error {
 	if s == nil || s.pool == nil {
 		return errors.New("audit outbox event store: pool is missing")
 	}
-	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, event_type, aggregate_type, aggregate_id,
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, sequence, event_type, aggregate_type, aggregate_id,
 		payload, created_at, available_at FROM outbox_events
-		ORDER BY available_at, id`)
+		ORDER BY sequence, id`)
 	if err != nil {
 		return fmt.Errorf("audit outbox event store: load: %w", err)
 	}
@@ -73,7 +73,7 @@ func (s *OutboxEventStore) LoadSnapshot(ctx context.Context) error {
 	events := make([]auditdomain.OutboxEvent, 0)
 	for rows.Next() {
 		var item auditdomain.OutboxEvent
-		if err := rows.Scan(&item.ID, &item.EventType, &item.AggregateType, &item.AggregateID,
+		if err := rows.Scan(&item.ID, &item.Sequence, &item.EventType, &item.AggregateType, &item.AggregateID,
 			&item.Payload, &item.CreatedAt, &item.AvailableAt); err != nil {
 			return fmt.Errorf("audit outbox event store: scan: %w", err)
 		}
@@ -87,21 +87,32 @@ func (s *OutboxEventStore) LoadSnapshot(ctx context.Context) error {
 
 func (s *OutboxEventStore) replace(events []auditdomain.OutboxEvent) error {
 	ordered := append([]auditdomain.OutboxEvent(nil), events...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		left, right := ordered[i], ordered[j]
-		leftTime := left.AvailableAt
-		if leftTime.IsZero() {
-			leftTime = left.CreatedAt
+	stable := len(ordered) > 0
+	for _, item := range ordered {
+		if item.Sequence <= 0 {
+			stable = false
+			break
 		}
-		rightTime := right.AvailableAt
-		if rightTime.IsZero() {
-			rightTime = right.CreatedAt
-		}
-		if leftTime.Equal(rightTime) {
-			return left.ID < right.ID
-		}
-		return leftTime.Before(rightTime)
-	})
+	}
+	if stable {
+		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Sequence < ordered[j].Sequence })
+	} else {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			left, right := ordered[i], ordered[j]
+			leftTime := left.AvailableAt
+			if leftTime.IsZero() {
+				leftTime = left.CreatedAt
+			}
+			rightTime := right.AvailableAt
+			if rightTime.IsZero() {
+				rightTime = right.CreatedAt
+			}
+			if leftTime.Equal(rightTime) {
+				return left.ID < right.ID
+			}
+			return leftTime.Before(rightTime)
+		})
+	}
 	records := make([]event.Record, 0, len(ordered))
 	streams := make(map[string][]event.Record)
 	streamVersions := make(map[string]int64)
@@ -115,8 +126,12 @@ func (s *OutboxEventStore) replace(events []auditdomain.OutboxEvent) error {
 		if occurredAt.IsZero() {
 			occurredAt = time.Now().UTC()
 		}
+		position := int64(index + 1)
+		if stable {
+			position = item.Sequence
+		}
 		record := event.Record{
-			Position: int64(index + 1), Stream: stream, StreamVersion: streamVersions[stream],
+			Position: position, Stream: stream, StreamVersion: streamVersions[stream],
 			Envelope: event.Envelope{
 				ID: item.ID, Type: item.EventType, SchemaVersion: 1,
 				RootID: item.AggregateID, RootType: item.AggregateType, OccurredAt: occurredAt,

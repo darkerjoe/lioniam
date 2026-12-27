@@ -57,20 +57,13 @@ func CompareShadowHistory(ctx context.Context, current CurrentHistoryReader, sha
 	if pageSize <= 0 {
 		pageSize = 500
 	}
-	currentRecords := make(map[string]domain.EventHistoryRecord)
-	offset := 0
-	for {
-		items, total, err := current.ListAll(ctx, pageSize, offset)
-		if err != nil {
-			return ShadowReport{}, err
-		}
-		for _, item := range items {
-			currentRecords[item.EventID] = item
-		}
-		offset += len(items)
-		if len(items) == 0 || int64(offset) >= total {
-			break
-		}
+	currentItems, err := ReadAllHistory(ctx, current, pageSize)
+	if err != nil {
+		return ShadowReport{}, err
+	}
+	currentRecords := make(map[string]domain.EventHistoryRecord, len(currentItems))
+	for _, item := range currentItems {
+		currentRecords[item.EventID] = item
 	}
 	shadowRecords := make(map[string]domain.EventHistoryRecord, len(shadow))
 	for _, item := range shadow {
@@ -97,6 +90,31 @@ func CompareShadowHistory(ctx context.Context, current CurrentHistoryReader, sha
 	sort.Strings(report.Extra)
 	sort.Slice(report.Changed, func(i, j int) bool { return report.Changed[i].EventID < report.Changed[j].EventID })
 	return report, nil
+}
+
+// ReadAllHistory pages a history reader into memory. It is used by shadow
+// comparison and CLI reporting; batch size controls database round trips.
+func ReadAllHistory(ctx context.Context, reader CurrentHistoryReader, pageSize int) ([]domain.EventHistoryRecord, error) {
+	if reader == nil {
+		return nil, fmt.Errorf("shadow compare: history reader is nil")
+	}
+	if pageSize <= 0 {
+		pageSize = 500
+	}
+	result := make([]domain.EventHistoryRecord, 0)
+	offset := 0
+	for {
+		items, total, err := reader.ListAll(ctx, pageSize, offset)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, items...)
+		offset += len(items)
+		if len(items) == 0 || int64(offset) >= total {
+			break
+		}
+	}
+	return result, nil
 }
 
 func compareHistoryRecord(left, right domain.EventHistoryRecord) []string {
