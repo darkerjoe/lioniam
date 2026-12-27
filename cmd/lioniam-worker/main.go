@@ -82,6 +82,11 @@ func run() error {
 	}
 
 	historyMode := cfg.HistoryMode
+	if historyMode != "" && historyMode != config.HistoryModeLegacy {
+		if err := applicationinfra.ValidateShadowHistoryReady(ctx, pool); err != nil {
+			return err
+		}
+	}
 	legacyHistory := historyMode == "" || historyMode == config.HistoryModeLegacy ||
 		historyMode == config.HistoryModeDual || historyMode == config.HistoryModeShadow
 	historyStore := applicationinfra.NewEventHistoryStore(pool)

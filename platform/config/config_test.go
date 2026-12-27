@@ -33,6 +33,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	if cfg.MailBackend != "smtp" || cfg.SMTPHost != "smtp.163.com" || cfg.SMTPPort != 465 || !cfg.SMTPImplicitTLS {
 		t.Fatalf("SMTP config = backend=%q host=%q port=%d implicitTLS=%v", cfg.MailBackend, cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPImplicitTLS)
 	}
+	if cfg.HistoryMode != HistoryModeLiongo {
+		t.Fatalf("default HistoryMode = %q, want %q", cfg.HistoryMode, HistoryModeLiongo)
+	}
 }
 
 func TestLoadReadsOpsAdminSettings(t *testing.T) {

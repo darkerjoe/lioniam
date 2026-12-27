@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/darkerjoe/liongo/ops/admin"
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	"github.com/darkerjoe/lioniam/bootstrap"
 	"github.com/darkerjoe/lioniam/platform/config"
@@ -58,6 +59,11 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	if cfg.HistoryReadsShadow() && app.DB != nil {
+		if err := applicationinfra.ValidateShadowHistoryReady(ctx, app.DB); err != nil {
+			return err
+		}
+	}
 	if app.OAuthSvc == nil || app.Authz == nil {
 		return fmt.Errorf("ops/admin requires OAuth and authorization services")
 	}

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	"github.com/darkerjoe/lioniam/bootstrap"
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/httpserver"
@@ -47,6 +48,11 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	if cfg.HistoryReadsShadow() && app.DB != nil {
+		if err := applicationinfra.ValidateShadowHistoryReady(ctx, app.DB); err != nil {
+			return err
+		}
+	}
 
 	server := httpserver.New(app.Handler, httpserver.Options{
 		Addr:         cfg.HTTPAddr,

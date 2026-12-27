@@ -91,7 +91,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Env:                   getEnv("LIONIAM_ENV", "development"),
 		HTTPAddr:              getEnv("LIONIAM_HTTP_ADDR", ":8080"),
-		HistoryMode:           getEnv("LIONIAM_HISTORY_MODE", HistoryModeLegacy),
+		HistoryMode:           getEnv("LIONIAM_HISTORY_MODE", HistoryModeLiongo),
 		OpsAdminAddr:          getEnv("LIONIAM_OPS_ADMIN_ADDR", ""),
 		OpsAdminTLSCert:       getEnv("LIONIAM_OPS_ADMIN_TLS_CERT", ""),
 		OpsAdminTLSKey:        getEnv("LIONIAM_OPS_ADMIN_TLS_KEY", ""),
