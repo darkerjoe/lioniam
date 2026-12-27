@@ -105,13 +105,13 @@ jobs:
       - name: Coverage baseline gate
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
-          echo "total coverage: ${total}% (legacy floor 30%, target 70%)"
+          echo "total coverage: ${total}% (legacy floor 35%, target 70%)"
           if [ -z "$total" ]; then
             echo "coverage total not found"
             exit 1
           fi
-          if awk "BEGIN {exit !($total < 30)}"; then
-            echo "coverage ${total}% is below legacy floor 30%"
+          if awk "BEGIN {exit !($total < 35)}"; then
+            echo "coverage ${total}% is below legacy floor 35%"
             exit 1
           fi
       - name: Build
