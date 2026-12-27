@@ -285,6 +285,15 @@ func (a *API) AdminApplicationEvents(ctx context.Context, invocation core.Invoca
 		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 	}
 	eventType := strings.TrimSpace(r.URL.Query().Get("event_type"))
+	if a.Queries != nil {
+		result, queryErr := ddquery.DispatchTyped[applicationservice.ListApplicationEventsQuery, applicationservice.ListApplicationEventsResult](ctx, a.Queries, applicationservice.ListApplicationEventsQuery{
+			AppID: appID, EventType: eventType, Limit: size, Offset: (page - 1) * size,
+		})
+		if queryErr != nil {
+			return a.fail(queryErr), nil
+		}
+		return pageReply(result.Items, page, size, result.Total), nil
+	}
 	events, total, err := a.Service.ListApplicationEvents(ctx, appID, eventType, size, (page-1)*size)
 	if err != nil {
 		return a.fail(err), nil

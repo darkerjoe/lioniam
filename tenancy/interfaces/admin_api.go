@@ -201,6 +201,18 @@ func (a *API) AdminMembersCollection(ctx context.Context, invocation core.Invoca
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 		}
+		if a.Queries != nil {
+			if err := a.Authz.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.member.manage"); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[tenancyservice.ListMembersQuery, tenancyservice.ListMembersResult](ctx, a.Queries, tenancyservice.ListMembersQuery{
+				TenantID: tenantID, Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
+		}
 		members, total, err := a.Service.ListMembers(ctx, tenantID, size, (page-1)*size)
 		if err != nil {
 			return a.fail(err), nil

@@ -3,11 +3,13 @@ package infra
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/darkerjoe/lioniam/application/domain"
 	"github.com/darkerjoe/lioniam/platform/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -37,6 +39,25 @@ func (s *EventHistoryStore) Record(ctx context.Context, record domain.EventHisto
 		return fmt.Errorf("domain event history: record: %w", err)
 	}
 	return nil
+}
+
+// FindByID reads one event history record for the ReadDAO Find contract.
+func (s *EventHistoryStore) FindByID(ctx context.Context, eventID string) (domain.EventHistoryRecord, error) {
+	var record domain.EventHistoryRecord
+	var payload []byte
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text, event_type,
+		payload, occurred_at, projected_at FROM domain_event_history WHERE event_id = $1::uuid`, eventID).Scan(
+		&record.EventID, &record.AggregateType, &record.AggregateID, &record.EventType, &payload,
+		&record.OccurredAt, &record.ProjectedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.EventHistoryRecord{}, domain.ErrNotFound
+		}
+		return domain.EventHistoryRecord{}, fmt.Errorf("domain event history: find: %w", err)
+	}
+	record.Payload = json.RawMessage(payload)
+	return record, nil
 }
 
 // List 按聚合分页读取事件历史，可按事件类型过滤，最新事件在前。

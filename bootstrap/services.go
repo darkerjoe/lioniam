@@ -78,6 +78,13 @@ func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQue
 	return applicationservice.NewApplicationQuery(applicationinfra.NewApplicationDAO(applicationinfra.NewApplicationStore(pool)))
 }
 
+func newApplicationEventQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationEventQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return applicationservice.NewApplicationEventQuery(applicationinfra.NewApplicationEventDAO(applicationinfra.NewEventHistoryStore(pool)))
+}
+
 func newApplicationRequestQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationRequestQuery, error) {
 	if pool == nil {
 		return nil, nil
@@ -211,6 +218,16 @@ func newInvitationQuery(pool *pgxpool.Pool) (*tenancyservice.InvitationQuery, er
 		return nil, nil
 	}
 	return tenancyservice.NewInvitationQuery(tenancyinfra.NewInvitationDAO(tenancyinfra.NewInvitationStore(pool)))
+}
+
+func newMemberQuery(pool *pgxpool.Pool) (*tenancyservice.MemberQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return tenancyservice.NewMemberQuery(
+		tenancyinfra.NewMemberDAO(tenancyinfra.NewMembershipStore(pool)),
+		tenancyinfra.NewTenantStore(pool),
+	)
 }
 
 func newTenantQuery(pool *pgxpool.Pool) (*tenancyservice.TenantQuery, error) {

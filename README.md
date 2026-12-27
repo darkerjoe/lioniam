@@ -4,7 +4,7 @@ LionIAM 是平台的统一身份与访问管理服务（IAM），独立部署、
 
 - Go module：`github.com/darkerjoe/lioniam`
 - 框架基线：`github.com/darkerjoe/liongo v0.40.2`（import 不带 `/v8`）
-- DDD 骨架选择性接入：Audit Query/Command 使用 Liongo CQRS，Audit/Tenant/Identity/Application/Authz 查询侧使用 Liongo DTO/ReadDAO（含应用申请、租户邀请、角色、平台管理员、角色绑定、资源授权列表），已接入 Metrics/Trace 中间件；边界和后续计划见 [27-Liongo-DDD选择性接入](C:/doc-workspace/lioniam/27-Liongo-DDD选择性接入.md)
+- DDD 骨架选择性接入：Audit Query/Command 使用 Liongo CQRS，Audit/Tenant/Identity/Application/Authz 查询侧使用 Liongo DTO/ReadDAO（含应用申请/事件历史、租户邀请/成员、角色、平台管理员、角色绑定、资源授权列表），已接入 Metrics/Trace 中间件；边界和后续计划见 [27-Liongo-DDD选择性接入](C:/doc-workspace/lioniam/27-Liongo-DDD选择性接入.md)
 - 项目设计文档（本机权威副本）：`C:\doc-workspace\lioniam`，入口为 `README.md`
 - 管理后台：基于 LionUI v0.1.0（`C:\ws-lionui`）导出的独立项目，依赖其 vendor tarball
 - 认证前端：独立 React/AntD SPA，与管理后台同仓库、独立构建

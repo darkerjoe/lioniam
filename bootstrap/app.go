@@ -232,7 +232,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
-		if applicationQuery != nil && requestQuery != nil {
+		eventQuery, queryErr := newApplicationEventQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
+		if applicationQuery != nil && requestQuery != nil && eventQuery != nil {
 			applicationQueries := query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 			if err := query.RegisterTyped[applicationservice.ListApplicationsQuery, applicationservice.ListApplicationsResult](applicationQueries, "application.applications.list", func(ctx context.Context, q applicationservice.ListApplicationsQuery) (applicationservice.ListApplicationsResult, error) {
 				return applicationQuery.List(ctx, q)
@@ -244,6 +251,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			if err := query.RegisterTyped[applicationservice.ListApplicationRequestsQuery, applicationservice.ListApplicationRequestsResult](applicationQueries, "application.requests.list", func(ctx context.Context, q applicationservice.ListApplicationRequestsQuery) (applicationservice.ListApplicationRequestsResult, error) {
 				return requestQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[applicationservice.ListApplicationEventsQuery, applicationservice.ListApplicationEventsResult](applicationQueries, "application.events.list", func(ctx context.Context, q applicationservice.ListApplicationEventsQuery) (applicationservice.ListApplicationEventsResult, error) {
+				return eventQuery.List(ctx, q)
 			}); err != nil {
 				if pool != nil {
 					pool.Close()
@@ -347,8 +362,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			return nil, queryErr
 		}
+		memberQuery, queryErr := newMemberQuery(pool)
+		if queryErr != nil {
+			if pool != nil {
+				pool.Close()
+			}
+			return nil, queryErr
+		}
 		var tenancyQueries *query.Dispatcher
-		if tenantQuery != nil && invitationQuery != nil {
+		if tenantQuery != nil && invitationQuery != nil && memberQuery != nil {
 			tenancyQueries = query.NewDispatcher(query.MetricsMiddleware(metrics), query.TraceMiddleware(tracer))
 			if err := query.RegisterTyped[tenancyservice.ListTenantsQuery, tenancyservice.ListTenantsResult](tenancyQueries, "tenancy.list", func(ctx context.Context, q tenancyservice.ListTenantsQuery) (tenancyservice.ListTenantsResult, error) {
 				return tenantQuery.List(ctx, q)
@@ -360,6 +382,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			}
 			if err := query.RegisterTyped[tenancyservice.ListInvitationsQuery, tenancyservice.ListInvitationsResult](tenancyQueries, "tenancy.invitations.list", func(ctx context.Context, q tenancyservice.ListInvitationsQuery) (tenancyservice.ListInvitationsResult, error) {
 				return invitationQuery.List(ctx, q)
+			}); err != nil {
+				if pool != nil {
+					pool.Close()
+				}
+				return nil, err
+			}
+			if err := query.RegisterTyped[tenancyservice.ListMembersQuery, tenancyservice.ListMembersResult](tenancyQueries, "tenancy.members.list", func(ctx context.Context, q tenancyservice.ListMembersQuery) (tenancyservice.ListMembersResult, error) {
+				return memberQuery.List(ctx, q)
 			}); err != nil {
 				if pool != nil {
 					pool.Close()
