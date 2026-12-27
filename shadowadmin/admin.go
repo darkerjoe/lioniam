@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/darkerjoe/liongo/core"
 	"github.com/darkerjoe/liongo/ops/admin"
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	"github.com/darkerjoe/lioniam/application/projection"
@@ -44,7 +45,7 @@ type Service struct {
 }
 
 // NewService builds a shadow admin service backed by the given database.
-func NewService(db *pgxpool.Pool) *Service {
+func NewService(db *pgxpool.Pool, metrics ...core.Metrics) *Service {
 	service := &Service{DB: db}
 	if db != nil {
 		service.runner = shadowservice.NewService(
@@ -52,6 +53,7 @@ func NewService(db *pgxpool.Pool) *Service {
 			applicationinfra.NewEventHistoryStore(db),
 			applicationinfra.NewShadowHistoryStore(db),
 			applicationinfra.NewShadowCheckpoints(db),
+			metrics...,
 		)
 	}
 	return service

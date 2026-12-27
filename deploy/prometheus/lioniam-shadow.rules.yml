@@ -1,0 +1,47 @@
+groups:
+  - name: lioniam-shadow
+    rules:
+      - alert: LionIAMShadowHistoryDiff
+        expr: increase(lioniam_shadow_compare_differences_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shadow history differs from production history
+          description: LionIAM shadow comparison reported missing, extra, or changed events.
+
+      - alert: LionIAMShadowCompareErrors
+        expr: increase(lioniam_shadow_compare_errors_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shadow history comparison failed
+          description: LionIAM could not complete a shadow history comparison.
+
+      - alert: LionIAMShadowMissingEvents
+        expr: max(lioniam_shadow_missing_events) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shadow history is missing production events
+          description: LionIAM shadow projection has events that are absent from production history.
+
+      - alert: LionIAMOpsAdminFailures
+        expr: increase(lioniam_ops_admin_action_failures_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: LionIAM ops/admin action failed
+          description: An authenticated LionIAM ops/admin action recorded an audit failure.
+
+      - alert: LionIAMOpsAdminHTTPFailures
+        expr: increase(lioniam_http_request_failures_total{service="ops-admin"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: LionIAM ops/admin HTTP request failed
+          description: ops/admin returned a 4xx/5xx response.

@@ -39,6 +39,7 @@ type OutboxEventStore struct {
 	mu      sync.RWMutex
 	records []event.Record
 	streams map[string][]event.Record
+	loaded  bool
 }
 
 var _ eventstore.Store = (*OutboxEventStore)(nil)
@@ -60,7 +61,16 @@ func NewOutboxEventStoreFromEvents(events []auditdomain.OutboxEvent) (*OutboxEve
 // LoadSnapshot refreshes the adapter from outbox_events. The ordering follows
 // the worker claim order (available_at, id), not the insert order.
 func (s *OutboxEventStore) LoadSnapshot(ctx context.Context) error {
-	if s == nil || s.pool == nil {
+	if s == nil {
+		return errors.New("audit outbox event store: store is missing")
+	}
+	if s.pool == nil {
+		s.mu.RLock()
+		loaded := s.loaded
+		s.mu.RUnlock()
+		if loaded {
+			return nil
+		}
 		return errors.New("audit outbox event store: pool is missing")
 	}
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT id::text, sequence, event_type, aggregate_type, aggregate_id,
@@ -147,6 +157,7 @@ func (s *OutboxEventStore) replace(events []auditdomain.OutboxEvent) error {
 	s.mu.Lock()
 	s.records = records
 	s.streams = streams
+	s.loaded = true
 	s.mu.Unlock()
 	return nil
 }

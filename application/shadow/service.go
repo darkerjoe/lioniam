@@ -14,7 +14,10 @@ package shadow
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"time"
 
+	"github.com/darkerjoe/liongo/core"
 	"github.com/darkerjoe/liongo/ddd/infrastructure/eventstore"
 	liongoprojection "github.com/darkerjoe/liongo/ddd/infrastructure/projection"
 	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
@@ -47,13 +50,46 @@ type Service struct {
 	Current     appprojection.CurrentHistoryReader
 	Shadow      ShadowStore
 	Checkpoints liongoprojection.CheckpointStore
+	Metrics     core.Metrics
 }
 
-func NewService(outbox OutboxSource, current appprojection.CurrentHistoryReader, shadow ShadowStore, checkpoints liongoprojection.CheckpointStore) *Service {
-	return &Service{Outbox: outbox, Current: current, Shadow: shadow, Checkpoints: checkpoints}
+func NewService(outbox OutboxSource, current appprojection.CurrentHistoryReader, shadow ShadowStore, checkpoints liongoprojection.CheckpointStore, metrics ...core.Metrics) *Service {
+	service := &Service{Outbox: outbox, Current: current, Shadow: shadow, Checkpoints: checkpoints}
+	if len(metrics) > 0 {
+		service.Metrics = metrics[0]
+	}
+	return service
 }
 
 func (s *Service) Run(ctx context.Context, options Options) (appprojection.ShadowReport, error) {
+	started := time.Now()
+	report, err := s.run(ctx, options)
+	if s != nil && s.Metrics != nil {
+		result := "ok"
+		if err != nil {
+			result = "error"
+		}
+		tags := map[string]string{
+			"persistent": strconv.FormatBool(options.Persist), "result": result,
+		}
+		s.Metrics.Counter("lioniam_shadow_compare_runs_total", 1, tags)
+		s.Metrics.Histogram("lioniam_shadow_compare_duration_seconds", time.Since(started).Seconds(), tags)
+		if err != nil {
+			s.Metrics.Counter("lioniam_shadow_compare_errors_total", 1, tags)
+		} else {
+			gaugeTags := map[string]string{"persistent": strconv.FormatBool(options.Persist)}
+			s.Metrics.Gauge("lioniam_shadow_missing_events", float64(len(report.Missing)), gaugeTags)
+			s.Metrics.Gauge("lioniam_shadow_extra_events", float64(len(report.Extra)), gaugeTags)
+			s.Metrics.Gauge("lioniam_shadow_changed_events", float64(len(report.Changed)), gaugeTags)
+			if report.HasDiff() {
+				s.Metrics.Counter("lioniam_shadow_compare_differences_total", 1, gaugeTags)
+			}
+		}
+	}
+	return report, err
+}
+
+func (s *Service) run(ctx context.Context, options Options) (appprojection.ShadowReport, error) {
 	if s == nil || s.Outbox == nil || s.Current == nil {
 		return appprojection.ShadowReport{}, fmt.Errorf("shadow service: outbox and current history are required")
 	}

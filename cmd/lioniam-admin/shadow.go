@@ -47,6 +47,7 @@ func shadowHistory(args []string) error {
 			applicationinfra.NewEventHistoryStore(app.DB),
 			applicationinfra.NewShadowHistoryStore(app.DB),
 			applicationinfra.NewShadowCheckpoints(app.DB),
+			app.Metrics,
 		)
 		report, err := service.Run(ctx, shadowservice.Options{
 			BatchSize: *batchSize, Persist: *persist, ResetShadow: *resetShadow,

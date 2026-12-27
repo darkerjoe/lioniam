@@ -26,6 +26,7 @@ import (
 	"github.com/darkerjoe/lioniam/platform/config"
 	"github.com/darkerjoe/lioniam/platform/httpserver"
 	"github.com/darkerjoe/lioniam/platform/logging"
+	platformobservability "github.com/darkerjoe/lioniam/platform/observability"
 	"github.com/darkerjoe/lioniam/projectionadmin"
 	"github.com/darkerjoe/lioniam/shadowadmin"
 )
@@ -60,13 +61,19 @@ func run() error {
 	if app.OAuthSvc == nil || app.Authz == nil {
 		return fmt.Errorf("ops/admin requires OAuth and authorization services")
 	}
-	handler, err := shadowadmin.NewHandler(shadowadmin.NewService(app.DB), admin.HandlerOptions{
+	handler, err := shadowadmin.NewHandler(shadowadmin.NewService(app.DB, app.Metrics), admin.HandlerOptions{
 		Authorizer: projectionadmin.NewAuthorizer(app.OAuthSvc, app.Authz),
-		Auditor:    projectionadmin.NewAuditor(auditinfra.NewAuditStore(app.DB)),
+		Auditor: &platformobservability.AdminAuditor{
+			Next: projectionadmin.NewAuditor(auditinfra.NewAuditStore(app.DB)), Metrics: app.Metrics,
+		},
+		Metrics: app.Metrics.Handler(),
 	})
 	if err != nil {
 		return err
 	}
+	handler = httpserver.Instrument(handler, httpserver.InstrumentOptions{
+		Logger: logger, Metrics: app.Metrics, Service: "ops-admin",
+	})
 	server := httpserver.New(handler, httpserver.Options{
 		Addr: cfg.OpsAdminAddr, TLSCertFile: cfg.OpsAdminTLSCert, TLSKeyFile: cfg.OpsAdminTLSKey,
 		AllowedCIDRs: cfg.OpsAdminAllowedCIDRs, ReadTimeout: 15 * time.Second,
