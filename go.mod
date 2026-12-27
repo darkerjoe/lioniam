@@ -1,6 +1,6 @@
 module github.com/darkerjoe/lioniam
 
-go 1.26.12
+go 1.26.0
 
 require (
 	github.com/darkerjoe/liongo v0.40.2
