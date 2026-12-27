@@ -98,8 +98,18 @@ jobs:
         env:
           LIONIAM_TEST_DB_DSN: postgres://lioniam:lioniam@127.0.0.1:5432/lioniam_test?sslmode=disable
         run: go test -race ./... -coverprofile=coverage.out -covermode=atomic
-      - name: Coverage summary
-        run: go tool cover -func=coverage.out | tail -1
+      - name: Coverage baseline gate
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
+          echo "total coverage: ${total}% (legacy floor 20%, target 70%)"
+          if [ -z "$total" ]; then
+            echo "coverage total not found"
+            exit 1
+          fi
+          if awk "BEGIN {exit !($total < 20)}"; then
+            echo "coverage ${total}% is below legacy floor 20%"
+            exit 1
+          fi
       - name: Build
         run: go build ./...
       - name: Install security scanners
