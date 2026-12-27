@@ -60,6 +60,45 @@ func (s *EventHistoryStore) FindByID(ctx context.Context, eventID string) (domai
 	return record, nil
 }
 
+// ListAll reads all projected history in pages for shadow comparison.
+func (s *EventHistoryStore) ListAll(ctx context.Context, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 5000 {
+		limit = 5000
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var total int64
+	if err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT COUNT(*) FROM domain_event_history`).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("domain event history: count all: %w", err)
+	}
+	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT event_id::text, aggregate_type, aggregate_id::text,
+		event_type, payload, occurred_at, projected_at FROM domain_event_history
+		ORDER BY occurred_at, event_id LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("domain event history: list all: %w", err)
+	}
+	defer rows.Close()
+	records := make([]domain.EventHistoryRecord, 0, limit)
+	for rows.Next() {
+		var record domain.EventHistoryRecord
+		var payload []byte
+		if err := rows.Scan(&record.EventID, &record.AggregateType, &record.AggregateID, &record.EventType,
+			&payload, &record.OccurredAt, &record.ProjectedAt); err != nil {
+			return nil, 0, fmt.Errorf("domain event history: scan all: %w", err)
+		}
+		record.Payload = json.RawMessage(payload)
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("domain event history: rows all: %w", err)
+	}
+	return records, total, nil
+}
+
 // List 按聚合分页读取事件历史，可按事件类型过滤，最新事件在前。
 func (s *EventHistoryStore) List(ctx context.Context, aggregateType, aggregateID, eventType string, limit, offset int) ([]domain.EventHistoryRecord, int64, error) {
 	if limit <= 0 {

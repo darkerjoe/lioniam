@@ -108,9 +108,9 @@ func (s *OutboxEventStore) replace(events []auditdomain.OutboxEvent) error {
 	for index, item := range ordered {
 		stream := event.StreamName(item.AggregateType, item.AggregateID)
 		streamVersions[stream]++
-		occurredAt := item.CreatedAt
+		occurredAt := item.AvailableAt
 		if occurredAt.IsZero() {
-			occurredAt = item.AvailableAt
+			occurredAt = item.CreatedAt
 		}
 		if occurredAt.IsZero() {
 			occurredAt = time.Now().UTC()
