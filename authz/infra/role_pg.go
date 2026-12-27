@@ -380,6 +380,23 @@ func (s *RoleStore) CreateBinding(ctx context.Context, binding domain.RoleBindin
 	return bumpRevision(ctx, s.pool, binding.TenantID, binding.CreatedAt)
 }
 
+// FindBindingByID loads one role binding for the read-side DAO.
+func (s *RoleStore) FindBindingByID(ctx context.Context, bindingID string) (domain.RoleBinding, error) {
+	var binding domain.RoleBinding
+	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT id::text, tenant_id::text, subject_type, subject_id::text, role_id::text,
+		COALESCE(granted_by_user_id::text, ''), created_at FROM role_bindings WHERE id = $1::uuid`, bindingID).Scan(
+		&binding.ID, &binding.TenantID, &binding.SubjectType, &binding.SubjectID, &binding.RoleID,
+		&binding.GrantedByUserID, &binding.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.RoleBinding{}, domain.ErrNotFound
+		}
+		return domain.RoleBinding{}, fmt.Errorf("authz role: find binding: %w", err)
+	}
+	return binding, nil
+}
+
 func (s *RoleStore) DeleteBinding(ctx context.Context, tenantID, bindingID string, now time.Time) error {
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `DELETE FROM role_bindings WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantID, bindingID)
 	if err != nil {

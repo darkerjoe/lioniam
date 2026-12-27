@@ -57,6 +57,13 @@ func newPlatformAdminQuery(pool *pgxpool.Pool) (*authzservice.PlatformAdminQuery
 	return authzservice.NewPlatformAdminQuery(authzinfra.NewPlatformAdminDAO(authzinfra.NewPlatformAdminStore(pool)))
 }
 
+func newRoleBindingQuery(pool *pgxpool.Pool) (*authzservice.RoleBindingQuery, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return authzservice.NewRoleBindingQuery(authzinfra.NewRoleBindingDAO(authzinfra.NewRoleStore(pool)))
+}
+
 func newApplicationQuery(pool *pgxpool.Pool) (*applicationservice.ApplicationQuery, error) {
 	if pool == nil {
 		return nil, nil

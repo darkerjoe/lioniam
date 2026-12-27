@@ -315,6 +315,19 @@ func (a *API) AdminBindingsCollection(ctx context.Context, invocation core.Invoc
 		if err != nil {
 			return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
 		}
+		if a.Queries != nil {
+			if err := a.Service.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.role.manage"); err != nil {
+				return a.fail(err), nil
+			}
+			result, queryErr := ddquery.DispatchTyped[authzservice.ListRoleBindingsQuery, authzservice.ListRoleBindingsResult](ctx, a.Queries, authzservice.ListRoleBindingsQuery{
+				TenantID: tenantID, SubjectID: strings.TrimSpace(r.URL.Query().Get("subject_id")),
+				RoleID: strings.TrimSpace(r.URL.Query().Get("role_id")), Limit: size, Offset: (page - 1) * size,
+			})
+			if queryErr != nil {
+				return a.fail(queryErr), nil
+			}
+			return pageReply(result.Items, page, size, result.Total), nil
+		}
 		bindings, total, err := a.Service.ListBindings(ctx, access.SubjectID, tenantID,
 			strings.TrimSpace(r.URL.Query().Get("subject_id")),
 			strings.TrimSpace(r.URL.Query().Get("role_id")), size, (page-1)*size)
