@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.26.x'
           cache: true
       - name: Use local framework module
         run: go mod edit -replace github.com/darkerjoe/liongo=./framework
