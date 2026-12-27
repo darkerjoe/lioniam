@@ -37,6 +37,24 @@ groups:
           summary: LionIAM ops/admin action failed
           description: An authenticated LionIAM ops/admin action recorded an audit failure.
 
+      - alert: LionIAMHistoryProjectorLag
+        expr: lioniam_history_shadow_checkpoint_lag > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: LionIAM shadow projector is lagging
+          description: The shadow checkpoint is more than 100 outbox sequences behind the latest event.
+
+      - alert: LionIAMHistoryBackfillLag
+        expr: lioniam_history_shadow_events < lioniam_history_legacy_events
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: LionIAM shadow history has fewer events than legacy history
+          description: The shadow read model may be missing backfilled or newly projected history.
+
       - alert: LionIAMOpsAdminHTTPFailures
         expr: increase(lioniam_http_request_failures_total{service="ops-admin"}[10m]) > 0
         for: 1m

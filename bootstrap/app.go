@@ -21,7 +21,9 @@ import (
 	"github.com/darkerjoe/liongo/ddd/application/command"
 	"github.com/darkerjoe/liongo/ddd/application/query"
 	ddservice "github.com/darkerjoe/liongo/ddd/application/service"
+	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
 	applicationinterfaces "github.com/darkerjoe/lioniam/application/interfaces"
+	applicationprojection "github.com/darkerjoe/lioniam/application/projection"
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
 	auditinterfaces "github.com/darkerjoe/lioniam/audit/interfaces"
@@ -151,6 +153,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	metrics := liongo.NewMetricsRegistry()
 	metrics.RegisterCollector(auditinfra.NewOutboxCollector(auditinfra.NewOutboxStore(pool), logger))
+	if cfg.HistoryMode != "" && cfg.HistoryMode != config.HistoryModeLegacy {
+		metrics.RegisterCollector(applicationinfra.NewHistoryCollector(pool,
+			applicationprojection.ShadowHistoryProjectionName, logger))
+	}
 	if runtimeAPI != nil {
 		roleQuery, queryErr := newRoleQuery(pool)
 		if queryErr != nil {
