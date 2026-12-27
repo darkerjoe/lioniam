@@ -108,8 +108,13 @@ func run() error {
 		}
 		return total, nil
 	}
+	outboxRepository := auditinfra.NewOutboxStore(pool)
+	var workerRepository auditdomain.OutboxRepository = outboxRepository
+	if historyMode != "" && historyMode != config.HistoryModeLegacy {
+		workerRepository = auditinfra.NewCheckpointOutboxRepository(outboxRepository, applicationprojection.ShadowHistoryProjectionName)
+	}
 	worker := &auditservice.Worker{
-		Repository:       auditinfra.NewOutboxStore(pool),
+		Repository:       workerRepository,
 		Logger:           logger,
 		Interval:         2 * time.Second,
 		BatchSize:        20,
