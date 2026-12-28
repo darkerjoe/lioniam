@@ -16,6 +16,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
+	platformcrypto "github.com/darkerjoe/lioniam/platform/crypto"
 )
 
 func TestOAuthHandlerConstructorAndRequestHelpers(t *testing.T) {
@@ -47,5 +50,35 @@ func TestOAuthHandlerConstructorAndRequestHelpers(t *testing.T) {
 	if len(cookies) != 1 || cookies[0].Name != "lioniam_session" || cookies[0].Value != "" ||
 		!cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].MaxAge != -1 {
 		t.Fatalf("clear cookie = %+v", cookies)
+	}
+}
+
+func TestOAuthProtocolValidationBranches(t *testing.T) {
+	handler := &Handler{Service: &oauthservice.OAuthService{}}
+	form := "application/x-www-form-urlencoded"
+	for _, path := range []string{"/oauth2/token", "/oauth2/introspect", "/oauth2/revoke", "/oauth2/logout"} {
+		recorder := serveHandler(handler, http.MethodPost, path, form, "%zz", nil)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s invalid form status = %d, body=%s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+	for _, path := range []string{"/oauth2/introspect", "/oauth2/revoke"} {
+		recorder := serveHandler(handler, http.MethodPost, path, form, "", map[string]string{
+			"Authorization": "Basic " + basicAuth("", "secret"),
+		})
+		if recorder.Code != http.StatusUnauthorized || recorder.Header().Get("WWW-Authenticate") != `Basic realm="lioniam"` {
+			t.Fatalf("%s empty basic client status=%d challenge=%q body=%s", path, recorder.Code,
+				recorder.Header().Get("WWW-Authenticate"), recorder.Body.String())
+		}
+		recorder = serveHandler(handler, http.MethodPost, path, form, "client_id=other",
+			map[string]string{"Authorization": "Basic " + basicAuth("client", "secret")})
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s multiple client auth status=%d body=%s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+	invalidKeyHandler := &Handler{Keys: &handlerKeyProvider{keys: []platformcrypto.SigningKey{{KID: "invalid", Algorithm: "ES256"}}}}
+	recorder := serveHandler(invalidKeyHandler, http.MethodGet, "/oauth2/jwks", "", "", nil)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("jwks invalid key status = %d, body=%s", recorder.Code, recorder.Body.String())
 	}
 }
