@@ -32,9 +32,13 @@ func (fakeTx) WithTx(ctx context.Context, fn func(context.Context) error) error 
 
 type fakeOutbox struct {
 	events []auditdomain.OutboxEvent
+	err    error
 }
 
 func (f *fakeOutbox) Enqueue(_ context.Context, event auditdomain.OutboxEvent) error {
+	if f.err != nil {
+		return f.err
+	}
 	f.events = append(f.events, event)
 	return nil
 }
@@ -54,9 +58,19 @@ func (f *fakeOutbox) lastEmail() auditdomain.EmailSendPayload {
 type fakeUsers struct {
 	byID    map[string]domain.User
 	byEmail map[string]string
+
+	findIDErr          error
+	findEmailErr       error
+	createErr          error
+	updateErr          error
+	updateLastLoginErr error
+	listErr            error
 }
 
 func (f *fakeUsers) FindByID(_ context.Context, id string) (domain.User, error) {
+	if f.findIDErr != nil {
+		return domain.User{}, f.findIDErr
+	}
 	user, ok := f.byID[id]
 	if !ok {
 		return domain.User{}, domain.ErrNotFound
@@ -65,6 +79,9 @@ func (f *fakeUsers) FindByID(_ context.Context, id string) (domain.User, error) 
 }
 
 func (f *fakeUsers) FindByEmail(_ context.Context, email string) (domain.User, error) {
+	if f.findEmailErr != nil {
+		return domain.User{}, f.findEmailErr
+	}
 	id, ok := f.byEmail[email]
 	if !ok {
 		return domain.User{}, domain.ErrNotFound
@@ -73,17 +90,26 @@ func (f *fakeUsers) FindByEmail(_ context.Context, email string) (domain.User, e
 }
 
 func (f *fakeUsers) Create(_ context.Context, user domain.User) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.byID[user.ID()] = user
 	f.byEmail[user.Email()] = user.ID()
 	return nil
 }
 
 func (f *fakeUsers) Update(_ context.Context, user domain.User) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
 	f.byID[user.ID()] = user
 	return nil
 }
 
 func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) error {
+	if f.updateLastLoginErr != nil {
+		return f.updateLastLoginErr
+	}
 	user := f.byID[id]
 	updated, err := user.RecordLogin(at)
 	if err != nil {
@@ -94,6 +120,9 @@ func (f *fakeUsers) UpdateLastLogin(_ context.Context, id string, at time.Time) 
 }
 
 func (f *fakeUsers) List(_ context.Context, _, _ string, _, _ int) ([]domain.User, int64, error) {
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
 	result := make([]domain.User, 0, len(f.byID))
 	for _, user := range f.byID {
 		result = append(result, user)
@@ -102,10 +131,15 @@ func (f *fakeUsers) List(_ context.Context, _, _ string, _, _ int) ([]domain.Use
 }
 
 type fakeCredentials struct {
-	byUser map[string]domain.Credential
+	byUser    map[string]domain.Credential
+	findErr   error
+	upsertErr error
 }
 
 func (f *fakeCredentials) FindByUserID(_ context.Context, userID, credentialType string) (domain.Credential, error) {
+	if f.findErr != nil {
+		return domain.Credential{}, f.findErr
+	}
 	credential, ok := f.byUser[userID]
 	if !ok || credential.Type != credentialType {
 		return domain.Credential{}, domain.ErrNotFound
@@ -114,6 +148,9 @@ func (f *fakeCredentials) FindByUserID(_ context.Context, userID, credentialType
 }
 
 func (f *fakeCredentials) Upsert(_ context.Context, credential domain.Credential) error {
+	if f.upsertErr != nil {
+		return f.upsertErr
+	}
 	f.byUser[credential.UserID] = credential
 	return nil
 }
@@ -121,15 +158,27 @@ func (f *fakeCredentials) Upsert(_ context.Context, credential domain.Credential
 type fakeSessions struct {
 	byHash map[string]domain.Session
 	byID   map[string]domain.Session
+
+	createErr       error
+	findErr         error
+	touchErr        error
+	revokeErr       error
+	revokeByUserErr error
 }
 
 func (f *fakeSessions) Create(_ context.Context, session domain.Session) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.byHash[session.TokenHash] = session
 	f.byID[session.ID] = session
 	return nil
 }
 
 func (f *fakeSessions) FindActiveByTokenHash(_ context.Context, tokenHash string, now time.Time) (domain.Session, error) {
+	if f.findErr != nil {
+		return domain.Session{}, f.findErr
+	}
 	session, ok := f.byHash[tokenHash]
 	if !ok || session.RevokedAt != nil || !session.IdleExpiresAt.After(now) || !session.AbsoluteExpiresAt.After(now) {
 		return domain.Session{}, domain.ErrNotFound
@@ -138,6 +187,9 @@ func (f *fakeSessions) FindActiveByTokenHash(_ context.Context, tokenHash string
 }
 
 func (f *fakeSessions) Touch(_ context.Context, id string, lastSeen, idleExpiresAt time.Time) error {
+	if f.touchErr != nil {
+		return f.touchErr
+	}
 	session := f.byID[id]
 	session.LastSeenAt = lastSeen
 	session.IdleExpiresAt = idleExpiresAt
@@ -147,6 +199,9 @@ func (f *fakeSessions) Touch(_ context.Context, id string, lastSeen, idleExpires
 }
 
 func (f *fakeSessions) Revoke(_ context.Context, id, reason string, at time.Time) error {
+	if f.revokeErr != nil {
+		return f.revokeErr
+	}
 	session := f.byID[id]
 	session.RevokedAt = &at
 	session.RevokeReason = reason
@@ -156,6 +211,9 @@ func (f *fakeSessions) Revoke(_ context.Context, id, reason string, at time.Time
 }
 
 func (f *fakeSessions) RevokeByUserID(_ context.Context, userID, reason string, at time.Time) error {
+	if f.revokeByUserErr != nil {
+		return f.revokeByUserErr
+	}
 	for _, session := range f.byID {
 		if session.UserID == userID && session.RevokedAt == nil {
 			session.RevokedAt = &at
@@ -168,15 +226,24 @@ func (f *fakeSessions) RevokeByUserID(_ context.Context, userID, reason string, 
 }
 
 type fakeTokens struct {
-	byHash map[string]domain.OneTimeToken
+	byHash        map[string]domain.OneTimeToken
+	createErr     error
+	consumeErr    error
+	invalidateErr error
 }
 
 func (f *fakeTokens) Create(_ context.Context, token domain.OneTimeToken) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.byHash[token.TokenHash] = token
 	return nil
 }
 
 func (f *fakeTokens) Consume(_ context.Context, tokenHash string, purpose domain.TokenPurpose, now time.Time) (domain.OneTimeToken, error) {
+	if f.consumeErr != nil {
+		return domain.OneTimeToken{}, f.consumeErr
+	}
 	token, ok := f.byHash[tokenHash]
 	if !ok || token.Purpose != purpose || token.ConsumedAt != nil || !token.ExpiresAt.After(now) {
 		return domain.OneTimeToken{}, domain.ErrNotFound
@@ -187,6 +254,9 @@ func (f *fakeTokens) Consume(_ context.Context, tokenHash string, purpose domain
 }
 
 func (f *fakeTokens) InvalidateBySubject(_ context.Context, subjectType domain.TokenSubjectType, subjectID string, purpose domain.TokenPurpose, now time.Time) error {
+	if f.invalidateErr != nil {
+		return f.invalidateErr
+	}
 	for hash, token := range f.byHash {
 		if token.SubjectType == subjectType && token.SubjectID == subjectID && token.Purpose == purpose && token.ConsumedAt == nil {
 			token.ConsumedAt = &now
@@ -198,14 +268,27 @@ func (f *fakeTokens) InvalidateBySubject(_ context.Context, subjectType domain.T
 
 type fakeRegistrations struct {
 	byID map[string]domain.RegistrationRequest
+
+	createErr  error
+	findErr    error
+	updateErr  error
+	listErr    error
+	latestErr  error
+	pendingErr error
 }
 
 func (f *fakeRegistrations) Create(_ context.Context, request domain.RegistrationRequest) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.byID[request.ID] = request
 	return nil
 }
 
 func (f *fakeRegistrations) FindByID(_ context.Context, id string) (domain.RegistrationRequest, error) {
+	if f.findErr != nil {
+		return domain.RegistrationRequest{}, f.findErr
+	}
 	request, ok := f.byID[id]
 	if !ok {
 		return domain.RegistrationRequest{}, domain.ErrNotFound
@@ -214,6 +297,9 @@ func (f *fakeRegistrations) FindByID(_ context.Context, id string) (domain.Regis
 }
 
 func (f *fakeRegistrations) FindLatestOpenByEmail(_ context.Context, email string) (domain.RegistrationRequest, error) {
+	if f.latestErr != nil {
+		return domain.RegistrationRequest{}, f.latestErr
+	}
 	for _, request := range f.byID {
 		if request.Email == email && (request.Status == domain.RegistrationPendingEmailVerification ||
 			request.Status == domain.RegistrationPendingReview || request.Status == domain.RegistrationApprovedPendingActivation) {
@@ -224,6 +310,9 @@ func (f *fakeRegistrations) FindLatestOpenByEmail(_ context.Context, email strin
 }
 
 func (f *fakeRegistrations) FindPendingReviewByEmail(_ context.Context, email string) (domain.RegistrationRequest, error) {
+	if f.pendingErr != nil {
+		return domain.RegistrationRequest{}, f.pendingErr
+	}
 	for _, request := range f.byID {
 		if request.Email == email && request.Status == domain.RegistrationPendingReview {
 			return request, nil
@@ -233,11 +322,17 @@ func (f *fakeRegistrations) FindPendingReviewByEmail(_ context.Context, email st
 }
 
 func (f *fakeRegistrations) Update(_ context.Context, request domain.RegistrationRequest) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
 	f.byID[request.ID] = request
 	return nil
 }
 
 func (f *fakeRegistrations) List(_ context.Context, _, _ string, _, _ int) ([]domain.RegistrationRequest, int64, error) {
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
 	result := make([]domain.RegistrationRequest, 0, len(f.byID))
 	for _, request := range f.byID {
 		result = append(result, request)
@@ -248,13 +343,23 @@ func (f *fakeRegistrations) List(_ context.Context, _, _ string, _, _ int) ([]do
 type fakeThrottle struct {
 	failures map[string]int
 	blocked  map[string]bool
+
+	blockedErr error
+	recordErr  error
+	resetErr   error
 }
 
 func (f *fakeThrottle) Blocked(_ context.Context, key string, _ time.Time) (bool, error) {
+	if f.blockedErr != nil {
+		return false, f.blockedErr
+	}
 	return f.blocked[key], nil
 }
 
 func (f *fakeThrottle) RecordFailure(_ context.Context, key string, _ time.Time, _ time.Duration, maxFailures int) (bool, error) {
+	if f.recordErr != nil {
+		return false, f.recordErr
+	}
 	f.failures[key]++
 	if f.failures[key] >= maxFailures {
 		f.blocked[key] = true
@@ -264,6 +369,9 @@ func (f *fakeThrottle) RecordFailure(_ context.Context, key string, _ time.Time,
 }
 
 func (f *fakeThrottle) Reset(_ context.Context, key string) error {
+	if f.resetErr != nil {
+		return f.resetErr
+	}
 	delete(f.failures, key)
 	delete(f.blocked, key)
 	return nil
@@ -362,9 +470,14 @@ func TestRegistrationToLoginFlow(t *testing.T) {
 type fakeInvitationService struct {
 	invitation     tenancydomain.Invitation
 	acceptedUserID string
+	findErr        error
+	acceptErr      error
 }
 
 func (f *fakeInvitationService) FindPendingByTokenHash(_ context.Context, tokenHash string, now time.Time) (tenancydomain.Invitation, error) {
+	if f.findErr != nil {
+		return tenancydomain.Invitation{}, f.findErr
+	}
 	if tokenHash != crypto.HashToken("invitation-token") || f.invitation.Status != tenancydomain.InvitationPending || !f.invitation.ExpiresAt.After(now) {
 		return tenancydomain.Invitation{}, tenancydomain.ErrNotFound
 	}
@@ -372,6 +485,9 @@ func (f *fakeInvitationService) FindPendingByTokenHash(_ context.Context, tokenH
 }
 
 func (f *fakeInvitationService) AcceptInvitation(_ context.Context, invitation tenancydomain.Invitation, userID string, now time.Time) error {
+	if f.acceptErr != nil {
+		return f.acceptErr
+	}
 	if invitation.ID != f.invitation.ID {
 		return tenancydomain.ErrNotFound
 	}
@@ -424,9 +540,13 @@ func TestActivateWithInvitationToken(t *testing.T) {
 
 type fakeAudit struct {
 	events []auditdomain.AuditEvent
+	err    error
 }
 
 func (f *fakeAudit) Record(_ context.Context, event auditdomain.AuditEvent) error {
+	if f.err != nil {
+		return f.err
+	}
 	f.events = append(f.events, event)
 	return nil
 }
