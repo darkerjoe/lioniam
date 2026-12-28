@@ -114,6 +114,29 @@ jobs:
             echo "coverage ${total}% is below legacy floor 35%"
             exit 1
           fi
+      - name: Coverage uncovered package report
+        run: |
+          python3 - <<'PY'
+          from collections import defaultdict
+          blocks = {}
+          for line in open("coverage.out", encoding="utf-8"):
+              if line.startswith("mode:"):
+                  continue
+              location, statements, count = line.split()
+              if location in blocks:
+                  blocks[location][1] += int(count)
+              else:
+                  blocks[location] = [int(statements), int(count)]
+          by_package = defaultdict(lambda: [0, 0])
+          for location, (statements, count) in blocks.items():
+              package = location.split(":", 1)[0].replace("github.com/darkerjoe/lioniam/", "")
+              by_package[package][0] += statements
+              if count > 0:
+                  by_package[package][1] += statements
+          rows = sorted(by_package.items(), key=lambda item: item[1][0] - item[1][1], reverse=True)
+          for package, (total, covered) in rows[:30]:
+              print(f"uncovered {total - covered}/{total} ({covered * 100 / total:.1f}% covered) {package}")
+          PY
       - name: Build
         run: go build ./...
       - name: Install security scanners
