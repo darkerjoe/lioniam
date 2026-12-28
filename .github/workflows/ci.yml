@@ -137,7 +137,7 @@ jobs:
           for package, (total, covered) in rows[:30]:
               print(f"uncovered {total - covered}/{total} ({covered * 100 / total:.1f}% covered) {package}")
           PY
-      - name: Security path coverage report
+      - name: Security path coverage gate
         run: |
           python3 - <<'PY'
           from collections import defaultdict
@@ -163,9 +163,15 @@ jobs:
                       totals[category][0] += statements
                       if count > 0:
                           totals[category][1] += statements
+          failed = False
           for category in ("permission", "audit", "security"):
               total, covered = totals[category]
-              print(f"{category} coverage: {covered}/{total} = {covered * 100 / total:.1f}%")
+              percent = covered * 100 / total
+              print(f"{category} coverage: {covered}/{total} = {percent:.1f}%")
+              if percent < 85:
+                  failed = True
+          if failed:
+              raise SystemExit("permission/audit/security path coverage is below 85%")
           PY
       - name: Build
         run: go build ./...
