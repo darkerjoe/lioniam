@@ -101,7 +101,7 @@ jobs:
       - name: Coverage
         env:
           LIONIAM_TEST_DB_DSN: postgres://lioniam:lioniam@127.0.0.1:5432/lioniam_test?sslmode=disable
-        run: go test ./... -coverpkg=./... -coverprofile=coverage.out -count=1 -timeout 600s
+        run: go test ./... -coverpkg=github.com/darkerjoe/lioniam/... -coverprofile=coverage.out -count=1 -timeout 600s
       - name: Coverage baseline gate
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
