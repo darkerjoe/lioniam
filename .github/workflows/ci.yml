@@ -105,13 +105,13 @@ jobs:
       - name: Coverage baseline gate
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
-          echo "total coverage: ${total}% (legacy floor 35%, target 70%)"
+          echo "total coverage: ${total}% (floor 70%, target 70%)"
           if [ -z "$total" ]; then
             echo "coverage total not found"
             exit 1
           fi
-          if awk "BEGIN {exit !($total < 35)}"; then
-            echo "coverage ${total}% is below legacy floor 35%"
+          if awk "BEGIN {exit !($total < 70)}"; then
+            echo "coverage ${total}% is below 70%"
             exit 1
           fi
       - name: Coverage uncovered package report
@@ -136,6 +136,36 @@ jobs:
           rows = sorted(by_package.items(), key=lambda item: item[1][0] - item[1][1], reverse=True)
           for package, (total, covered) in rows[:30]:
               print(f"uncovered {total - covered}/{total} ({covered * 100 / total:.1f}% covered) {package}")
+          PY
+      - name: Security path coverage report
+        run: |
+          python3 - <<'PY'
+          from collections import defaultdict
+          blocks = {}
+          for line in open("coverage.out", encoding="utf-8"):
+              if line.startswith("mode:"):
+                  continue
+              location, statements, count = line.split()
+              if location in blocks:
+                  blocks[location][1] += int(count)
+              else:
+                  blocks[location] = [int(statements), int(count)]
+          categories = {
+              "permission": ("authz/",),
+              "audit": ("audit/",),
+              "security": ("identity/", "oauth/", "tenancy/", "platform/security/", "platform/crypto/"),
+          }
+          totals = defaultdict(lambda: [0, 0])
+          for location, (statements, count) in blocks.items():
+              relative = location.split(":", 1)[0].replace("github.com/darkerjoe/lioniam/", "")
+              for category, prefixes in categories.items():
+                  if relative.startswith(prefixes):
+                      totals[category][0] += statements
+                      if count > 0:
+                          totals[category][1] += statements
+          for category in ("permission", "audit", "security"):
+              total, covered = totals[category]
+              print(f"{category} coverage: {covered}/{total} = {covered * 100 / total:.1f}%")
           PY
       - name: Build
         run: go build ./...
