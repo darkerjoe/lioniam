@@ -185,6 +185,11 @@ jobs:
       - name: Static security scan
         run: |
           "$(go env GOPATH)/bin/gosec" -quiet -exclude-dir=web -exclude-dir=framework -exclude-dir=sdk ./...
+      - name: SDK standalone module check
+        working-directory: sdk/go
+        run: |
+          GOWORK=off go mod tidy -diff
+          GOWORK=off go build ./...
       - name: Use local framework module for SDK
         working-directory: sdk/go
         run: go mod edit -replace github.com/darkerjoe/liongo=../../framework
