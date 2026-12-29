@@ -172,8 +172,21 @@ func TestAuthnControllerFailureBranches(t *testing.T) {
 		t.Fatalf("handoff error status = %d", recorder.Code)
 	}
 	controller.Authentication = nil
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/methods", "", false)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("methods without service status = %d", recorder.Code)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/v1/auth/methods", ""},
+		{http.MethodPost, "/v1/auth/sms/start", "{}"},
+		{http.MethodPost, "/v1/auth/sms/login", "{}"},
+		{http.MethodGet, "/v1/auth/wechat/start", ""},
+		{http.MethodGet, "/v1/auth/wechat/callback?state=x&code=y", ""},
+		{http.MethodGet, "/v1/auth/handoff?ticket=x", ""},
+	} {
+		recorder = identityAuthControllerRequest(t, dispatcher, tc.method, tc.path, tc.body, false)
+		if recorder.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s without service status = %d", tc.path, recorder.Code)
+		}
 	}
 }
