@@ -145,6 +145,14 @@ func TestLoginPasswordCreatesSession(t *testing.T) {
 	if len(audit.events) == 0 || audit.events[len(audit.events)-1].Action != "login.succeeded" {
 		t.Fatalf("audit = %+v", audit.events)
 	}
+	if _, err := svc.LoginPassword(context.Background(), PasswordLoginInput{
+		Identifier: "driver@example.com", Password: "wrong password", IP: "127.0.0.1",
+	}); err == nil {
+		t.Fatal("wrong password must fail")
+	}
+	if len(sessions.byID) != 1 {
+		t.Fatalf("wrong password created a session: %+v", sessions.byID)
+	}
 }
 
 func TestLoginPasswordRejectsUnknownAndWrongPassword(t *testing.T) {
