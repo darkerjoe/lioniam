@@ -13,6 +13,7 @@ package interfaces
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -102,6 +103,20 @@ func TestEnrollmentAPICreate(t *testing.T) {
 		nil, "token"))
 	if status := identityInterfaceStatus(t, reply, err); status != http.StatusServiceUnavailable {
 		t.Fatalf("missing code issuer status = %d", status)
+	}
+	api.Codes = &fakeEnrollmentCodes{err: &oauthservice.OAuthError{Code: "invalid_request", Description: "bad", Status: http.StatusBadRequest}}
+	reply, err = api.Create(context.Background(), identityInterfaceInvocation(http.MethodPost,
+		"/v1/identity/enrollments", `{"method":"password","identifier":"native3@example.com","password":"valid password 123","display_name":"Native","redirect_uri":"https://app.example/callback","code_challenge":"challenge","code_challenge_method":"S256"}`,
+		nil, "token"))
+	if status := identityInterfaceStatus(t, reply, err); status != http.StatusBadRequest {
+		t.Fatalf("code issuer error status = %d", status)
+	}
+	api.Codes = &fakeEnrollmentCodes{err: errors.New("issuer failed")}
+	reply, err = api.Create(context.Background(), identityInterfaceInvocation(http.MethodPost,
+		"/v1/identity/enrollments", `{"method":"password","identifier":"native4@example.com","password":"valid password 123","display_name":"Native","redirect_uri":"https://app.example/callback","code_challenge":"challenge","code_challenge_method":"S256"}`,
+		nil, "token"))
+	if status := identityInterfaceStatus(t, reply, err); status != http.StatusBadRequest {
+		t.Fatalf("generic issuer error status = %d", status)
 	}
 }
 
