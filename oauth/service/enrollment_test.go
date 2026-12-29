@@ -15,6 +15,7 @@ import (
 	"context"
 	"testing"
 
+	applicationdomain "github.com/darkerjoe/lioniam/application/domain"
 	platformcrypto "github.com/darkerjoe/lioniam/platform/crypto"
 )
 
@@ -47,5 +48,37 @@ func TestIssueEnrollmentCodeCanBeExchangedWithPKCE(t *testing.T) {
 		AppID: oauthSvcAppID, UserID: oauthSvcUserID, RedirectURI: "https://evil.example/callback",
 	}); err == nil {
 		t.Fatal("unregistered redirect_uri must fail")
+	}
+}
+
+func TestIssueEnrollmentCodeRejectsInvalidRequests(t *testing.T) {
+	fixture := newOAuthSvcFixture(t)
+	base := EnrollmentCodeInput{
+		AppID: oauthSvcAppID, UserID: oauthSvcUserID, RedirectURI: oauthSvcRedirect, Scope: "openid profile",
+	}
+	missingUser := base
+	missingUser.UserID = "019b0000-0000-7000-8000-000000000399"
+	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), missingUser); err == nil {
+		t.Fatal("missing user must fail")
+	}
+	badScope := base
+	badScope.Scope = "admin"
+	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), badScope); err == nil {
+		t.Fatal("unauthorized scope must fail")
+	}
+	pkceFixture := newOAuthSvcFixture(t, func(params *applicationdomain.NewApplicationParams) {
+		params.RequirePKCE = true
+	})
+	if _, err := pkceFixture.svc.IssueEnrollmentCode(context.Background(), base); err == nil {
+		t.Fatal("missing PKCE must fail")
+	}
+	clientCredentialsFixture := newOAuthSvcFixture(t, func(params *applicationdomain.NewApplicationParams) {
+		params.AllowedGrantTypes = []string{"client_credentials"}
+		params.RedirectURIs = nil
+	})
+	if _, err := clientCredentialsFixture.svc.IssueEnrollmentCode(context.Background(), EnrollmentCodeInput{
+		AppID: oauthSvcAppID, UserID: oauthSvcUserID, Scope: "openid",
+	}); err == nil {
+		t.Fatal("missing authorization_code grant must fail")
 	}
 }
