@@ -22,13 +22,13 @@ func registerIdentityAdminRoutes(app *liongo.App, api *identityinterfaces.API) e
 		return nil
 	}
 	actions := map[string]core.DispatchHandler{
-		"admin.users.collection":                 api.AdminUsersCollection,
-		"admin.users.item":                       api.AdminUserItem,
-		"admin.users.disable":                    api.AdminUserDisable,
-		"admin.users.enable":                     api.AdminUserEnable,
-		"admin.users.delete":                     api.AdminUserDelete,
-		"admin.auth_providers.collection":        api.AdminAuthProvidersCollection,
-		"admin.auth_providers.item":              api.AdminAuthProviderItem,
+		"admin.users.collection":          api.AdminUsersCollection,
+		"admin.users.item":                api.AdminUserItem,
+		"admin.users.disable":             api.AdminUserDisable,
+		"admin.users.enable":              api.AdminUserEnable,
+		"admin.users.delete":              api.AdminUserDelete,
+		"admin.auth_providers.collection": api.AdminAuthProvidersCollection,
+		"admin.auth_providers.item":       api.AdminAuthProviderItem,
 	}
 	for name, handler := range actions {
 		if err := app.RegisterAction(name, handler); err != nil {
