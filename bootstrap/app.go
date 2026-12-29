@@ -488,6 +488,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
+	enrollmentAPI := &identityinterfaces.EnrollmentAPI{Authentication: authnService, Tokens: oauthService}
+	if err := registerEnrollmentRoutes(app, enrollmentAPI); err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
 	if err := registerIdentityAdminRoutes(app, identityAPI); err != nil {
 		if pool != nil {
 			pool.Close()

@@ -51,6 +51,7 @@ type EnrollmentResult struct {
 	Authenticator  domain.Authenticator
 	LoginTicket    string
 	LoginTicketExp time.Time
+	RequestID      string
 }
 
 type EnrollmentHandoffInput struct {
@@ -164,6 +165,7 @@ func (s *AuthenticationService) EnrollPassword(ctx context.Context, input Enroll
 	}
 	return EnrollmentResult{
 		User: user, Authenticator: authenticator, LoginTicket: ticket, LoginTicketExp: challenge.ExpiresAt,
+		RequestID: input.RequestID,
 	}, nil
 }
 
@@ -266,7 +268,10 @@ func (s *AuthenticationService) EnrollWeChat(ctx context.Context, input Enrollme
 		}
 		return EnrollmentResult{}, domain.ErrInternal(err)
 	}
-	return EnrollmentResult{User: user, Authenticator: authenticator, LoginTicket: ticket, LoginTicketExp: challenge.ExpiresAt}, nil
+	return EnrollmentResult{
+		User: user, Authenticator: authenticator, LoginTicket: ticket, LoginTicketExp: challenge.ExpiresAt,
+		RequestID: input.RequestID,
+	}, nil
 }
 
 func (s *AuthenticationService) CompleteEnrollmentHandoff(ctx context.Context, input EnrollmentHandoffInput) (LoginResult, error) {
