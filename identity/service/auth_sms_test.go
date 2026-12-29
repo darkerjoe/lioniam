@@ -140,4 +140,18 @@ func TestSMSLogin(t *testing.T) {
 	if got := crypto.HashToken(driver.code); got == "" {
 		t.Fatal("hash must not be empty")
 	}
+
+	second, err := svc.StartSMS(context.Background(), SMSStartInput{Phone: "+8613800138000", ProviderKey: "sms-test"})
+	if err != nil {
+		t.Fatalf("second StartSMS: %v", err)
+	}
+	if _, err := svc.LoginSMS(context.Background(), SMSLoginInput{ChallengeID: second.ChallengeID, Code: driver.code + "x"}); err == nil {
+		t.Fatal("wrong code must fail")
+	}
+	if len(sessions.byID) != 1 {
+		t.Fatalf("wrong code created a session: %+v", sessions.byID)
+	}
+	if _, err := svc.StartSMS(context.Background(), SMSStartInput{Phone: "not-a-phone", ProviderKey: "sms-test"}); err == nil {
+		t.Fatal("invalid phone must fail")
+	}
 }
