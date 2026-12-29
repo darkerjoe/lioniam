@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 通用认证架构：应用侧 Enrollment、通用认证驱动、多端微信适配、provider 应用级配置、注册后自动登录
+- 密码、短信、微信登录统一接入 `AuthenticationService`/challenge/authenticator 模型
+- 新增账号认证器管理：列表、SMS 绑定、移除，并保护最后一个认证器
+- Web 使用 enrollment handoff ticket 自动登录；小程序/App 使用标准 OAuth2 authorization_code + PKCE 自动登录
+- 新增 provider 管理 API（全局/应用级配置与 secret_refs）
+- 清理旧链路：移除自注册、注册审核、旧登录/密码重置/邀请凭据链路
+- 迁移删除 `credentials`、`one_time_tokens`、`user_registration_requests`
 - 完整文档迁移到团队文档中心 `C:\doc-workspace\lioniam`
 - 代码仓库仅保留 README、LICENSE、CHANGELOG 最小入口
 
