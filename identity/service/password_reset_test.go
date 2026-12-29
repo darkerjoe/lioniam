@@ -130,4 +130,14 @@ func TestGenericPasswordReset(t *testing.T) {
 	if err := svc.ResetPassword(context.Background(), secondToken, "fourth valid password 123"); err == nil {
 		t.Fatal("expired reset challenge must fail")
 	}
+	throttle := svc.opts.Throttle.(*fakeThrottle)
+	throttle.blockedErr = errors.New("throttle failed")
+	if err := svc.RequestPasswordReset(context.Background(), "reset-generic@example.com", ""); err == nil {
+		t.Fatal("reset throttle lookup failure must fail")
+	}
+	throttle.blockedErr = nil
+	throttle.recordErr = errors.New("record failed")
+	if err := svc.RequestPasswordReset(context.Background(), "missing-reset@example.com", ""); err == nil {
+		t.Fatal("reset throttle record failure must fail")
+	}
 }
