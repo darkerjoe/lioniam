@@ -40,10 +40,23 @@ func (f *fakeAuthenticators) FindByID(_ context.Context, id string) (domain.Auth
 	}
 	return domain.Authenticator{}, domain.ErrNotFound
 }
-func (f *fakeAuthenticators) FindByUserID(context.Context, string) ([]domain.Authenticator, error) {
-	return nil, nil
+func (f *fakeAuthenticators) FindByUserID(_ context.Context, userID string) ([]domain.Authenticator, error) {
+	var result []domain.Authenticator
+	for _, item := range f.byID {
+		if item.UserID == userID {
+			result = append(result, item)
+		}
+	}
+	return result, nil
 }
-func (f *fakeAuthenticators) Revoke(context.Context, string, string, time.Time) error { return nil }
+func (f *fakeAuthenticators) Revoke(_ context.Context, id, _ string, now time.Time) error {
+	if item, ok := f.byID[id]; ok {
+		item.Status = domain.AuthenticatorRevoked
+		item.UpdatedAt = now
+		f.byID[id] = item
+	}
+	return nil
+}
 
 type fakeAliases struct {
 	byKey map[string]domain.IdentityAlias

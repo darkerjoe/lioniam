@@ -427,6 +427,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
 		Authentication:     authnService,
+		AccountBinding:     authnService,
+		SessionReader:      authService,
 		FlowService:        flowService,
 		CookieSecure:       cfg.CookieSecure,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,

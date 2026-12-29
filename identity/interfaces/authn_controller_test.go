@@ -87,6 +87,10 @@ func newAuthnControllerTest(t *testing.T) (*AuthController, *fakeAuthenticationS
 		{Name: "auth.wechat.start", Methods: []string{http.MethodGet}, Path: "/v1/auth/wechat/start", Controller: "auth", Action: "startwechat"},
 		{Name: "auth.wechat.callback", Methods: []string{http.MethodGet}, Path: "/v1/auth/wechat/callback", Controller: "auth", Action: "wechatcallback"},
 		{Name: "auth.handoff", Methods: []string{http.MethodGet}, Path: "/v1/auth/handoff", Controller: "auth", Action: "handoff"},
+		{Name: "auth.authenticators", Methods: []string{http.MethodGet}, Path: "/v1/auth/account/authenticators", Controller: "auth", Action: "authenticators"},
+		{Name: "auth.authenticators.sms.start", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/sms/start", Controller: "auth", Action: "startsmsbinding"},
+		{Name: "auth.authenticators.sms.complete", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/sms/complete", Controller: "auth", Action: "completesmsbinding"},
+		{Name: "auth.authenticators.delete", Methods: []string{http.MethodDelete}, Path: "/v1/auth/account/authenticators/{authenticator_id}", Controller: "auth", Action: "removeauthenticator"},
 	} {
 		dispatcher.Route(route)
 	}
@@ -136,6 +140,74 @@ func TestAuthnControllerMethodsAndWeChat(t *testing.T) {
 	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/handoff?ticket=ticket&request_id=flow-1", "", false)
 	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/oauth2/authorize?request_id=flow-1" {
 		t.Fatalf("handoff status=%d location=%q body=%s", recorder.Code, recorder.Header().Get("Location"), recorder.Body.String())
+	}
+}
+
+type fakeSessionReader struct {
+	user domain.User
+}
+
+func (f fakeSessionReader) CurrentSession(context.Context, string) (identityservice.SessionUser, error) {
+	return identityservice.SessionUser{User: f.user}, nil
+}
+
+type fakeAccountBindingService struct {
+	items        []domain.Authenticator
+	startResult  identityservice.SMSStartResult
+	completeItem domain.Authenticator
+	removedID    string
+}
+
+func (f *fakeAccountBindingService) ListAuthenticators(context.Context, string) ([]domain.Authenticator, error) {
+	return f.items, nil
+}
+func (f *fakeAccountBindingService) StartSMSBinding(context.Context, identityservice.SMSBindingStartInput) (identityservice.SMSStartResult, error) {
+	return f.startResult, nil
+}
+func (f *fakeAccountBindingService) CompleteSMSBinding(context.Context, identityservice.SMSBindingCompleteInput) (domain.Authenticator, error) {
+	return f.completeItem, nil
+}
+func (f *fakeAccountBindingService) RemoveAuthenticator(_ context.Context, _, authenticatorID, _ string) error {
+	f.removedID = authenticatorID
+	return nil
+}
+
+func TestAuthnControllerAccountBinding(t *testing.T) {
+	controller, fake, dispatcher := newAuthnControllerTest(t)
+	controller.SessionReader = fakeSessionReader{user: fake.loginResult.User}
+	binding := &fakeAccountBindingService{
+		items:        []domain.Authenticator{{ID: "auth-1", Method: "password", Status: "active"}},
+		startResult:  identityservice.SMSStartResult{ChallengeID: "bind-challenge", ExpiresAt: time.Now().Add(time.Minute)},
+		completeItem: domain.Authenticator{ID: "auth-2", Method: "sms", Identifier: "+8613800138000", Status: "active"},
+	}
+	controller.AccountBinding = binding
+	sessionCookie := &http.Cookie{Name: SessionCookieName, Value: "session-token"}
+	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/account/authenticators", "", false, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("list authenticators status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/sms/start",
+		`{"phone":"+8613800138000"}`, true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("bind start status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/sms/complete",
+		`{"challenge_id":"bind-challenge","code":"123456"}`, true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("bind complete status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodDelete, "/v1/auth/account/authenticators/auth-2", "", true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("remove authenticator status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if binding.removedID != "auth-2" {
+		t.Fatalf("removed = %q", binding.removedID)
+	}
+	controller.SessionReader = nil
+	controller.Service = nil
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/account/authenticators", "", false)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no session service status = %d", recorder.Code)
 	}
 }
 

@@ -49,10 +49,10 @@ type SMSLoginInput struct {
 }
 
 func (s *AuthenticationService) StartSMS(ctx context.Context, input SMSStartInput) (SMSStartResult, error) {
-	return s.startSMS(ctx, "login", input)
+	return s.startSMS(ctx, "login", "", input)
 }
 
-func (s *AuthenticationService) startSMS(ctx context.Context, purpose string, input SMSStartInput) (SMSStartResult, error) {
+func (s *AuthenticationService) startSMS(ctx context.Context, purpose, userID string, input SMSStartInput) (SMSStartResult, error) {
 	phone := normalizePhone(input.Phone)
 	if phone == "" {
 		return SMSStartResult{}, domain.ErrBadRequest("phone is required")
@@ -80,7 +80,7 @@ func (s *AuthenticationService) startSMS(ctx context.Context, purpose string, in
 	}
 	challenge := domain.AuthChallenge{
 		ID: challengeID, Purpose: purpose, Method: authn.MethodSMS, Driver: provider.Driver,
-		ProviderID: provider.ID, ApplicationID: input.ApplicationID, RequestID: input.RequestID,
+		ProviderID: provider.ID, ApplicationID: input.ApplicationID, RequestID: input.RequestID, UserID: userID,
 		Identifier: phone, ChallengeHash: crypto.HashToken(code), Attempts: 0,
 		MaxAttempts: s.opts.OTPMaxAttempts, ExpiresAt: now.Add(s.opts.OTP),
 		Metadata: []byte(`{}`), CreatedAt: now, UpdatedAt: now,

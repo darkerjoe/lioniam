@@ -39,6 +39,8 @@ const (
 type AuthController struct {
 	Service            *identityservice.AuthService
 	Authentication     AuthenticationService
+	AccountBinding     AccountBindingService
+	SessionReader      SessionReader
 	FlowService        *oauthservice.FlowService
 	CookieSecure       bool
 	SessionAbsoluteTTL time.Duration
@@ -420,6 +422,19 @@ func authUser(user domain.User) map[string]any {
 
 // AuthenticationService is the driver-based authentication service used by
 // browser endpoints. It is an interface to keep the controller testable.
+// SessionReader resolves the current browser session for account management.
+type SessionReader interface {
+	CurrentSession(ctx context.Context, sessionToken string) (identityservice.SessionUser, error)
+}
+
+// AccountBindingService manages logged-in users' authenticators.
+type AccountBindingService interface {
+	ListAuthenticators(ctx context.Context, userID string) ([]domain.Authenticator, error)
+	StartSMSBinding(ctx context.Context, input identityservice.SMSBindingStartInput) (identityservice.SMSStartResult, error)
+	CompleteSMSBinding(ctx context.Context, input identityservice.SMSBindingCompleteInput) (domain.Authenticator, error)
+	RemoveAuthenticator(ctx context.Context, userID, authenticatorID, ip string) error
+}
+
 type AuthenticationService interface {
 	ListMethods(ctx context.Context, applicationID string) ([]string, error)
 	StartSMS(ctx context.Context, input identityservice.SMSStartInput) (identityservice.SMSStartResult, error)
@@ -427,6 +442,109 @@ type AuthenticationService interface {
 	StartWeChatLogin(ctx context.Context, input identityservice.WeChatStartInput) (identityservice.WeChatStartResult, error)
 	CompleteWeChatLogin(ctx context.Context, input identityservice.WeChatLoginInput) (identityservice.LoginResult, error)
 	CompleteEnrollmentHandoff(ctx context.Context, input identityservice.EnrollmentHandoffInput) (identityservice.LoginResult, error)
+}
+
+func (c *AuthController) Authenticators(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	items, err := c.AccountBinding.ListAuthenticators(ctx.Request.Ctx(), userID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		result = append(result, authenticatorResponse(item))
+	}
+	return c.ok(ctx, map[string]any{"items": result})
+}
+
+func (c *AuthController) StartSMSBinding(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.AccountBinding.StartSMSBinding(ctx.Request.Ctx(), identityservice.SMSBindingStartInput{
+		UserID: userID, Phone: ctx.Input("phone"), RequestID: ctx.Input("request_id"), IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{"challenge_id": result.ChallengeID, "expires_at": result.ExpiresAt.Format(time.RFC3339Nano)})
+}
+
+func (c *AuthController) CompleteSMSBinding(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.AccountBinding.CompleteSMSBinding(ctx.Request.Ctx(), identityservice.SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: ctx.Input("challenge_id"), Code: ctx.Input("code"), IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, authenticatorResponse(result))
+}
+
+func (c *AuthController) RemoveAuthenticator(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	if err := c.AccountBinding.RemoveAuthenticator(ctx.Request.Ctx(), userID, ctx.Arg(0), ctx.Request.ClientIp()); err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{"removed": true})
+}
+
+func (c *AuthController) currentUserID(ctx *mvc.Context) (string, error) {
+	reader := c.SessionReader
+	if reader == nil && c.Service != nil {
+		reader = c.Service
+	}
+	if reader == nil {
+		return "", domain.ErrUnavailable("session service unavailable")
+	}
+	token := c.sessionToken(ctx)
+	if token == "" {
+		return "", domain.ErrSessionInvalid()
+	}
+	current, err := reader.CurrentSession(ctx.Request.Ctx(), token)
+	if err != nil {
+		return "", err
+	}
+	return current.User.ID(), nil
+}
+
+func authenticatorResponse(item domain.Authenticator) map[string]any {
+	return map[string]any{
+		"id": item.ID, "method": item.Method, "driver": item.Driver, "provider_id": item.ProviderID,
+		"identifier": item.Identifier, "status": item.Status, "verified_at": item.VerifiedAt,
+		"last_used_at": item.LastUsedAt, "created_at": item.CreatedAt,
+	}
 }
 
 func (c *AuthController) sessionToken(ctx *mvc.Context) string {

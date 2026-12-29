@@ -33,7 +33,7 @@ type EnrollmentSMSCompleteInput struct {
 }
 
 func (s *AuthenticationService) StartEnrollmentSMS(ctx context.Context, input SMSStartInput) (SMSStartResult, error) {
-	return s.startSMS(ctx, "enrollment", input)
+	return s.startSMS(ctx, "enrollment", "", input)
 }
 
 func (s *AuthenticationService) CompleteEnrollmentSMS(ctx context.Context, input EnrollmentSMSCompleteInput) (EnrollmentResult, error) {
