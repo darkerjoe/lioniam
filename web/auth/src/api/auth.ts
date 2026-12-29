@@ -54,6 +54,18 @@ export type WeChatStartResponse = {
   expires_at: string;
 };
 
+export type Authenticator = {
+  id: string;
+  method: string;
+  driver: string;
+  provider_id?: string;
+  identifier: string;
+  status: string;
+  verified_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+};
+
 export type RegisterResponse = {
   request_id: string;
   status: string;
@@ -126,6 +138,32 @@ export async function logout() {
   await ensureCSRFToken();
   await request<Record<string, never>>('/v1/auth/logout', { method: 'POST', body: '{}' });
   setCSRFToken('');
+}
+
+async function remove<T>(path: string): Promise<T> {
+  await ensureCSRFToken();
+  const response = await request<T>(path, { method: 'DELETE' });
+  return response.data;
+}
+
+export async function listAuthenticators(): Promise<Authenticator[]> {
+  const response = await request<{ items: Authenticator[] }>('/v1/auth/account/authenticators');
+  return response.data.items;
+}
+
+export async function startSMSBinding(phone: string) {
+  return post<SMSStartResponse>('/v1/auth/account/authenticators/sms/start', { phone });
+}
+
+export async function completeSMSBinding(challengeID: string, code: string) {
+  return post<Authenticator>('/v1/auth/account/authenticators/sms/complete', {
+    challenge_id: challengeID,
+    code,
+  });
+}
+
+export async function removeAuthenticator(authenticatorID: string) {
+  return remove<{ removed: boolean }>(`/v1/auth/account/authenticators/${encodeURIComponent(authenticatorID)}`);
 }
 
 export async function register(input: { email: string; display_name: string }) {

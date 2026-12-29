@@ -195,6 +195,9 @@ export function Login() {
           }
         />
         {error ? <Alert type="error" message={error} /> : null}
+        <div className="auth-links">
+          <Link to="/account">管理登录方式</Link>
+        </div>
       </Card>
     );
   }

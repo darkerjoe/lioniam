@@ -10,6 +10,7 @@ const VerifyEmail = lazy(() =>
   import('./pages/VerifyEmail').then((module) => ({ default: module.VerifyEmail })),
 );
 const Activate = lazy(() => import('./pages/Activate').then((module) => ({ default: module.Activate })));
+const Account = lazy(() => import('./pages/Account').then((module) => ({ default: module.Account })));
 const ForgotPassword = lazy(() =>
   import('./pages/ForgotPassword').then((module) => ({ default: module.ForgotPassword })),
 );
@@ -38,6 +39,7 @@ export const router = createBrowserRouter(
         { path: 'register', element: withSuspense(<Register />) },
         { path: 'verify-email', element: withSuspense(<VerifyEmail />) },
         { path: 'activate', element: withSuspense(<Activate />) },
+        { path: 'account', element: withSuspense(<Account />) },
         { path: 'forgot-password', element: withSuspense(<ForgotPassword />) },
         { path: 'reset-password', element: withSuspense(<ResetPassword />) },
         { path: 'logout', element: withSuspense(<Logout />) },

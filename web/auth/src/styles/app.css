@@ -58,6 +58,34 @@ body {
   margin-bottom: 20px;
 }
 
+.auth-account-list .ant-list-item {
+  padding: 12px 0;
+}
+
+.auth-account-tag {
+  margin-left: 8px;
+}
+
+.auth-account-hint {
+  margin-top: 8px;
+  color: #4b5563;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-account-bind {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.auth-account-bind__title {
+  color: #1f2937;
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .auth-method-panel {
   display: flex;
   flex-direction: column;
