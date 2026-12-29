@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type methodPolicyStub struct {
@@ -45,5 +46,19 @@ func TestListMethodsPolicy(t *testing.T) {
 	svc.opts.Methods = methodPolicyStub{err: errors.New("policy failed")}
 	if _, err := svc.ListMethods(context.Background(), "app-1"); err == nil {
 		t.Fatal("policy error must fail")
+	}
+}
+
+func TestAuthenticationThrottleWithoutStore(t *testing.T) {
+	svc := &AuthenticationService{}
+	now := time.Now()
+	if err := svc.checkThrottle(context.Background(), []string{"key"}, now); err != nil {
+		t.Fatalf("checkThrottle without store: %v", err)
+	}
+	if err := svc.recordThrottle(context.Background(), []string{"key"}, now); err != nil {
+		t.Fatalf("recordThrottle without store: %v", err)
+	}
+	if err := svc.recordResetThrottle(context.Background(), []string{"key"}, now); err != nil {
+		t.Fatalf("recordResetThrottle without store: %v", err)
 	}
 }
