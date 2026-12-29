@@ -1,0 +1,51 @@
+// +----------------------------------------------------------------------
+// | darkerjoe [ TheNightGaveMeBlackEyes,ButIUseThemToSearchForLight ]
+// +----------------------------------------------------------------------
+// | Copyright (c) 2026 darkerjoe
+// +----------------------------------------------------------------------
+// | Licensed ( MIT )
+// +----------------------------------------------------------------------
+// | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
+// +----------------------------------------------------------------------
+// | Description: oauth/service enrollment code tests
+// +----------------------------------------------------------------------
+package service
+
+import (
+	"context"
+	"testing"
+
+	platformcrypto "github.com/darkerjoe/lioniam/platform/crypto"
+)
+
+func TestIssueEnrollmentCodeCanBeExchangedWithPKCE(t *testing.T) {
+	fixture := newOAuthSvcFixture(t)
+	verifier := "enrollment-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	challenge := platformcrypto.PKCEChallengeS256(verifier)
+	issued, err := fixture.svc.IssueEnrollmentCode(context.Background(), EnrollmentCodeInput{
+		AppID: oauthSvcAppID, UserID: oauthSvcUserID, RedirectURI: oauthSvcRedirect,
+		Scope: "openid profile", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+	})
+	if err != nil {
+		t.Fatalf("IssueEnrollmentCode: %v", err)
+	}
+	if issued.Code == "" || issued.RedirectURI != oauthSvcRedirect {
+		t.Fatalf("issued = %+v", issued)
+	}
+	tokens, err := fixture.svc.Token(context.Background(), TokenInput{
+		GrantType: "authorization_code", Code: issued.Code, RedirectURI: oauthSvcRedirect,
+		CodeVerifier: verifier, ClientID: oauthSvcAppID, ClientSecret: "client-secret",
+		ClientAuthMethod: "client_secret_basic",
+	})
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if tokens.AccessToken == "" || tokens.IDToken == "" {
+		t.Fatalf("tokens = %+v", tokens)
+	}
+	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), EnrollmentCodeInput{
+		AppID: oauthSvcAppID, UserID: oauthSvcUserID, RedirectURI: "https://evil.example/callback",
+	}); err == nil {
+		t.Fatal("unregistered redirect_uri must fail")
+	}
+}

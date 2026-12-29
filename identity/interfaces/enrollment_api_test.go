@@ -41,6 +41,15 @@ func (f *fakeEnrollmentService) CompleteEnrollmentSMS(context.Context, identitys
 	return f.result, f.err
 }
 
+type fakeEnrollmentCodes struct {
+	result oauthservice.EnrollmentCodeResult
+	err    error
+}
+
+func (f *fakeEnrollmentCodes) IssueEnrollmentCode(context.Context, oauthservice.EnrollmentCodeInput) (oauthservice.EnrollmentCodeResult, error) {
+	return f.result, f.err
+}
+
 func enrollmentTestAPI(token oauthservice.AccessToken, service *fakeEnrollmentService) *EnrollmentAPI {
 	return &EnrollmentAPI{
 		Authentication: service,
@@ -76,6 +85,23 @@ func TestEnrollmentAPICreate(t *testing.T) {
 		nil, "token"))
 	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
 		t.Fatalf("wechat status = %d", status)
+	}
+	api.Codes = &fakeEnrollmentCodes{result: oauthservice.EnrollmentCodeResult{
+		Code: "authorization-code", RedirectURI: "https://app.example/callback",
+		Scope: "openid profile", ExpiresAt: now.Add(time.Minute),
+	}}
+	reply, err = api.Create(context.Background(), identityInterfaceInvocation(http.MethodPost,
+		"/v1/identity/enrollments", `{"method":"password","identifier":"native@example.com","password":"valid password 123","display_name":"Native","redirect_uri":"https://app.example/callback","scope":"openid profile","code_challenge":"challenge","code_challenge_method":"S256"}`,
+		nil, "token"))
+	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
+		t.Fatalf("authorization code status = %d", status)
+	}
+	api.Codes = nil
+	reply, err = api.Create(context.Background(), identityInterfaceInvocation(http.MethodPost,
+		"/v1/identity/enrollments", `{"method":"password","identifier":"native2@example.com","password":"valid password 123","display_name":"Native","redirect_uri":"https://app.example/callback","code_challenge":"challenge","code_challenge_method":"S256"}`,
+		nil, "token"))
+	if status := identityInterfaceStatus(t, reply, err); status != http.StatusServiceUnavailable {
+		t.Fatalf("missing code issuer status = %d", status)
 	}
 }
 

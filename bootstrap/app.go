@@ -490,7 +490,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
-	enrollmentAPI := &identityinterfaces.EnrollmentAPI{Authentication: authnService, Tokens: oauthService}
+	enrollmentAPI := &identityinterfaces.EnrollmentAPI{
+		Authentication: authnService, Tokens: oauthService, Codes: oauthService,
+	}
 	if err := registerEnrollmentRoutes(app, enrollmentAPI); err != nil {
 		if pool != nil {
 			pool.Close()
