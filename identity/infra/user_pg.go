@@ -34,7 +34,7 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore {
 	return &UserStore{pool: pool}
 }
 
-const userColumns = `id::text, email, email_verified_at, display_name, COALESCE(profile_claims, '{}'::jsonb)::text, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
+const userColumns = `id::text, COALESCE(email, ''), email_verified_at, display_name, COALESCE(profile_claims, '{}'::jsonb)::text, COALESCE(locale, ''), COALESCE(timezone, ''), status, last_login_at, created_at, updated_at, disabled_at, deleted_at`
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var id, email, displayName, locale, timezone, status string
@@ -116,7 +116,7 @@ func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 		id, email, email_verified_at, display_name, locale, timezone, status,
 		last_login_at, created_at, updated_at, disabled_at, deleted_at, profile_claims
 	) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)`,
-		user.ID(), user.Email(), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
+		user.ID(), nullString(user.Email()), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
 		user.Status(), user.LastLoginAt(), user.CreatedAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {
@@ -136,7 +136,7 @@ func (s *UserStore) Update(ctx context.Context, user domain.User) error {
 		status = $7, last_login_at = $8, updated_at = $9, disabled_at = $10, deleted_at = $11,
 		profile_claims = $12::jsonb
 		WHERE id = $1::uuid`,
-		user.ID(), user.Email(), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
+		user.ID(), nullString(user.Email()), user.EmailVerifiedAt(), user.DisplayName(), nullString(user.Locale()), nullString(user.Timezone()),
 		user.Status(), user.LastLoginAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {

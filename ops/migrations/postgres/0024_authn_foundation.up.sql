@@ -108,3 +108,29 @@ CREATE INDEX IF NOT EXISTS auth_challenges_lookup_idx
     ON auth_challenges (purpose, method, identifier, expires_at);
 CREATE INDEX IF NOT EXISTS auth_challenges_expiry_idx ON auth_challenges (expires_at);
 CREATE INDEX IF NOT EXISTS auth_challenges_app_request_idx ON auth_challenges (application_id, request_id);
+
+-- One-time data seed for existing password accounts. The legacy credentials
+-- table remains until the application switch is complete; no dual-write is
+-- introduced by the new application code.
+INSERT INTO authenticators (
+    id, user_id, method, driver, provider_id, subject, identifier, secret_hash,
+    verified_at, status, metadata, created_at, updated_at
+)
+SELECT gen_random_uuid(), c.user_id, 'password', 'password', NULL, lower(u.email), lower(u.email),
+       c.secret_hash, u.email_verified_at, c.status, '{"legacy_password": true}'::JSONB,
+       c.created_at, c.updated_at
+FROM credentials c
+JOIN users u ON u.id = c.user_id
+WHERE c.type = 'password'
+  AND u.email IS NOT NULL
+  AND btrim(u.email) <> '';
+
+INSERT INTO identity_aliases (
+    id, user_id, authenticator_id, namespace, alias_type, alias_value, verified_at, created_at, updated_at
+)
+SELECT gen_random_uuid(), a.user_id, a.id, 'global', 'email', a.identifier,
+       COALESCE(a.verified_at, a.created_at), now(), now()
+FROM authenticators a
+WHERE a.driver = 'password'
+  AND a.identifier IS NOT NULL
+  AND btrim(a.identifier) <> '';

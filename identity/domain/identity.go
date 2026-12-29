@@ -141,7 +141,7 @@ func (u User) validate() error {
 	if _, err := uuid.Parse(u.id); err != nil {
 		return platformdomain.Validation("id", "identity.user.id.invalid", "user id must be a UUID")
 	}
-	if u.email == "" || !strings.Contains(u.email, "@") {
+	if u.email != "" && !strings.Contains(u.email, "@") {
 		return platformdomain.Validation("email", "identity.user.email.invalid", "user email is invalid")
 	}
 	if count := utf8.RuneCountInString(u.displayName); count < 1 || count > 100 {
