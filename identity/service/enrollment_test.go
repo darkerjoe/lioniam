@@ -122,6 +122,15 @@ func TestEnrollWeChatAndHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, invalid := range []EnrollmentWeChatInput{
+		{DisplayName: "No App", Code: "code"},
+		{ApplicationID: "app-1", Code: "code"},
+		{ApplicationID: "app-1", DisplayName: "No Code"},
+	} {
+		if _, err := svc.EnrollWeChat(context.Background(), invalid); err == nil {
+			t.Fatalf("invalid enrollment input must fail: %+v", invalid)
+		}
+	}
 	result, err := svc.EnrollWeChat(context.Background(), EnrollmentWeChatInput{
 		ApplicationID: "019b0000-0000-7000-8000-000000000061", ProviderKey: "wechat-test",
 		DisplayName: "WeChat User", Code: "wx-code", RequestID: "request-2",
