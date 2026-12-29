@@ -27,6 +27,16 @@ import (
 	"github.com/darkerjoe/lioniam/platform/security"
 )
 
+// SecretResolver resolves provider secret references to in-memory values.
+type SecretResolver interface {
+	Resolve(ctx context.Context, refs []byte) (map[string]string, error)
+}
+
+// AuthMethodPolicy returns the login methods enabled for an application.
+type AuthMethodPolicy interface {
+	AllowedAuthMethods(ctx context.Context, applicationID string) ([]string, error)
+}
+
 // AuthenticationOptions are the dependencies of the new driver-based
 // authentication service. It intentionally does not depend on the legacy
 // credential/registration repositories.
@@ -42,9 +52,12 @@ type AuthenticationOptions struct {
 	Registry           *authn.Registry
 	Throttle           security.Throttle
 	Clock              clock.Clock
+	Secrets            SecretResolver
+	Methods            AuthMethodPolicy
 	SessionIdleTTL     time.Duration
 	SessionAbsoluteTTL time.Duration
 	OTP                time.Duration
+	OTPMaxAttempts     int
 	LoginMaxFailures   int
 	LoginWindow        time.Duration
 }
@@ -81,6 +94,9 @@ func NewAuthentication(opts AuthenticationOptions) (*AuthenticationService, erro
 	}
 	if opts.OTP <= 0 {
 		opts.OTP = 5 * time.Minute
+	}
+	if opts.OTPMaxAttempts <= 0 {
+		opts.OTPMaxAttempts = 5
 	}
 	return &AuthenticationService{opts: opts}, nil
 }
