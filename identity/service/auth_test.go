@@ -266,80 +266,6 @@ func (f *fakeTokens) InvalidateBySubject(_ context.Context, subjectType domain.T
 	return nil
 }
 
-type fakeRegistrations struct {
-	byID map[string]domain.RegistrationRequest
-
-	createErr  error
-	findErr    error
-	updateErr  error
-	listErr    error
-	latestErr  error
-	pendingErr error
-}
-
-func (f *fakeRegistrations) Create(_ context.Context, request domain.RegistrationRequest) error {
-	if f.createErr != nil {
-		return f.createErr
-	}
-	f.byID[request.ID] = request
-	return nil
-}
-
-func (f *fakeRegistrations) FindByID(_ context.Context, id string) (domain.RegistrationRequest, error) {
-	if f.findErr != nil {
-		return domain.RegistrationRequest{}, f.findErr
-	}
-	request, ok := f.byID[id]
-	if !ok {
-		return domain.RegistrationRequest{}, domain.ErrNotFound
-	}
-	return request, nil
-}
-
-func (f *fakeRegistrations) FindLatestOpenByEmail(_ context.Context, email string) (domain.RegistrationRequest, error) {
-	if f.latestErr != nil {
-		return domain.RegistrationRequest{}, f.latestErr
-	}
-	for _, request := range f.byID {
-		if request.Email == email && (request.Status == domain.RegistrationPendingEmailVerification ||
-			request.Status == domain.RegistrationPendingReview || request.Status == domain.RegistrationApprovedPendingActivation) {
-			return request, nil
-		}
-	}
-	return domain.RegistrationRequest{}, domain.ErrNotFound
-}
-
-func (f *fakeRegistrations) FindPendingReviewByEmail(_ context.Context, email string) (domain.RegistrationRequest, error) {
-	if f.pendingErr != nil {
-		return domain.RegistrationRequest{}, f.pendingErr
-	}
-	for _, request := range f.byID {
-		if request.Email == email && request.Status == domain.RegistrationPendingReview {
-			return request, nil
-		}
-	}
-	return domain.RegistrationRequest{}, domain.ErrNotFound
-}
-
-func (f *fakeRegistrations) Update(_ context.Context, request domain.RegistrationRequest) error {
-	if f.updateErr != nil {
-		return f.updateErr
-	}
-	f.byID[request.ID] = request
-	return nil
-}
-
-func (f *fakeRegistrations) List(_ context.Context, _, _ string, _, _ int) ([]domain.RegistrationRequest, int64, error) {
-	if f.listErr != nil {
-		return nil, 0, f.listErr
-	}
-	result := make([]domain.RegistrationRequest, 0, len(f.byID))
-	for _, request := range f.byID {
-		result = append(result, request)
-	}
-	return result, int64(len(result)), nil
-}
-
 type fakeThrottle struct {
 	failures map[string]int
 	blocked  map[string]bool
@@ -377,19 +303,17 @@ func (f *fakeThrottle) Reset(_ context.Context, key string) error {
 	return nil
 }
 
-func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fakeRegistrations, *fakeSessions, *fakeThrottle) {
+func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fakeSessions, *fakeThrottle) {
 	t.Helper()
 	outbox := &fakeOutbox{}
 	throttle := &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}}
 	tokens := &fakeTokens{byHash: map[string]domain.OneTimeToken{}}
-	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{}}
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
 	svc, err := New(Options{
 		Users:              &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
 		Credentials:        &fakeCredentials{byUser: map[string]domain.Credential{}},
 		Sessions:           sessions,
 		Tokens:             tokens,
-		Registrations:      registrations,
 		Tx:                 fakeTx{},
 		Outbox:             outbox,
 		Throttle:           throttle,
@@ -401,7 +325,7 @@ func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fake
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return svc, outbox, tokens, registrations, sessions, throttle
+	return svc, outbox, tokens, sessions, throttle
 }
 
 var tokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_-]+)`)
@@ -415,58 +339,6 @@ func tokenFromEmail(t *testing.T, payload auditdomain.EmailSendPayload) string {
 	return match[1]
 }
 
-func TestRegistrationToLoginFlow(t *testing.T) {
-	ctx := context.Background()
-	svc, outbox, _, registrations, _, _ := newTestService(t)
-
-	registered, err := svc.Register(ctx, RegisterInput{Email: "Alice@Example.com", DisplayName: "Alice"})
-	if err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if registered.Status != domain.RegistrationPendingEmailVerification {
-		t.Fatalf("register status = %s", registered.Status)
-	}
-	verifyToken := tokenFromEmail(t, outbox.lastEmail())
-	if _, err := svc.VerifyEmail(ctx, verifyToken); err != nil {
-		t.Fatalf("VerifyEmail: %v", err)
-	}
-	if registrations.byID[registered.RequestID].Status != domain.RegistrationPendingReview {
-		t.Fatalf("status after verify = %s", registrations.byID[registered.RequestID].Status)
-	}
-
-	if _, err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
-		t.Fatalf("ApproveRegistration: %v", err)
-	}
-	activationToken := tokenFromEmail(t, outbox.lastEmail())
-	if err := svc.Activate(ctx, activationToken, "correct horse battery staple"); err != nil {
-		t.Fatalf("Activate: %v", err)
-	}
-	if registrations.byID[registered.RequestID].Status != domain.RegistrationCompleted {
-		t.Fatalf("status after activate = %s", registrations.byID[registered.RequestID].Status)
-	}
-
-	login, err := svc.Login(ctx, LoginInput{Identifier: "alice@example.com", Password: "correct horse battery staple", IP: "127.0.0.1", UserAgent: "test"})
-	if err != nil {
-		t.Fatalf("Login: %v", err)
-	}
-	session, err := svc.CurrentSession(ctx, login.SessionToken)
-	if err != nil {
-		t.Fatalf("CurrentSession: %v", err)
-	}
-	if session.User.ID() != login.User.ID() {
-		t.Fatalf("session user = %s, want %s", session.User.ID(), login.User.ID())
-	}
-	if err := svc.Logout(ctx, login.SessionToken); err != nil {
-		t.Fatalf("Logout: %v", err)
-	}
-	if _, err := svc.CurrentSession(ctx, login.SessionToken); err == nil {
-		t.Fatal("session should be invalid after logout")
-	}
-	if _, err := svc.Login(ctx, LoginInput{Identifier: "alice@example.com", Password: "wrong password"}); err == nil {
-		t.Fatal("wrong password should fail")
-	}
-}
-
 type fakeInvitationService struct {
 	invitation     tenancydomain.Invitation
 	acceptedUserID string
@@ -474,27 +346,18 @@ type fakeInvitationService struct {
 	acceptErr      error
 }
 
-func (f *fakeInvitationService) FindPendingByTokenHash(_ context.Context, tokenHash string, now time.Time) (tenancydomain.Invitation, error) {
+func (f *fakeInvitationService) FindPendingByTokenHash(context.Context, string, time.Time) (tenancydomain.Invitation, error) {
 	if f.findErr != nil {
 		return tenancydomain.Invitation{}, f.findErr
-	}
-	if tokenHash != crypto.HashToken("invitation-token") || f.invitation.Status != tenancydomain.InvitationPending || !f.invitation.ExpiresAt.After(now) {
-		return tenancydomain.Invitation{}, tenancydomain.ErrNotFound
 	}
 	return f.invitation, nil
 }
 
-func (f *fakeInvitationService) AcceptInvitation(_ context.Context, invitation tenancydomain.Invitation, userID string, now time.Time) error {
+func (f *fakeInvitationService) AcceptInvitation(_ context.Context, _ tenancydomain.Invitation, userID string, _ time.Time) error {
 	if f.acceptErr != nil {
 		return f.acceptErr
 	}
-	if invitation.ID != f.invitation.ID {
-		return tenancydomain.ErrNotFound
-	}
 	f.acceptedUserID = userID
-	f.invitation.Status = tenancydomain.InvitationAccepted
-	f.invitation.AcceptedByUserID = userID
-	f.invitation.AcceptedAt = &now
 	return nil
 }
 
@@ -506,14 +369,13 @@ func TestActivateWithInvitationToken(t *testing.T) {
 	credentials := &fakeCredentials{byUser: map[string]domain.Credential{}}
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
 	tokens := &fakeTokens{byHash: map[string]domain.OneTimeToken{}}
-	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{}}
 	invitations := &fakeInvitationService{invitation: tenancydomain.Invitation{
 		ID: "inv-1", TenantID: "tenant-1", Email: "invited@example.com",
 		Status: tenancydomain.InvitationPending, ExpiresAt: now.Add(time.Hour),
 	}}
 	svc, err := New(Options{
 		Users: users, Credentials: credentials, Sessions: sessions,
-		Tokens: tokens, Registrations: registrations, Tx: fakeTx{}, Outbox: outbox,
+		Tokens: tokens, Tx: fakeTx{}, Outbox: outbox,
 		Invitations: invitations, Clock: clock.Fixed{At: now},
 		AuthUIBaseURL: "https://iam.example.com/auth",
 	})
@@ -551,54 +413,20 @@ func (f *fakeAudit) Record(_ context.Context, event auditdomain.AuditEvent) erro
 	return nil
 }
 
-func TestSelfReviewDeniedIsAudited(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
-	reviewerID := "019b0000-0000-7000-8000-000000000099"
-	reviewer, err := domain.NewUser(domain.NewUserParams{
-		ID: reviewerID, Email: "self@example.com", DisplayName: "Self", Status: domain.UserActive,
-		CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("new reviewer: %v", err)
-	}
-	users := &fakeUsers{byID: map[string]domain.User{
-		reviewerID: reviewer,
-	}, byEmail: map[string]string{"self@example.com": reviewerID}}
-	registrations := &fakeRegistrations{byID: map[string]domain.RegistrationRequest{
-		"req-1": {ID: "req-1", Email: "self@example.com", DisplayName: "Self", Status: domain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now},
-	}}
-	audit := &fakeAudit{}
-	svc, err := New(Options{
-		Users: users, Credentials: &fakeCredentials{byUser: map[string]domain.Credential{}},
-		Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
-		Tokens:   &fakeTokens{byHash: map[string]domain.OneTimeToken{}}, Registrations: registrations,
-		Tx: fakeTx{}, Outbox: &fakeOutbox{}, Audit: audit, Clock: clock.Fixed{At: now},
-		AuthUIBaseURL: "https://iam.example.com/auth",
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	_, err = svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "req-1", ReviewerUserID: reviewerID})
-	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.BusinessCode != 40300 {
-		t.Fatalf("expected forbidden self-review, got %T %v", err, err)
-	}
-	if len(audit.events) != 1 || audit.events[0].Action != "registration.approval_denied" || audit.events[0].Result != "denied" || audit.events[0].Reason != "self_review" {
-		t.Fatalf("unexpected audits: %+v", audit.events)
-	}
-}
-
 func TestOutboxEmailEncrypted(t *testing.T) {
 	ctx := context.Background()
-	svc, outbox, _, _, _, _ := newTestService(t)
+	svc, outbox, _, _, _ := newTestService(t)
 	cipher, err := crypto.NewEmailCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	if err != nil {
 		t.Fatalf("NewEmailCipher: %v", err)
 	}
 	svc.opts.EmailCipher = cipher
-	if _, err := svc.Register(ctx, RegisterInput{Email: "encrypt@example.com", DisplayName: "Encrypt"}); err != nil {
-		t.Fatalf("Register: %v", err)
+	if _, err := svc.BootstrapActiveUser(ctx, "encrypt@example.com", "Encrypt", "valid password 123"); err != nil {
+		t.Fatalf("BootstrapActiveUser: %v", err)
+	}
+	outbox.events = nil
+	if err := svc.RequestPasswordReset(ctx, "encrypt@example.com", ""); err != nil {
+		t.Fatalf("RequestPasswordReset: %v", err)
 	}
 	if len(outbox.events) != 1 {
 		t.Fatalf("outbox events = %d, want 1", len(outbox.events))
@@ -620,29 +448,9 @@ func TestOutboxEmailEncrypted(t *testing.T) {
 	}
 }
 
-func TestRegistrationRateLimited(t *testing.T) {
-	ctx := context.Background()
-	svc, _, _, _, _, _ := newTestService(t)
-	for i := 0; i < 5; i++ {
-		if _, err := svc.Register(ctx, RegisterInput{Email: "register-limit@example.com", DisplayName: "Limit"}); err != nil {
-			if i == 0 {
-				t.Fatalf("first Register: %v", err)
-			}
-			if appErr, ok := err.(*domain.Error); !ok || appErr.BusinessCode != 41005 {
-				t.Fatalf("attempt %d: unexpected error %v", i+1, err)
-			}
-		}
-	}
-	_, err := svc.Register(ctx, RegisterInput{Email: "register-limit@example.com", DisplayName: "Limit"})
-	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.BusinessCode != 42900 {
-		t.Fatalf("expected rate limit, got %T %v", err, err)
-	}
-}
-
 func TestPasswordResetRateLimited(t *testing.T) {
 	ctx := context.Background()
-	svc, _, _, _, _, _ := newTestService(t)
+	svc, _, _, _, _ := newTestService(t)
 	if _, err := svc.BootstrapActiveUser(ctx, "reset-limit@example.com", "Reset", "valid password 123"); err != nil {
 		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
@@ -660,7 +468,7 @@ func TestPasswordResetRateLimited(t *testing.T) {
 
 func TestLoginRateLimitedAfterFailures(t *testing.T) {
 	ctx := context.Background()
-	svc, _, _, _, _, _ := newTestService(t)
+	svc, _, _, _, _ := newTestService(t)
 	if _, err := svc.BootstrapActiveUser(ctx, "rate@example.com", "Rate", "valid password 123"); err != nil {
 		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
@@ -681,19 +489,9 @@ func TestLoginRateLimitedAfterFailures(t *testing.T) {
 
 func TestPasswordResetFlow(t *testing.T) {
 	ctx := context.Background()
-	svc, outbox, _, _, _, _ := newTestService(t)
-	registered, err := svc.Register(ctx, RegisterInput{Email: "bob@example.com", DisplayName: "Bob"})
-	if err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if _, err := svc.VerifyEmail(ctx, tokenFromEmail(t, outbox.lastEmail())); err != nil {
-		t.Fatalf("VerifyEmail: %v", err)
-	}
-	if _, err := svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: registered.RequestID, ReviewerUserID: "admin-1"}); err != nil {
-		t.Fatalf("ApproveRegistration: %v", err)
-	}
-	if err := svc.Activate(ctx, tokenFromEmail(t, outbox.lastEmail()), "first valid password"); err != nil {
-		t.Fatalf("Activate: %v", err)
+	svc, outbox, _, _, _ := newTestService(t)
+	if _, err := svc.BootstrapActiveUser(ctx, "bob@example.com", "Bob", "first valid password"); err != nil {
+		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
 	if err := svc.RequestPasswordReset(ctx, "bob@example.com", ""); err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)

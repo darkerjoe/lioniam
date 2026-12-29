@@ -5,10 +5,6 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthLayout } from './components/AuthLayout';
 
 const Login = lazy(() => import('./pages/Login').then((module) => ({ default: module.Login })));
-const Register = lazy(() => import('./pages/Register').then((module) => ({ default: module.Register })));
-const VerifyEmail = lazy(() =>
-  import('./pages/VerifyEmail').then((module) => ({ default: module.VerifyEmail })),
-);
 const Activate = lazy(() => import('./pages/Activate').then((module) => ({ default: module.Activate })));
 const Account = lazy(() => import('./pages/Account').then((module) => ({ default: module.Account })));
 const ForgotPassword = lazy(() =>
@@ -36,8 +32,6 @@ export const router = createBrowserRouter(
       children: [
         { index: true, element: <Navigate to="/login" replace /> },
         { path: 'login', element: withSuspense(<Login />) },
-        { path: 'register', element: withSuspense(<Register />) },
-        { path: 'verify-email', element: withSuspense(<VerifyEmail />) },
         { path: 'activate', element: withSuspense(<Activate />) },
         { path: 'account', element: withSuspense(<Account />) },
         { path: 'forgot-password', element: withSuspense(<ForgotPassword />) },

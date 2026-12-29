@@ -184,52 +184,15 @@ func TestIdentityCredentialStoreCoverage(t *testing.T) {
 	}
 }
 
-func TestIdentityRegistrationAndTokenStoreCoverage(t *testing.T) {
+func TestIdentityTokenStoreCoverage(t *testing.T) {
 	ctx := context.Background()
 	pool := openIdentityCoveragePool(t, ctx)
 	now := time.Now().UTC().Truncate(time.Second)
-	registrations := NewRegistrationStore(pool)
 	requestID := ids.MustNew()
-	email := "identity-registration-" + requestID + "@example.com"
-	request := domain.RegistrationRequest{
-		ID: requestID, Email: email, DisplayName: "Registration Coverage",
-		Status: domain.RegistrationPendingEmailVerification, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := registrations.Create(ctx, request); err != nil {
-		t.Fatalf("create registration: %v", err)
-	}
-	if got, err := registrations.FindByID(ctx, requestID); err != nil || got.Email != email || got.Status != domain.RegistrationPendingEmailVerification {
-		t.Fatalf("find registration = %+v, %v", got, err)
-	}
-	if _, err := registrations.FindPendingReviewByEmail(ctx, email); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("pending review lookup err = %v, want ErrNotFound", err)
-	}
-	if got, err := registrations.FindLatestOpenByEmail(ctx, email); err != nil || got.ID != requestID {
-		t.Fatalf("latest open registration = %+v, %v", got, err)
-	}
-	request.Status = domain.RegistrationPendingReview
-	request.UpdatedAt = now.Add(time.Minute)
-	if err := registrations.Update(ctx, request); err != nil {
-		t.Fatalf("update registration: %v", err)
-	}
-	if got, err := registrations.FindPendingReviewByEmail(ctx, email); err != nil || got.ID != requestID {
-		t.Fatalf("pending review registration = %+v, %v", got, err)
-	}
-	if items, total, err := registrations.List(ctx, string(domain.RegistrationPendingReview), "", 10, 0); err != nil || total < 1 || len(items) == 0 {
-		t.Fatalf("list registrations total=%d len=%d err=%v", total, len(items), err)
-	}
-	request.Status = domain.RegistrationCompleted
-	request.UpdatedAt = now.Add(2 * time.Minute)
-	if err := registrations.Update(ctx, request); err != nil {
-		t.Fatalf("complete registration: %v", err)
-	}
-	if _, err := registrations.FindLatestOpenByEmail(ctx, email); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("completed latest registration err = %v, want ErrNotFound", err)
-	}
 
 	tokens := NewTokenStore(pool)
 	first := domain.OneTimeToken{
-		ID: ids.MustNew(), Purpose: domain.TokenEmailVerification,
+		ID: ids.MustNew(), Purpose: domain.TokenPasswordReset,
 		TokenHash: "identity-token-" + ids.MustNew(), SubjectType: domain.SubjectRegistrationRequest,
 		SubjectID: requestID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		Metadata: []byte(`{"source":"coverage"}`),
@@ -237,11 +200,11 @@ func TestIdentityRegistrationAndTokenStoreCoverage(t *testing.T) {
 	if err := tokens.Create(ctx, first); err != nil {
 		t.Fatalf("create token: %v", err)
 	}
-	consumed, err := tokens.Consume(ctx, first.TokenHash, domain.TokenEmailVerification, now)
+	consumed, err := tokens.Consume(ctx, first.TokenHash, domain.TokenPasswordReset, now)
 	if err != nil || consumed.SubjectID != requestID || string(consumed.Metadata) != `{"source": "coverage"}` && string(consumed.Metadata) != `{"source":"coverage"}` {
 		t.Fatalf("consumed token = %+v, %v", consumed, err)
 	}
-	if _, err := tokens.Consume(ctx, first.TokenHash, domain.TokenEmailVerification, now); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := tokens.Consume(ctx, first.TokenHash, domain.TokenPasswordReset, now); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("consumed token err = %v, want ErrNotFound", err)
 	}
 	second := domain.OneTimeToken{

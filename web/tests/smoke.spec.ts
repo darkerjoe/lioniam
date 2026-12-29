@@ -122,29 +122,4 @@ test('认证前端将授权应用品牌作为文本渲染', async ({ page }) => 
   expect(dialogShown).toBe(false);
 });
 
-test('认证前端注册申请表单可用', async ({ page }) => {
-  await mockSession(page);
-  let registerBody: Record<string, unknown> = {};
-  await page.route('**/v1/auth/register', async (route) => {
-    registerBody = route.request().postDataJSON() as Record<string, unknown>;
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        code: 0,
-        message: 'ok',
-        data: { request_id: 'reg-1', status: 'pending_email_verification' },
-      }),
-    });
-  });
-
-  await page.goto(`${authBase}/auth/register`);
-  await page.getByPlaceholder('name@example.com').fill('bob@example.com');
-  await page.getByPlaceholder('你的显示名称').fill('Bob');
-  await page.getByRole('button', { name: '提交申请' }).click();
-
-  await expect(page.getByText('请查收验证邮件')).toBeVisible();
-  expect(registerBody.email).toBe('bob@example.com');
-  expect(registerBody.display_name).toBe('Bob');
-});
 

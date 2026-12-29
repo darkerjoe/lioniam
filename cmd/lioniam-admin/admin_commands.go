@@ -13,7 +13,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"net/url"
@@ -25,7 +24,6 @@ import (
 	applicationservice "github.com/darkerjoe/lioniam/application/service"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	"github.com/darkerjoe/lioniam/bootstrap"
-	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -99,102 +97,6 @@ func createTenant(args []string) error {
 		if role, err := app.Authz.FindRoleByCode(ctx, tenant.ID(), "tenant_admin"); err == nil {
 			fmt.Printf("tenant_admin role: id=%s code=%s\n", role.ID, role.Code)
 		}
-		return nil
-	})
-}
-
-func approveRegistration(args []string) error {
-	fs := flag.NewFlagSet("approve-registration", flag.ContinueOnError)
-	reviewerEmail := fs.String("reviewer-email", "", "platform admin email (required)")
-	requestID := fs.String("request-id", "", "registration request ID")
-	email := fs.String("email", "", "applicant email (used when -request-id is empty)")
-	printLink := fs.Bool("print-link", false, "print the activation link (development only)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *reviewerEmail == "" || (*requestID == "" && *email == "") {
-		return fmt.Errorf("-reviewer-email and one of -request-id/-email are required")
-	}
-	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, cfg config.Config) error {
-		users := identityinfra.NewUserStore(app.DB)
-		reviewer, err := users.FindByEmail(ctx, normalizeCLIEmail(*reviewerEmail))
-		if err != nil {
-			return fmt.Errorf("reviewer not found: %w", err)
-		}
-		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID())
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("reviewer is not a platform admin")
-		}
-		id := strings.TrimSpace(*requestID)
-		if id == "" {
-			request, err := identityinfra.NewRegistrationStore(app.DB).FindPendingReviewByEmail(ctx, normalizeCLIEmail(*email))
-			if err != nil {
-				if errors.Is(err, identitydomain.ErrNotFound) {
-					return fmt.Errorf("no pending-review registration found for %s", *email)
-				}
-				return err
-			}
-			id = request.ID
-		}
-		result, err := app.Auth.ApproveRegistration(ctx, identityservice.ApproveRegistrationInput{
-			RequestID: id, ReviewerUserID: reviewer.ID(),
-		})
-		if err != nil {
-			return err
-		}
-		fmt.Printf("registration approved: request_id=%s user_id=%s\n", result.RequestID, result.UserID)
-		if *printLink {
-			printDevLink(cfg, "/activate", result.ActivationToken)
-		} else {
-			fmt.Println("activation email queued in outbox; run the worker with SMTP configured")
-		}
-		return nil
-	})
-}
-
-func rejectRegistration(args []string) error {
-	fs := flag.NewFlagSet("reject-registration", flag.ContinueOnError)
-	reviewerEmail := fs.String("reviewer-email", "", "platform admin email (required)")
-	requestID := fs.String("request-id", "", "registration request ID")
-	email := fs.String("email", "", "applicant email (used when -request-id is empty)")
-	reason := fs.String("reason", "", "reject reason")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *reviewerEmail == "" || (*requestID == "" && *email == "") {
-		return fmt.Errorf("-reviewer-email and one of -request-id/-email are required")
-	}
-	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
-		users := identityinfra.NewUserStore(app.DB)
-		reviewer, err := users.FindByEmail(ctx, normalizeCLIEmail(*reviewerEmail))
-		if err != nil {
-			return fmt.Errorf("reviewer not found: %w", err)
-		}
-		ok, err := authzinfra.NewPlatformAdminStore(app.DB).IsPlatformAdmin(ctx, reviewer.ID())
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("reviewer is not a platform admin")
-		}
-		id := strings.TrimSpace(*requestID)
-		if id == "" {
-			request, err := identityinfra.NewRegistrationStore(app.DB).FindPendingReviewByEmail(ctx, normalizeCLIEmail(*email))
-			if err != nil {
-				if errors.Is(err, identitydomain.ErrNotFound) {
-					return fmt.Errorf("no pending-review registration found for %s", *email)
-				}
-				return err
-			}
-			id = request.ID
-		}
-		if err := app.Auth.RejectRegistration(ctx, id, reviewer.ID(), *reason); err != nil {
-			return err
-		}
-		fmt.Printf("registration rejected: request_id=%s\n", id)
 		return nil
 	})
 }

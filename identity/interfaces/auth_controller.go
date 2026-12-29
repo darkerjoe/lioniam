@@ -178,42 +178,6 @@ func (c *AuthController) Logout(ctx *mvc.Context) error {
 	return c.ok(ctx, map[string]any{})
 }
 
-// Register 提交注册申请。
-func (c *AuthController) Register(ctx *mvc.Context) error {
-	if c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
-	}
-	if err := c.validateCSRF(ctx); err != nil {
-		return c.fail(ctx, err)
-	}
-	result, err := c.Service.Register(ctx.Request.Ctx(), identityservice.RegisterInput{
-		Email:             ctx.Input("email"),
-		DisplayName:       ctx.Input("display_name"),
-		RequestedTenantID: ctx.Input("requested_tenant_id"),
-		SourceAppID:       ctx.Input("source_app_id"),
-		IP:                ctx.Request.ClientIp(),
-	})
-	if err != nil {
-		return c.fail(ctx, err)
-	}
-	return c.ok(ctx, map[string]any{"request_id": result.RequestID, "status": result.Status})
-}
-
-// Verify 验证注册邮箱。
-func (c *AuthController) Verify(ctx *mvc.Context) error {
-	if c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
-	}
-	if err := c.validateCSRF(ctx); err != nil {
-		return c.fail(ctx, err)
-	}
-	result, err := c.Service.VerifyEmail(ctx.Request.Ctx(), ctx.Input("token"))
-	if err != nil {
-		return c.fail(ctx, err)
-	}
-	return c.ok(ctx, map[string]any{"request_id": result.RequestID, "status": result.Status})
-}
-
 // Activate 设置密码并激活账号。
 func (c *AuthController) Activate(ctx *mvc.Context) error {
 	if c.Service == nil {

@@ -35,19 +35,6 @@ const (
 	UserDeleted         UserStatus = "deleted"
 )
 
-// RegistrationStatus 是注册申请状态。
-type RegistrationStatus string
-
-const (
-	RegistrationPendingEmailVerification  RegistrationStatus = "pending_email_verification"
-	RegistrationPendingReview             RegistrationStatus = "pending_review"
-	RegistrationApprovedPendingActivation RegistrationStatus = "approved_pending_activation"
-	RegistrationCompleted                 RegistrationStatus = "completed"
-	RegistrationRejected                  RegistrationStatus = "rejected"
-	RegistrationCancelled                 RegistrationStatus = "cancelled"
-	RegistrationExpired                   RegistrationStatus = "expired"
-)
-
 // TokenPurpose 是一次性令牌用途。
 type TokenPurpose string
 
@@ -365,23 +352,6 @@ type OneTimeToken struct {
 }
 
 // RegistrationRequest 是用户注册申请。
-type RegistrationRequest struct {
-	ID                string
-	Email             string
-	DisplayName       string
-	RequestedTenantID string
-	SourceAppID       string
-	Status            RegistrationStatus
-	EmailVerifiedAt   *time.Time
-	ReviewedByUserID  string
-	ReviewedAt        *time.Time
-	RejectReason      string
-	CreatedUserID     string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	ExpiresAt         *time.Time
-}
-
 // Error 复用平台结构化错误模型，同时保留身份上下文的历史业务码与 HTTP 状态。
 type Error = platformdomain.Error
 
@@ -508,11 +478,3 @@ type TokenRepository interface {
 }
 
 // RegistrationRepository 是注册申请仓储端口。
-type RegistrationRepository interface {
-	Create(ctx context.Context, request RegistrationRequest) error
-	FindByID(ctx context.Context, id string) (RegistrationRequest, error)
-	FindLatestOpenByEmail(ctx context.Context, email string) (RegistrationRequest, error)
-	FindPendingReviewByEmail(ctx context.Context, email string) (RegistrationRequest, error)
-	Update(ctx context.Context, request RegistrationRequest) error
-	List(ctx context.Context, status, tenantID string, limit, offset int) ([]RegistrationRequest, int64, error)
-}

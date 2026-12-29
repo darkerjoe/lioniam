@@ -34,7 +34,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|approve-registration|reject-registration|invite|create-app|ensure-admin-client|set-claim-policy|set-user-profile|create-app-secret|list-app-secrets|retire-app-secret|revoke-app-secret|create-app-request|list-app-requests|approve-app-request|reject-app-request|register-resource-type|register-permission|register-signing-key|activate-signing-key|retire-signing-key|list-signing-keys|shadow-history|history-backfill|history-align-checkpoint> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: lioniam-admin <version|gen-key|bootstrap-admin|create-tenant|invite|create-app|ensure-admin-client|set-claim-policy|set-user-profile|create-app-secret|list-app-secrets|retire-app-secret|revoke-app-secret|create-app-request|list-app-requests|approve-app-request|reject-app-request|register-resource-type|register-permission|register-signing-key|activate-signing-key|retire-signing-key|list-signing-keys|shadow-history|history-backfill|history-align-checkpoint> [flags]")
 		return nil
 	}
 	switch os.Args[1] {
@@ -47,10 +47,6 @@ func run() error {
 		return bootstrapAdmin(os.Args[2:])
 	case "create-tenant":
 		return createTenant(os.Args[2:])
-	case "approve-registration":
-		return approveRegistration(os.Args[2:])
-	case "reject-registration":
-		return rejectRegistration(os.Args[2:])
 	case "invite":
 		return inviteUser(os.Args[2:])
 	case "create-app":

@@ -25,6 +25,12 @@ func newMVCDispatcher(controller *identityinterfaces.AuthController, tracer core
 	dispatcher := mvc.New(mvc.Options{Tracer: tracer})
 	dispatcher.Controller("auth", controller)
 	for _, route := range []mvc.Route{
+		{Name: "auth.session", Methods: []string{"GET"}, Path: "/v1/auth/session", Controller: "auth", Action: "session"},
+		{Name: "auth.flow", Methods: []string{"GET"}, Path: "/v1/auth/flow", Controller: "auth", Action: "flow"},
+		{Name: "auth.logout", Methods: []string{"POST"}, Path: "/v1/auth/logout", Controller: "auth", Action: "logout"},
+		{Name: "auth.activate", Methods: []string{"POST"}, Path: "/v1/auth/activate", Controller: "auth", Action: "activate"},
+		{Name: "auth.forgot", Methods: []string{"POST"}, Path: "/v1/auth/forgot", Controller: "auth", Action: "forgot"},
+		{Name: "auth.reset", Methods: []string{"POST"}, Path: "/v1/auth/reset", Controller: "auth", Action: "reset"},
 		{Name: "auth.methods", Methods: []string{"GET"}, Path: "/v1/auth/methods", Controller: "auth", Action: "methods"},
 		{Name: "auth.password.login", Methods: []string{"POST"}, Path: "/v1/auth/password/login", Controller: "auth", Action: "loginpassword"},
 		{Name: "auth.sms.start", Methods: []string{"POST"}, Path: "/v1/auth/sms/start", Controller: "auth", Action: "startsms"},

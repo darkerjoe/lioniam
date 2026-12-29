@@ -42,32 +42,6 @@ export type AdminUser = {
   deleted_at: string | null;
 };
 
-export type RegistrationStatus =
-  | 'pending_email_verification'
-  | 'pending_review'
-  | 'approved_pending_activation'
-  | 'completed'
-  | 'rejected'
-  | 'cancelled'
-  | 'expired';
-
-export type RegistrationRequest = {
-  id: string;
-  email: string;
-  display_name: string;
-  requested_tenant_id: string | null;
-  source_app_id: string | null;
-  status: RegistrationStatus;
-  email_verified_at: string | null;
-  reviewed_by_user_id: string | null;
-  reviewed_at: string | null;
-  reject_reason: string | null;
-  created_user_id: string | null;
-  expires_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
 export type TenantStatus = 'active' | 'disabled' | 'pending_deletion' | 'deleted';
 
 export type Tenant = {

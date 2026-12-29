@@ -82,8 +82,6 @@ func TestAdminCLIRequiredFlagValidation(t *testing.T) {
 	}{
 		{"bootstrap-admin", nil, bootstrapAdmin},
 		{"create-tenant", nil, createTenant},
-		{"approve-registration", nil, approveRegistration},
-		{"reject-registration", nil, rejectRegistration},
 		{"invite", nil, inviteUser},
 		{"create-app", nil, createApplication},
 		{"set-user-profile missing fields", []string{"-email", "user@example.com"}, setUserProfile},

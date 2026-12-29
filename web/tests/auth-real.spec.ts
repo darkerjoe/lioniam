@@ -35,15 +35,8 @@ test.describe('real backend auth', () => {
     await expect(page.getByRole('button', { name: /登\s*录/ })).toBeVisible();
   });
 
-  test('注册申请与忘记密码走真实 API', async ({ page }) => {
+  test('忘记密码走真实 API', async ({ page }) => {
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const email = `e2e-register-${suffix}@example.com`;
-
-    await page.goto(`${authBase}/auth/register`);
-    await page.getByPlaceholder('name@example.com').fill(email);
-    await page.getByPlaceholder('你的显示名称').fill('E2E Register');
-    await page.getByRole('button', { name: '提交申请' }).click();
-    await expect(page.getByText('请查收验证邮件')).toBeVisible();
 
     await page.goto(`${authBase}/auth/forgot-password`);
     await page.getByPlaceholder('name@example.com').fill(`e2e-forgot-${suffix}@example.com`);

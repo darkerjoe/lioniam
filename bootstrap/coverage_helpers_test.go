@@ -106,7 +106,6 @@ func TestBootstrapServiceHelpersWithoutDatabase(t *testing.T) {
 		func() error { _, err := newApplicationEventQuery(nil, cfg); return err },
 		func() error { _, err := newApplicationRequestQuery(nil); return err },
 		func() error { _, err := newUserQuery(nil); return err },
-		func() error { _, err := newRegistrationQuery(nil); return err },
 		func() error { _, err := newOAuthFlowService(nil); return err },
 		func() error { _, err := newAuditQueryService(nil); return err },
 		func() error { _, err := newAuthzService(nil); return err },

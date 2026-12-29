@@ -73,10 +73,6 @@ func identityInterfaceHandlers() []struct {
 		{"AdminUserDisable", (*API).AdminUserDisable},
 		{"AdminUserEnable", (*API).AdminUserEnable},
 		{"AdminUserDelete", (*API).AdminUserDelete},
-		{"AdminRegistrationRequests", (*API).AdminRegistrationRequests},
-		{"AdminRegistrationRequestItem", (*API).AdminRegistrationRequestItem},
-		{"AdminApproveRegistration", (*API).AdminApproveRegistration},
-		{"AdminRejectRegistration", (*API).AdminRejectRegistration},
 	}
 }
 
@@ -163,7 +159,7 @@ func TestIdentityInterfaceRequiresPlatformOrTenantReviewer(t *testing.T) {
 	api := identityInterfaceAPI(identityInterfaceAdminToken(), nil, authz)
 	for _, name := range []string{
 		"AdminUsersCollection", "AdminUserItem", "AdminUserDisable", "AdminUserEnable",
-		"AdminUserDelete", "AdminRegistrationRequests",
+		"AdminUserDelete",
 	} {
 		for _, handler := range identityInterfaceHandlers() {
 			if handler.name != name {
@@ -195,14 +191,6 @@ func TestIdentityInterfaceValidationPaths(t *testing.T) {
 		{"list users wrong method", (*API).AdminUsersCollection, http.MethodPost, "/", "", nil, http.StatusMethodNotAllowed},
 		{"get user missing", (*API).AdminUserItem, http.MethodGet, "/", "", params, http.StatusNotFound},
 		{"patch user invalid body", (*API).AdminUserItem, http.MethodPatch, "/", `{`, params, http.StatusBadRequest},
-		{"list registrations invalid status", (*API).AdminRegistrationRequests, http.MethodGet, "/?status=invalid", "", nil, http.StatusBadRequest},
-		{"list registrations invalid tenant", (*API).AdminRegistrationRequests, http.MethodGet, "/?tenant_id=not-a-uuid", "", nil, http.StatusBadRequest},
-		{"list registrations wrong method", (*API).AdminRegistrationRequests, http.MethodPost, "/", "", nil, http.StatusMethodNotAllowed},
-		{"get registration missing", (*API).AdminRegistrationRequestItem, http.MethodGet, "/", "", params, http.StatusNotFound},
-		{"approve registration invalid body", (*API).AdminApproveRegistration, http.MethodPost, "/", `{`, params, http.StatusBadRequest},
-		{"approve registration missing", (*API).AdminApproveRegistration, http.MethodPost, "/", `{}`, params, http.StatusNotFound},
-		{"reject registration invalid body", (*API).AdminRejectRegistration, http.MethodPost, "/", `{`, params, http.StatusBadRequest},
-		{"reject registration missing", (*API).AdminRejectRegistration, http.MethodPost, "/", `{"reason":"no"}`, params, http.StatusNotFound},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -212,47 +200,6 @@ func TestIdentityInterfaceValidationPaths(t *testing.T) {
 				t.Fatalf("status = %d, want %d: %+v", status, test.want, reply)
 			}
 		})
-	}
-}
-
-func TestIdentityInterfaceRegistrationReviewAuthorization(t *testing.T) {
-	authz := &identityInterfacePermission{}
-	api := identityAPIWithAuthz(authz)
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, nil, ""); err != nil {
-		t.Fatalf("nil request review: %v", err)
-	}
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, &identitydomain.RegistrationRequest{}, ""); err != nil {
-		t.Fatalf("request without tenant review: %v", err)
-	}
-	request := &identitydomain.RegistrationRequest{RequestedTenantID: identityInterfaceTenantID}
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, request, ""); err != nil {
-		t.Fatalf("tenant review: %v", err)
-	}
-	if len(authz.tenants) != 1 || authz.tenants[0] != identityInterfaceTenantID {
-		t.Fatalf("checked tenants = %+v", authz.tenants)
-	}
-	otherTenant := "019b0000-0000-7000-8000-000000003099"
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, request, otherTenant); err != nil {
-		t.Fatalf("cross tenant review: %v", err)
-	}
-	if len(authz.tenants) != 3 || authz.tenants[1] != identityInterfaceTenantID || authz.tenants[2] != otherTenant {
-		t.Fatalf("checked tenants = %+v", authz.tenants)
-	}
-	authz.tenantErr = errors.New("not allowed")
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, request, ""); err == nil {
-		t.Fatal("denied tenant review must fail")
-	}
-	authz.platformErr = errors.New("not admin")
-	if err := api.requireRegistrationReview(context.Background(), identityInterfaceUserID, nil, ""); err == nil {
-		t.Fatal("denied platform review must fail")
-	}
-}
-
-func identityAPIWithAuthz(authz *identityInterfacePermission) *API {
-	return &API{
-		Service: &identityservice.AuthService{},
-		Tokens:  identityInterfaceTokens{token: identityInterfaceAdminToken()},
-		Authz:   authz,
 	}
 }
 
@@ -302,15 +249,6 @@ func TestIdentityInterfaceHelpers(t *testing.T) {
 	response := userResponse(user)
 	if response["id"] != identityInterfaceUserID || response["locale"] != "en-US" || response["status"] != identitydomain.UserActive {
 		t.Fatalf("userResponse = %+v", response)
-	}
-	registration := identitydomain.RegistrationRequest{
-		ID: identityInterfaceRequestID, Email: "identity-interface@example.com", DisplayName: "Identity Interface",
-		RequestedTenantID: identityInterfaceTenantID, Status: identitydomain.RegistrationPendingReview,
-		CreatedAt: identityInterfaceNow, UpdatedAt: identityInterfaceNow,
-	}
-	registrationPayload := registrationResponse(registration)
-	if registrationPayload["id"] != identityInterfaceRequestID || registrationPayload["reviewed_by_user_id"] != nil {
-		t.Fatalf("registrationResponse = %+v", registrationPayload)
 	}
 	authMap := authUser(user)
 	if authMap["id"] != identityInterfaceUserID || authMap["display_name"] != "Identity Interface" {

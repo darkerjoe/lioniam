@@ -257,35 +257,3 @@ func (s *AuthService) RequestUserDeletion(ctx context.Context, targetUserID, act
 		})
 	})
 }
-
-func (s *AuthService) ListRegistrationRequests(ctx context.Context, status, tenantID string, limit, offset int) ([]domain.RegistrationRequest, int64, error) {
-	switch domain.RegistrationStatus(status) {
-	case "", domain.RegistrationPendingEmailVerification, domain.RegistrationPendingReview,
-		domain.RegistrationApprovedPendingActivation, domain.RegistrationCompleted,
-		domain.RegistrationRejected, domain.RegistrationCancelled, domain.RegistrationExpired:
-	default:
-		return nil, 0, domain.ErrBadRequest("invalid registration status")
-	}
-	if tenantID != "" {
-		if _, err := uuid.Parse(tenantID); err != nil {
-			return nil, 0, domain.ErrBadRequest("invalid tenant_id")
-		}
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	return s.opts.Registrations.List(ctx, status, tenantID, limit, offset)
-}
-
-func (s *AuthService) GetRegistrationRequest(ctx context.Context, requestID string) (domain.RegistrationRequest, error) {
-	if _, err := uuid.Parse(requestID); err != nil {
-		return domain.RegistrationRequest{}, domain.ErrNotFound
-	}
-	return s.opts.Registrations.FindByID(ctx, requestID)
-}

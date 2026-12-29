@@ -62,21 +62,21 @@ func identityAdminUser(t *testing.T, id, email string, status domain.UserStatus)
 	return user
 }
 
-func identityAdminFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeCredentials, *fakeSessions, *fakeRegistrations, *fakeOutbox, *identityAdminAudit, *identityAdminRefresh) {
+func identityAdminFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeCredentials, *fakeSessions, *fakeOutbox, *identityAdminAudit, *identityAdminRefresh) {
 	t.Helper()
-	svc, outbox, _, registrations, sessions, _ := newTestService(t)
+	svc, outbox, _, sessions, _ := newTestService(t)
 	users := svc.opts.Users.(*fakeUsers)
 	credentials := svc.opts.Credentials.(*fakeCredentials)
 	audit := &identityAdminAudit{}
 	refresh := &identityAdminRefresh{}
 	svc.opts.Audit = audit
 	svc.opts.RefreshTokens = refresh
-	return svc, users, credentials, sessions, registrations, outbox, audit, refresh
+	return svc, users, credentials, sessions, outbox, audit, refresh
 }
 
 func TestIdentityUpdateUserProfileCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, _, _, _, outbox, audit, _ := identityAdminFixture(t)
+	svc, users, _, _, outbox, audit, _ := identityAdminFixture(t)
 	user := identityAdminUser(t, "019b0000-0000-7000-8000-000000007001", "profile@example.com", domain.UserActive)
 	if err := users.Create(ctx, user); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -133,7 +133,7 @@ func TestIdentityUpdateUserProfileCoverage(t *testing.T) {
 
 func TestIdentityUserAdminCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, _, sessions, _, _, audit, refresh := identityAdminFixture(t)
+	svc, users, _, sessions, _, audit, refresh := identityAdminFixture(t)
 	active := identityAdminUser(t, "019b0000-0000-7000-8000-000000007011", "active@example.com", domain.UserActive)
 	disabled := identityAdminUser(t, "019b0000-0000-7000-8000-000000007012", "disabled@example.com", domain.UserDisabled)
 	pending := identityAdminUser(t, "019b0000-0000-7000-8000-000000007013", "pending@example.com", domain.UserPending)
@@ -236,37 +236,9 @@ func TestIdentityUserAdminCoverage(t *testing.T) {
 	}
 }
 
-func TestIdentityRegistrationAdminCoverage(t *testing.T) {
-	ctx := context.Background()
-	svc, _, _, _, registrations, _, _, _ := identityAdminFixture(t)
-	if _, _, err := svc.ListRegistrationRequests(ctx, "invalid", "", 0, 0); err == nil {
-		t.Fatal("invalid registration status must fail")
-	}
-	if _, _, err := svc.ListRegistrationRequests(ctx, "", "not-a-uuid", 0, 0); err == nil {
-		t.Fatal("invalid tenant id must fail")
-	}
-	request := domain.RegistrationRequest{
-		ID: "019b0000-0000-7000-8000-000000007031", Email: "registrations@example.com", DisplayName: "Registrations",
-		Status: domain.RegistrationPendingReview, CreatedAt: identityAdminNow, UpdatedAt: identityAdminNow,
-	}
-	registrations.byID[request.ID] = request
-	if list, total, err := svc.ListRegistrationRequests(ctx, string(domain.RegistrationPendingReview), "", 0, -1); err != nil || total != 1 || len(list) != 1 {
-		t.Fatalf("ListRegistrationRequests total=%d len=%d err=%v", total, len(list), err)
-	}
-	if _, err := svc.GetRegistrationRequest(ctx, "not-a-uuid"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("GetRegistrationRequest invalid id err = %v", err)
-	}
-	if got, err := svc.GetRegistrationRequest(ctx, request.ID); err != nil || got.ID != request.ID {
-		t.Fatalf("GetRegistrationRequest = %+v, %v", got, err)
-	}
-	if _, err := svc.GetRegistrationRequest(ctx, "019b0000-0000-7000-8000-000000007099"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("GetRegistrationRequest missing err = %v", err)
-	}
-}
-
 func TestIdentityRecordAuditAndBootstrapCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, credentials, _, _, outbox, audit, _ := identityAdminFixture(t)
+	svc, users, credentials, _, outbox, audit, _ := identityAdminFixture(t)
 	if err := svc.recordAudit(ctx, auditdomain.AuditEvent{}); err != nil {
 		t.Fatalf("recordAudit defaults: %v", err)
 	}

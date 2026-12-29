@@ -73,10 +73,6 @@ test('管理后台通过 iam-admin PKCE 登录并显示当前用户', async ({ p
       await envelope([], { page: 1, size: 1, total: 0, pages: 0 });
       return;
     }
-    if (url.pathname === '/v1/admin/registration-requests') {
-      await envelope([], { page: 1, size: 1, total: 0, pages: 0 });
-      return;
-    }
     await envelope([]);
   });
 

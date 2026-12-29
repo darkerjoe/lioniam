@@ -45,16 +45,6 @@ type API struct {
 	Tokens    TokenVerifier
 }
 
-type registrationApproveBody struct {
-	TenantID string   `json:"tenant_id"`
-	RoleIDs  []string `json:"role_ids"`
-	Note     string   `json:"note"`
-}
-
-type registrationRejectBody struct {
-	Reason string `json:"reason"`
-}
-
 type userProfileBody struct {
 	DisplayName   *string         `json:"display_name"`
 	Locale        *string         `json:"locale"`
@@ -188,160 +178,6 @@ func (a *API) changeUserState(ctx context.Context, invocation core.Invocation, a
 	return response.OK(userResponse(user)), nil
 }
 
-func (a *API) AdminRegistrationRequests(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
-		return response.Fail(http.StatusServiceUnavailable, 50300, "identity service unavailable"), nil
-	}
-	r, err := rawRequest(invocation)
-	if err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
-	}
-	access, err := a.authenticateAdmin(ctx, r)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	if r.Method != http.MethodGet {
-		return response.Fail(http.StatusMethodNotAllowed, 40500, "method not allowed"), nil
-	}
-	tenantID := strings.TrimSpace(r.URL.Query().Get("tenant_id"))
-	if tenantID != "" {
-		if err := a.Authz.CheckTenantPermission(ctx, access.SubjectID, tenantID, "iam.registration.review"); err != nil {
-			return a.fail(err), nil
-		}
-	} else if err := a.Authz.CheckPlatformAdmin(ctx, access.SubjectID); err != nil {
-		return a.fail(err), nil
-	}
-	page, size, err := parsePagination(r)
-	if err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
-	}
-	if a.Queries != nil {
-		result, queryErr := ddquery.DispatchTyped[identityservice.ListRegistrationRequestsQuery, identityservice.ListRegistrationRequestsResult](ctx, a.Queries, identityservice.ListRegistrationRequestsQuery{
-			Status: r.URL.Query().Get("status"), TenantID: tenantID, Limit: size, Offset: (page - 1) * size,
-		})
-		if queryErr != nil {
-			return a.fail(queryErr), nil
-		}
-		return pageReply(result.Items, page, size, result.Total), nil
-	}
-	requests, total, err := a.Service.ListRegistrationRequests(ctx, r.URL.Query().Get("status"), tenantID, size, (page-1)*size)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	items := make([]map[string]any, 0, len(requests))
-	for _, request := range requests {
-		items = append(items, registrationResponse(request))
-	}
-	return pageReply(items, page, size, total), nil
-}
-
-func (a *API) AdminRegistrationRequestItem(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
-		return response.Fail(http.StatusServiceUnavailable, 50300, "identity service unavailable"), nil
-	}
-	r, err := rawRequest(invocation)
-	if err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
-	}
-	access, err := a.authenticateAdmin(ctx, r)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	request, err := a.Service.GetRegistrationRequest(ctx, pathParam(invocation, "request_id"))
-	if err != nil {
-		return a.fail(err), nil
-	}
-	if err := a.requireRegistrationReview(ctx, access.SubjectID, &request, ""); err != nil {
-		return a.fail(err), nil
-	}
-	return response.OK(registrationResponse(request)), nil
-}
-
-func (a *API) AdminApproveRegistration(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
-		return response.Fail(http.StatusServiceUnavailable, 50300, "identity service unavailable"), nil
-	}
-	r, err := rawRequest(invocation)
-	if err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
-	}
-	access, err := a.authenticateAdmin(ctx, r)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	var body registrationApproveBody
-	if err := decodeRequiredJSON(r, &body); err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
-	}
-	request, err := a.Service.GetRegistrationRequest(ctx, pathParam(invocation, "request_id"))
-	if err != nil {
-		return a.fail(err), nil
-	}
-	if err := a.requireRegistrationReview(ctx, access.SubjectID, &request, body.TenantID); err != nil {
-		return a.fail(err), nil
-	}
-	if _, err := a.Service.ApproveRegistration(ctx, identityservice.ApproveRegistrationInput{
-		RequestID: request.ID, ReviewerUserID: access.SubjectID, TenantID: body.TenantID,
-		RoleIDs: body.RoleIDs, Note: body.Note,
-	}); err != nil {
-		return a.fail(err), nil
-	}
-	updated, err := a.Service.GetRegistrationRequest(ctx, request.ID)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	return response.OK(registrationResponse(updated)), nil
-}
-
-func (a *API) AdminRejectRegistration(ctx context.Context, invocation core.Invocation) (core.Reply, error) {
-	if a.Service == nil || a.Tokens == nil || a.Authz == nil {
-		return response.Fail(http.StatusServiceUnavailable, 50300, "identity service unavailable"), nil
-	}
-	r, err := rawRequest(invocation)
-	if err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, err.Error()), nil
-	}
-	access, err := a.authenticateAdmin(ctx, r)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	var body registrationRejectBody
-	if err := decodeRequiredJSON(r, &body); err != nil {
-		return response.Fail(http.StatusBadRequest, 40000, "invalid request body"), nil
-	}
-	request, err := a.Service.GetRegistrationRequest(ctx, pathParam(invocation, "request_id"))
-	if err != nil {
-		return a.fail(err), nil
-	}
-	if err := a.requireRegistrationReview(ctx, access.SubjectID, &request, ""); err != nil {
-		return a.fail(err), nil
-	}
-	if err := a.Service.RejectRegistration(ctx, request.ID, access.SubjectID, body.Reason); err != nil {
-		return a.fail(err), nil
-	}
-	updated, err := a.Service.GetRegistrationRequest(ctx, request.ID)
-	if err != nil {
-		return a.fail(err), nil
-	}
-	return response.OK(registrationResponse(updated)), nil
-}
-
-func (a *API) requireRegistrationReview(ctx context.Context, userID string, request *identitydomain.RegistrationRequest, requestedTenantID string) error {
-	if request == nil || request.RequestedTenantID == "" {
-		return a.Authz.CheckPlatformAdmin(ctx, userID)
-	}
-	tenants := []string{request.RequestedTenantID}
-	if requestedTenantID != "" && requestedTenantID != request.RequestedTenantID {
-		tenants = append(tenants, requestedTenantID)
-	}
-	for _, tenantID := range tenants {
-		if err := a.Authz.CheckTenantPermission(ctx, userID, tenantID, "iam.registration.review"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (a *API) authenticateAdmin(ctx context.Context, r *http.Request) (oauthservice.AccessToken, error) {
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(strings.ToLower(header), "bearer ") {
@@ -455,17 +291,6 @@ func userResponse(user identitydomain.User) map[string]any {
 		"locale":         nullable(user.Locale()), "timezone": nullable(user.Timezone()), "status": user.Status(),
 		"last_login_at": user.LastLoginAt(), "created_at": user.CreatedAt(), "updated_at": user.UpdatedAt(),
 		"disabled_at": user.DisabledAt(), "deleted_at": user.DeletedAt(),
-	}
-}
-
-func registrationResponse(request identitydomain.RegistrationRequest) map[string]any {
-	return map[string]any{
-		"id": request.ID, "email": request.Email, "display_name": request.DisplayName,
-		"requested_tenant_id": nullable(request.RequestedTenantID), "source_app_id": nullable(request.SourceAppID),
-		"status": request.Status, "email_verified_at": request.EmailVerifiedAt,
-		"reviewed_by_user_id": nullable(request.ReviewedByUserID), "reviewed_at": request.ReviewedAt,
-		"reject_reason": nullable(request.RejectReason), "created_user_id": nullable(request.CreatedUserID),
-		"expires_at": request.ExpiresAt, "created_at": request.CreatedAt, "updated_at": request.UpdatedAt,
 	}
 }
 

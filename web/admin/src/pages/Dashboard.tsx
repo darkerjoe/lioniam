@@ -4,7 +4,6 @@ import {
   AppstoreOutlined,
   BankOutlined,
   SafetyCertificateOutlined,
-  SolutionOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import { LionPageHeader, LionStatCard } from '@dmt/lionui-react';
@@ -13,7 +12,6 @@ import {
   listApplications,
   listInvitations,
   listMembers,
-  listRegistrationRequests,
   listTenants,
   listTenantRoles,
   listUsers,
@@ -26,7 +24,6 @@ type Counts = {
   users?: number;
   tenants?: number;
   applications?: number;
-  registrations?: number;
   members?: number;
   invitations?: number;
   roles?: number;
@@ -48,35 +45,29 @@ export function Dashboard() {
       setError('');
       try {
         if (me?.platform_admin) {
-          const [users, tenants, applications, registrations] = await Promise.all([
+          const [users, tenants, applications] = await Promise.all([
             listUsers({ page: 1, size: 1 }),
             listTenants({ page: 1, size: 1 }),
             listApplications({ page: 1, size: 1 }),
-            listRegistrationRequests({ status: 'pending_review', page: 1, size: 1 }),
           ]);
           if (active) {
             setCounts({
               users: users.meta.total,
               tenants: tenants.meta.total,
               applications: applications.meta.total,
-              registrations: registrations.meta.total,
             });
           }
         } else if (selectedTenantId) {
-          const [members, invitations, roles, registrations] = await Promise.all([
+          const [members, invitations, roles] = await Promise.all([
             listMembers(selectedTenantId, { page: 1, size: 1 }),
             listInvitations(selectedTenantId, { status: 'pending', page: 1, size: 1 }),
             listTenantRoles(selectedTenantId, { page: 1, size: 1 }),
-            listRegistrationRequests({
-              status: 'pending_review', tenantId: selectedTenantId, page: 1, size: 1,
-            }),
           ]);
           if (active) {
             setCounts({
               members: members.meta.total,
               invitations: invitations.meta.total,
               roles: roles.meta.total,
-              registrations: registrations.meta.total,
             });
           }
         }
@@ -101,13 +92,11 @@ export function Dashboard() {
         { title: '用户', value: counts.users, icon: <TeamOutlined /> },
         { title: '租户', value: counts.tenants, icon: <BankOutlined /> },
         { title: '应用', value: counts.applications, icon: <AppstoreOutlined /> },
-        { title: '待审注册申请', value: counts.registrations, icon: <SolutionOutlined /> },
       ]
     : [
         { title: '成员', value: counts.members, icon: <TeamOutlined /> },
-        { title: '待处理邀请', value: counts.invitations, icon: <SolutionOutlined /> },
+        { title: '待处理邀请', value: counts.invitations, icon: <SafetyCertificateOutlined /> },
         { title: '角色', value: counts.roles, icon: <SafetyCertificateOutlined /> },
-        { title: '待审注册申请', value: counts.registrations, icon: <SolutionOutlined /> },
       ];
 
   return (

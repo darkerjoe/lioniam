@@ -105,10 +105,6 @@ test('管理后台用户停用与角色、应用、租户页面主流程', async
       await pageEnvelope([], 0);
       return;
     }
-    if (url.pathname === '/v1/admin/registration-requests' && method === 'GET') {
-      await pageEnvelope([], 0);
-      return;
-    }
     await envelope([]);
   });
 

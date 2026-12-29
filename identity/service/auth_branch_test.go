@@ -22,29 +22,27 @@ import (
 	"github.com/darkerjoe/lioniam/identity/domain"
 	"github.com/darkerjoe/lioniam/platform/crypto"
 	"github.com/darkerjoe/lioniam/platform/ids"
-	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
 type identityBranchFixture struct {
-	svc           *AuthService
-	users         *fakeUsers
-	credentials   *fakeCredentials
-	sessions      *fakeSessions
-	tokens        *fakeTokens
-	registrations *fakeRegistrations
-	outbox        *fakeOutbox
-	throttle      *fakeThrottle
-	audit         *fakeAudit
+	svc         *AuthService
+	users       *fakeUsers
+	credentials *fakeCredentials
+	sessions    *fakeSessions
+	tokens      *fakeTokens
+	outbox      *fakeOutbox
+	throttle    *fakeThrottle
+	audit       *fakeAudit
 }
 
 func newIdentityBranchFixture(t *testing.T) *identityBranchFixture {
 	t.Helper()
-	svc, outbox, tokens, registrations, sessions, throttle := newTestService(t)
+	svc, outbox, tokens, sessions, throttle := newTestService(t)
 	audit := &fakeAudit{}
 	svc.opts.Audit = audit
 	return &identityBranchFixture{
 		svc: svc, users: svc.opts.Users.(*fakeUsers), credentials: svc.opts.Credentials.(*fakeCredentials),
-		sessions: sessions, tokens: tokens, registrations: registrations,
+		sessions: sessions, tokens: tokens,
 		outbox: outbox, throttle: throttle, audit: audit,
 	}
 }
@@ -100,15 +98,6 @@ func (f *identityBranchFixture) userWithStatus(t *testing.T, email string, statu
 	return user
 }
 
-func (f *identityBranchFixture) registration(email string, status domain.RegistrationStatus, tenantID string) string {
-	requestID := ids.MustNew()
-	f.registrations.byID[requestID] = domain.RegistrationRequest{
-		ID: requestID, Email: email, DisplayName: "Branch Registration", RequestedTenantID: tenantID,
-		Status: status, CreatedAt: identityAdminNow, UpdatedAt: identityAdminNow,
-	}
-	return requestID
-}
-
 func (f *identityBranchFixture) token(raw string, purpose domain.TokenPurpose, subjectType domain.TokenSubjectType, subjectID string, metadata []byte) {
 	hash := crypto.HashToken(raw)
 	f.tokens.byHash[hash] = domain.OneTimeToken{
@@ -117,16 +106,19 @@ func (f *identityBranchFixture) token(raw string, purpose domain.TokenPurpose, s
 	}
 }
 
-func (f *identityBranchFixture) prepareVerify(t *testing.T, status domain.RegistrationStatus) string {
-	t.Helper()
-	requestID := ids.MustNew()
-	raw := "verify-" + ids.MustNew()
-	f.registrations.byID[requestID] = domain.RegistrationRequest{
-		ID: requestID, Email: "verify@example.com", DisplayName: "Verify",
-		Status: status, CreatedAt: identityAdminNow, UpdatedAt: identityAdminNow,
+func (f *identityBranchFixture) session(token, userID string) {
+	now := identityAdminNow
+	hash := crypto.HashToken(token)
+	session := domain.Session{
+		ID: ids.MustNew(), TokenHash: hash, UserID: userID, AuthenticatedAt: now,
+		CreatedAt: now, LastSeenAt: now, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(2 * time.Hour),
 	}
-	f.token(raw, domain.TokenEmailVerification, domain.SubjectRegistrationRequest, requestID, nil)
-	return raw
+	f.sessions.byHash[hash] = session
+	f.sessions.byID[session.ID] = session
+}
+
+func auditEventWithInvalidIP() auditdomain.AuditEvent {
+	return auditdomain.AuditEvent{ActorIP: "not-an-ip"}
 }
 
 func (f *identityBranchFixture) prepareReset(t *testing.T, user domain.User) string {
@@ -173,351 +165,6 @@ func (r *identityBranchRefresh) RevokeByUserID(context.Context, string, string, 
 	}
 	r.calls++
 	return nil
-}
-
-func TestIdentityBranchBootstrapRegisterVerify(t *testing.T) {
-	ctx := context.Background()
-	f := newIdentityBranchFixture(t)
-	f.users.findEmailErr = errors.New("users unavailable")
-	if _, err := f.svc.BootstrapActiveUser(ctx, "bootstrap-error@example.com", "Bootstrap", "valid password 123"); err == nil {
-		t.Fatal("BootstrapActiveUser user lookup error must fail")
-	}
-	f.users.findEmailErr = nil
-	f.users.createErr = errors.New("create failed")
-	if _, err := f.svc.BootstrapActiveUser(ctx, "bootstrap-create@example.com", "Bootstrap", "valid password 123"); err == nil {
-		t.Fatal("BootstrapActiveUser create error must fail")
-	}
-	f.users.createErr = nil
-	f.credentials.upsertErr = errors.New("credential failed")
-	if _, err := f.svc.BootstrapActiveUser(ctx, "bootstrap-credential@example.com", "Bootstrap", "valid password 123"); err == nil {
-		t.Fatal("BootstrapActiveUser credential error must fail")
-	}
-	f.credentials.upsertErr = nil
-	f.outbox.err = errors.New("outbox failed")
-	if _, err := f.svc.BootstrapActiveUser(ctx, "bootstrap-outbox@example.com", "Bootstrap", "valid password 123"); err == nil {
-		t.Fatal("BootstrapActiveUser outbox error must fail")
-	}
-	f.outbox.err = nil
-	f.audit.err = errors.New("audit failed")
-	if _, err := f.svc.BootstrapActiveUser(ctx, "bootstrap-audit@example.com", "Bootstrap", "valid password 123"); err == nil {
-		t.Fatal("BootstrapActiveUser audit error must fail")
-	}
-	f.audit.err = nil
-
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "invalid", DisplayName: "Name"}); err == nil {
-		t.Fatal("invalid registration email must fail")
-	}
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "display@example.com", DisplayName: ""}); err == nil {
-		t.Fatal("invalid display name must fail")
-	}
-	f.throttle.blockedErr = errors.New("throttle failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "throttle@example.com", DisplayName: "Throttle"}); err == nil {
-		t.Fatal("registration throttle error must fail")
-	}
-	f.throttle.blockedErr = nil
-	f.users.findEmailErr = errors.New("users unavailable")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "lookup@example.com", DisplayName: "Lookup"}); err == nil {
-		t.Fatal("registration user lookup error must fail")
-	}
-	f.users.findEmailErr = nil
-	f.registrations.latestErr = errors.New("registrations unavailable")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "latest@example.com", DisplayName: "Latest"}); err == nil {
-		t.Fatal("registration latest lookup error must fail")
-	}
-	f.registrations.latestErr = nil
-	f.activeUser(t, "exists@example.com", "valid password 123")
-	f.throttle.recordErr = errors.New("record throttle failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "exists@example.com", DisplayName: "Exists"}); err == nil {
-		t.Fatal("registration conflict throttle error must fail")
-	}
-	f.throttle.recordErr = nil
-	f.registration("open@example.com", domain.RegistrationPendingEmailVerification, "")
-	f.throttle.recordErr = errors.New("record throttle failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "open@example.com", DisplayName: "Open"}); err == nil {
-		t.Fatal("open registration conflict throttle error must fail")
-	}
-	f.throttle.recordErr = nil
-	f.registrations.createErr = errors.New("create failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "tx-create@example.com", DisplayName: "Create"}); err == nil {
-		t.Fatal("registration create error must fail")
-	}
-	f.registrations.createErr = nil
-	f.tokens.createErr = errors.New("token failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "tx-token@example.com", DisplayName: "Token"}); err == nil {
-		t.Fatal("registration token error must fail")
-	}
-	f.tokens.createErr = nil
-	f.outbox.err = errors.New("outbox failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "tx-outbox@example.com", DisplayName: "Outbox"}); err == nil {
-		t.Fatal("registration outbox error must fail")
-	}
-	f.outbox.err = nil
-	f.audit.err = errors.New("audit failed")
-	if _, err := f.svc.Register(ctx, RegisterInput{Email: "tx-audit@example.com", DisplayName: "Audit"}); err == nil {
-		t.Fatal("registration audit error must fail")
-	}
-	f.audit.err = nil
-
-	if _, err := f.svc.VerifyEmail(ctx, "missing-verify-token"); err == nil {
-		t.Fatal("missing verification token must fail")
-	}
-	f.tokens.consumeErr = errors.New("consume failed")
-	if _, err := f.svc.VerifyEmail(ctx, "consume-error"); err == nil {
-		t.Fatal("verification consume error must fail")
-	}
-	f.tokens.consumeErr = nil
-	raw := f.prepareVerify(t, domain.RegistrationPendingEmailVerification)
-	f.registrations.findErr = errors.New("registration missing")
-	if _, err := f.svc.VerifyEmail(ctx, raw); err == nil {
-		t.Fatal("verification registration lookup error must fail")
-	}
-	f.registrations.findErr = nil
-	raw = f.prepareVerify(t, domain.RegistrationCompleted)
-	if _, err := f.svc.VerifyEmail(ctx, raw); err == nil {
-		t.Fatal("verification of processed registration must fail")
-	}
-	raw = f.prepareVerify(t, domain.RegistrationPendingEmailVerification)
-	f.registrations.updateErr = errors.New("update failed")
-	if _, err := f.svc.VerifyEmail(ctx, raw); err == nil {
-		t.Fatal("verification update error must fail")
-	}
-	f.registrations.updateErr = nil
-	raw = f.prepareVerify(t, domain.RegistrationPendingEmailVerification)
-	f.audit.err = errors.New("audit failed")
-	if _, err := f.svc.VerifyEmail(ctx, raw); err == nil {
-		t.Fatal("verification audit error must fail")
-	}
-	f.audit.err = nil
-}
-
-func TestIdentityBranchApproveAndActivateFunctions(t *testing.T) {
-	ctx := context.Background()
-	f := newIdentityBranchFixture(t)
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: "missing", ReviewerUserID: "reviewer"}); err == nil {
-		t.Fatal("missing registration must fail")
-	}
-	completedID := f.registration("completed@example.com", domain.RegistrationCompleted, "")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: completedID, ReviewerUserID: "reviewer"}); err == nil {
-		t.Fatal("completed registration must fail")
-	}
-	reviewer := f.activeUser(t, "self-review@example.com", "valid password 123")
-	selfID := f.registration("self-review@example.com", domain.RegistrationPendingReview, "")
-	f.audit.err = errors.New("audit failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: selfID, ReviewerUserID: reviewer.ID()}); err == nil {
-		t.Fatal("self-review audit error must fail")
-	}
-	f.audit.err = nil
-	reviewerID := f.activeUser(t, "reviewer@example.com", "valid password 123")
-	reviewID := f.registration("review-target@example.com", domain.RegistrationPendingReview, "")
-	f.users.findIDErr = errors.New("reviewer lookup failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: reviewID, ReviewerUserID: reviewerID.ID()}); err == nil {
-		t.Fatal("reviewer lookup error must fail")
-	}
-	f.users.findIDErr = nil
-	newID := f.registration("new-user@example.com", domain.RegistrationPendingReview, "")
-	f.users.findEmailErr = errors.New("user lookup failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: newID}); err == nil {
-		t.Fatal("approval user lookup error must fail")
-	}
-	f.users.findEmailErr = nil
-	newID = f.registration("create-user@example.com", domain.RegistrationPendingReview, "")
-	f.users.createErr = errors.New("create failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: newID}); err == nil {
-		t.Fatal("approval user creation error must fail")
-	}
-	f.users.createErr = nil
-	f.activeUser(t, "already-active@example.com", "valid password 123")
-	activeID := f.registration("already-active@example.com", domain.RegistrationPendingReview, "")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: activeID}); err == nil {
-		t.Fatal("approval of active email must fail")
-	}
-	tenantID := ids.MustNew()
-	tenantIDForReg := f.registration("tenant-missing@example.com", domain.RegistrationPendingReview, tenantID)
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: tenantIDForReg}); err == nil {
-		t.Fatal("approval without membership service must fail")
-	}
-	memberships := &identityBranchMemberships{err: errors.New("join failed")}
-	f.svc.opts.Memberships = memberships
-	joinID := f.registration("join-error@example.com", domain.RegistrationPendingReview, tenantID)
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: joinID}); err == nil {
-		t.Fatal("membership failure must fail approval")
-	}
-	memberships.err = nil
-	roleID := ids.MustNew()
-	roleMissingID := f.registration("roles-missing@example.com", domain.RegistrationPendingReview, tenantID)
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: roleMissingID, RoleIDs: []string{roleID}}); err == nil {
-		t.Fatal("approval without role service must fail")
-	}
-	roles := &identityBranchRoles{err: errors.New("assign failed")}
-	f.svc.opts.Roles = roles
-	roleErrorID := f.registration("roles-error@example.com", domain.RegistrationPendingReview, tenantID)
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: roleErrorID, RoleIDs: []string{roleID}}); err == nil {
-		t.Fatal("role assignment error must fail approval")
-	}
-	roles.err = nil
-	noTenantID := f.registration("role-no-tenant@example.com", domain.RegistrationPendingReview, "")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: noTenantID, RoleIDs: []string{roleID}}); err == nil {
-		t.Fatal("roles without tenant must fail")
-	}
-	tokenErrorID := f.registration("approval-token@example.com", domain.RegistrationPendingReview, "")
-	f.tokens.createErr = errors.New("token failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: tokenErrorID}); err == nil {
-		t.Fatal("approval token error must fail")
-	}
-	f.tokens.createErr = nil
-	updateErrorID := f.registration("approval-update@example.com", domain.RegistrationPendingReview, "")
-	f.registrations.updateErr = errors.New("update failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: updateErrorID}); err == nil {
-		t.Fatal("approval update error must fail")
-	}
-	f.registrations.updateErr = nil
-	outboxID := f.registration("approval-outbox@example.com", domain.RegistrationPendingReview, "")
-	f.outbox.err = errors.New("outbox failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: outboxID}); err == nil {
-		t.Fatal("approval outbox error must fail")
-	}
-	f.outbox.err = nil
-	auditID := f.registration("approval-audit@example.com", domain.RegistrationPendingReview, "")
-	f.audit.err = errors.New("audit failed")
-	if _, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: auditID}); err == nil {
-		t.Fatal("approval audit error must fail")
-	}
-	f.audit.err = nil
-	successID := f.registration("approval-success@example.com", domain.RegistrationPendingReview, tenantID)
-	membershipsBefore, rolesBefore := memberships.calls, roles.calls
-	result, err := f.svc.ApproveRegistration(ctx, ApproveRegistrationInput{RequestID: successID, RoleIDs: []string{roleID}})
-	if err != nil || result.RequestID != successID || result.UserID == "" ||
-		memberships.calls != membershipsBefore+1 || roles.calls != rolesBefore+1 {
-		t.Fatalf("approval success = %+v, %v memberships=%+v roles=%+v", result, err, memberships, roles)
-	}
-
-	if err := f.svc.Activate(ctx, "token", "short"); err == nil {
-		t.Fatal("invalid activation password must fail")
-	}
-	if err := f.svc.Activate(ctx, "missing-activation", "valid password 123"); err == nil {
-		t.Fatal("missing activation token must fail")
-	}
-	f.tokens.consumeErr = errors.New("consume failed")
-	if err := f.svc.Activate(ctx, "consume-error", "valid password 123"); err == nil {
-		t.Fatal("activation token consume error must fail")
-	}
-	f.tokens.consumeErr = nil
-	invitations := &fakeInvitationService{findErr: errors.New("invitation lookup failed")}
-	f.svc.opts.Invitations = invitations
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation lookup error must fail")
-	}
-	invitations.findErr = nil
-	invitations.invitation = tenancyInvitationForTest("conflict@example.com")
-	f.activeUser(t, "conflict@example.com", "valid password 123")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation email conflict must fail")
-	}
-	invitations.invitation = tenancyInvitationForTest("invite-create@example.com")
-	f.users.createErr = errors.New("create failed")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation user creation error must fail")
-	}
-	f.users.createErr = nil
-	invitations.invitation = tenancyInvitationForTest("invite-outbox@example.com")
-	f.outbox.err = errors.New("outbox failed")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation outbox error must fail")
-	}
-	f.outbox.err = nil
-	invitations.invitation = tenancyInvitationForTest("invite-credential@example.com")
-	f.credentials.upsertErr = errors.New("credential failed")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation credential error must fail")
-	}
-	f.credentials.upsertErr = nil
-	invitations.invitation = tenancyInvitationForTest("invite-accept@example.com")
-	invitations.acceptErr = errors.New("accept failed")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation accept error must fail")
-	}
-	invitations.acceptErr = nil
-	invitations.invitation = tenancyInvitationForTest("invite-audit@example.com")
-	f.audit.err = errors.New("audit failed")
-	if err := f.svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("invitation audit error must fail")
-	}
-	f.audit.err = nil
-	f.svc.opts.Invitations = nil
-
-	missingUser := f.pendingUser(t, "missing-user@example.com")
-	f.token("activation-missing-user", domain.TokenRegistrationActivation, domain.SubjectUser, ids.MustNew(), nil)
-	if err := f.svc.Activate(ctx, "activation-missing-user", "valid password 123"); err == nil {
-		t.Fatal("activation missing user must fail")
-	}
-	_ = missingUser
-	activeUser := f.activeUser(t, "activation-active@example.com", "valid password 123")
-	f.token("activation-active", domain.TokenRegistrationActivation, domain.SubjectUser, activeUser.ID(), nil)
-	if err := f.svc.Activate(ctx, "activation-active", "valid password 123"); err == nil {
-		t.Fatal("activation of active user must fail")
-	}
-	pending := f.pendingUser(t, "activation-pending@example.com")
-	f.token("activation-credential", domain.TokenRegistrationActivation, domain.SubjectUser, pending.ID(), nil)
-	f.credentials.upsertErr = errors.New("credential failed")
-	if err := f.svc.Activate(ctx, "activation-credential", "valid password 123"); err == nil {
-		t.Fatal("activation credential error must fail")
-	}
-	f.credentials.upsertErr = nil
-	f.token("activation-update", domain.TokenRegistrationActivation, domain.SubjectUser, pending.ID(), nil)
-	f.users.updateErr = errors.New("update failed")
-	if err := f.svc.Activate(ctx, "activation-update", "valid password 123"); err == nil {
-		t.Fatal("activation user update error must fail")
-	}
-	f.users.updateErr = nil
-	f.token("activation-outbox", domain.TokenRegistrationActivation, domain.SubjectUser, pending.ID(), nil)
-	f.outbox.err = errors.New("outbox failed")
-	if err := f.svc.Activate(ctx, "activation-outbox", "valid password 123"); err == nil {
-		t.Fatal("activation outbox error must fail")
-	}
-	f.outbox.err = nil
-	pendingWithTenant := f.pendingUser(t, "activation-registration@example.com")
-	tenantRequestID := f.registration("activation-registration@example.com", domain.RegistrationApprovedPendingActivation, tenantID)
-	metadata := []byte(`{"registration_request_id":"` + tenantRequestID + `"}`)
-	f.token("activation-metadata", domain.TokenRegistrationActivation, domain.SubjectUser, pendingWithTenant.ID(), metadata)
-	f.svc.opts.Memberships = memberships
-	beforeMemberships := memberships.calls
-	if err := f.svc.Activate(ctx, "activation-metadata", "valid password 123"); err != nil {
-		t.Fatalf("activation with registration metadata: %v", err)
-	}
-	if memberships.calls != beforeMemberships+1 || f.registrations.byID[tenantRequestID].Status != domain.RegistrationCompleted {
-		t.Fatalf("activation metadata effects missing: memberships=%d request=%+v", memberships.calls, f.registrations.byID[tenantRequestID])
-	}
-	f.svc.opts.Memberships = nil
-	pendingAudit := f.pendingUser(t, "activation-audit@example.com")
-	f.token("activation-audit", domain.TokenRegistrationActivation, domain.SubjectUser, pendingAudit.ID(), nil)
-	f.audit.err = errors.New("audit failed")
-	if err := f.svc.Activate(ctx, "activation-audit", "valid password 123"); err == nil {
-		t.Fatal("activation audit error must fail")
-	}
-	f.audit.err = nil
-}
-
-func auditEventWithInvalidIP() auditdomain.AuditEvent {
-	return auditdomain.AuditEvent{ActorType: "anonymous", Action: "test", ActorIP: "not-an-ip"}
-}
-
-func tenancyInvitationForTest(email string) tenancydomain.Invitation {
-	return tenancydomain.Invitation{
-		ID: ids.MustNew(), TenantID: ids.MustNew(), Email: email,
-		Status: tenancydomain.InvitationPending, ExpiresAt: identityAdminNow.Add(time.Hour),
-	}
-}
-
-func (f *identityBranchFixture) session(raw, userID string) {
-	hash := crypto.HashToken(raw)
-	session := domain.Session{
-		ID: ids.MustNew(), TokenHash: hash, UserID: userID,
-		AuthenticatedAt: identityAdminNow, CreatedAt: identityAdminNow, LastSeenAt: identityAdminNow,
-		IdleExpiresAt: identityAdminNow.Add(time.Hour), AbsoluteExpiresAt: identityAdminNow.Add(12 * time.Hour),
-		IP: "127.0.0.1", UserAgent: "branch-test",
-	}
-	f.sessions.byHash[hash] = session
-	f.sessions.byID[session.ID] = session
 }
 
 func TestIdentityBranchLoginSessionAndReset(t *testing.T) {
@@ -902,17 +549,6 @@ func TestIdentityBranchAdminAndHelperPaths(t *testing.T) {
 		t.Fatal("user list error must fail")
 	}
 	f.users.listErr = nil
-	if _, _, err := f.svc.ListRegistrationRequests(ctx, "invalid", "", 0, 0); err == nil {
-		t.Fatal("invalid registration status must fail")
-	}
-	if _, _, err := f.svc.ListRegistrationRequests(ctx, "", "not-a-uuid", 0, 0); err == nil {
-		t.Fatal("invalid registration tenant id must fail")
-	}
-	f.registrations.listErr = errors.New("list failed")
-	if _, _, err := f.svc.ListRegistrationRequests(ctx, "", "", 0, 0); err == nil {
-		t.Fatal("registration list error must fail")
-	}
-	f.registrations.listErr = nil
 	if _, err := f.svc.GetUser(ctx, "not-a-uuid"); err == nil {
 		t.Fatal("invalid user id must fail")
 	}

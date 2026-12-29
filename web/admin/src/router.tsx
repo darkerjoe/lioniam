@@ -11,9 +11,6 @@ const Dashboard = lazy(() =>
 const Users = lazy(() =>
   import('./pages/Users').then((module) => ({ default: module.Users })),
 );
-const RegistrationRequests = lazy(() =>
-  import('./pages/RegistrationRequests').then((module) => ({ default: module.RegistrationRequests })),
-);
 const Tenants = lazy(() =>
   import('./pages/Tenants').then((module) => ({ default: module.Tenants })),
 );
@@ -61,7 +58,6 @@ export const router = createBrowserRouter(
         { index: true, element: <Navigate to="/dashboard" replace /> },
         { path: 'dashboard', element: withSuspense(<Dashboard />) },
         { path: 'users', element: withSuspense(<Users />) },
-        { path: 'registration-requests', element: withSuspense(<RegistrationRequests />) },
         { path: 'tenants', element: withSuspense(<Tenants />) },
         { path: 'applications', element: withSuspense(<Applications />) },
         { path: 'roles', element: withSuspense(<Roles />) },

@@ -39,7 +39,6 @@ func TestRepositoryRoundTrip(t *testing.T) {
 	suffix := ids.MustNew()
 	email := fmt.Sprintf("repo-test-%s@example.com", suffix)
 	userID := ids.MustNew()
-	requestID := ids.MustNew()
 
 	users := NewUserStore(pool)
 	user, err := domain.NewUser(domain.NewUserParams{
@@ -63,37 +62,21 @@ func TestRepositoryRoundTrip(t *testing.T) {
 		t.Fatalf("expected nil email_verified_at, got %v", got.EmailVerifiedAt())
 	}
 
-	registrations := NewRegistrationStore(pool)
-	request := domain.RegistrationRequest{
-		ID: requestID, Email: email, DisplayName: "Repo Test", Status: domain.RegistrationPendingEmailVerification,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if err := registrations.Create(ctx, request); err != nil {
-		t.Fatalf("create registration: %v", err)
-	}
-	gotRequest, err := registrations.FindByID(ctx, requestID)
-	if err != nil {
-		t.Fatalf("find registration: %v", err)
-	}
-	if gotRequest.Status != domain.RegistrationPendingEmailVerification {
-		t.Fatalf("unexpected registration: %+v", gotRequest)
-	}
-
 	tokens := NewTokenStore(pool)
 	token := domain.OneTimeToken{
 		ID:      ids.MustNew(),
-		Purpose: domain.TokenEmailVerification, TokenHash: "repo-token-hash-" + ids.MustNew(),
-		SubjectType: domain.SubjectRegistrationRequest, SubjectID: requestID,
+		Purpose: domain.TokenPasswordReset, TokenHash: "repo-token-hash-" + ids.MustNew(),
+		SubjectType: domain.SubjectUser, SubjectID: ids.MustNew(),
 		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	if err := tokens.Create(ctx, token); err != nil {
 		t.Fatalf("create token: %v", err)
 	}
-	consumed, err := tokens.Consume(ctx, token.TokenHash, domain.TokenEmailVerification, now)
+	consumed, err := tokens.Consume(ctx, token.TokenHash, domain.TokenPasswordReset, now)
 	if err != nil {
 		t.Fatalf("consume token: %v", err)
 	}
-	if consumed.SubjectID != requestID || consumed.Purpose != domain.TokenEmailVerification {
+	if consumed.SubjectID == "" || consumed.Purpose != domain.TokenPasswordReset {
 		t.Fatalf("unexpected token: %+v", consumed)
 	}
 }

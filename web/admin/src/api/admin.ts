@@ -12,7 +12,6 @@ import type {
   PageResult,
   Permission,
   PlatformAdmin,
-  RegistrationRequest,
   ResourceGrant,
   ResourceType,
   Role,
@@ -55,32 +54,6 @@ export function enableUser(userId: string) {
 
 export function deleteUser(userId: string) {
   return apiRequest<AdminUser>(`/v1/admin/users/${encodeURIComponent(userId)}/delete`, { method: 'POST' });
-}
-
-export function listRegistrationRequests(
-  params: { status?: string; tenantId?: string } & PageParams,
-): Promise<PageResult<RegistrationRequest>> {
-  return apiPage<RegistrationRequest>(withQuery('/v1/admin/registration-requests', {
-    status: params.status, tenant_id: params.tenantId, page: params.page, size: params.size,
-  }));
-}
-
-export function getRegistrationRequest(id: string) {
-  return apiRequest<RegistrationRequest>(`/v1/admin/registration-requests/${encodeURIComponent(id)}`);
-}
-
-export function approveRegistration(id: string, body: { tenant_id?: string; role_ids?: string[]; note?: string }) {
-  return apiRequest<RegistrationRequest>(`/v1/admin/registration-requests/${encodeURIComponent(id)}/approve`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-}
-
-export function rejectRegistration(id: string, reason: string) {
-  return apiRequest<RegistrationRequest>(`/v1/admin/registration-requests/${encodeURIComponent(id)}/reject`, {
-    method: 'POST',
-    body: JSON.stringify({ reason }),
-  });
 }
 
 export function listTenants(params: { status?: string } & PageParams): Promise<PageResult<Tenant>> {

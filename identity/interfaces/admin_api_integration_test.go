@@ -22,7 +22,6 @@ import (
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
-	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/ids"
 )
@@ -44,7 +43,6 @@ func TestIdentityAdminAPIWithDatabase(t *testing.T) {
 		Credentials:   identityinfra.NewCredentialStore(pool),
 		Sessions:      identityinfra.NewSessionStore(pool),
 		Tokens:        identityinfra.NewTokenStore(pool),
-		Registrations: identityinfra.NewRegistrationStore(pool),
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
 		Audit:         auditinfra.NewAuditStore(pool),
@@ -108,51 +106,5 @@ func TestIdentityAdminAPIWithDatabase(t *testing.T) {
 	deleted, err := identityinfra.NewUserStore(pool).FindByID(ctx, userID)
 	if err != nil || deleted.Status() != identitydomain.UserPendingDeletion {
 		t.Fatalf("deleted user = %+v, %v", deleted, err)
-	}
-
-	api.Tokens = identityInterfaceTokens{token: oauthservice.AccessToken{
-		SubjectID: userID, SubjectType: "user", Scope: "iam.admin",
-	}}
-	registrations := identityinfra.NewRegistrationStore(pool)
-	approveID := ids.MustNew()
-	approveRequest := identitydomain.RegistrationRequest{
-		ID: approveID, Email: "identity-approve-" + approveID + "@example.com", DisplayName: "Approve Identity",
-		Status: identitydomain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := registrations.Create(ctx, approveRequest); err != nil {
-		t.Fatalf("create approve registration: %v", err)
-	}
-	reply, err = api.AdminRegistrationRequests(ctx, identityInterfaceInvocation(http.MethodGet, "/?status=pending_review", "", nil, "token"))
-	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
-		t.Fatalf("list registrations status = %d, want 200", status)
-	}
-	reply, err = api.AdminRegistrationRequestItem(ctx, identityInterfaceInvocation(http.MethodGet, "/", "", map[string]string{"request_id": approveID}, "token"))
-	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
-		t.Fatalf("get registration status = %d, want 200", status)
-	}
-	reply, err = api.AdminApproveRegistration(ctx, identityInterfaceInvocation(http.MethodPost, "/", `{}`, map[string]string{"request_id": approveID}, "token"))
-	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
-		t.Fatalf("approve registration status = %d, want 200: %+v", status, reply)
-	}
-	approved, err := registrations.FindByID(ctx, approveID)
-	if err != nil || approved.Status != identitydomain.RegistrationApprovedPendingActivation || approved.CreatedUserID == "" {
-		t.Fatalf("approved registration = %+v, %v", approved, err)
-	}
-
-	rejectID := ids.MustNew()
-	rejectRequest := identitydomain.RegistrationRequest{
-		ID: rejectID, Email: "identity-reject-" + rejectID + "@example.com", DisplayName: "Reject Identity",
-		Status: identitydomain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := registrations.Create(ctx, rejectRequest); err != nil {
-		t.Fatalf("create reject registration: %v", err)
-	}
-	reply, err = api.AdminRejectRegistration(ctx, identityInterfaceInvocation(http.MethodPost, "/", `{"reason":"not eligible"}`, map[string]string{"request_id": rejectID}, "token"))
-	if status := identityInterfaceStatus(t, reply, err); status != http.StatusOK {
-		t.Fatalf("reject registration status = %d, want 200", status)
-	}
-	rejected, err := registrations.FindByID(ctx, rejectID)
-	if err != nil || rejected.Status != identitydomain.RegistrationRejected || rejected.RejectReason != "not eligible" {
-		t.Fatalf("rejected registration = %+v, %v", rejected, err)
 	}
 }

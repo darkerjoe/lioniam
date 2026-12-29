@@ -52,7 +52,6 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 		Credentials:   identityinfra.NewCredentialStore(pool),
 		Sessions:      identityinfra.NewSessionStore(pool),
 		Tokens:        identityinfra.NewTokenStore(pool),
-		Registrations: identityinfra.NewRegistrationStore(pool),
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
 		Audit:         auditinfra.NewAuditStore(pool),
@@ -69,8 +68,6 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 		{Name: "auth.flow", Methods: []string{http.MethodGet}, Path: "/auth/flow", Controller: "auth", Action: "flow"},
 		{Name: "auth.login", Methods: []string{http.MethodPost}, Path: "/auth/login", Controller: "auth", Action: "login"},
 		{Name: "auth.logout", Methods: []string{http.MethodPost}, Path: "/auth/logout", Controller: "auth", Action: "logout"},
-		{Name: "auth.register", Methods: []string{http.MethodPost}, Path: "/auth/register", Controller: "auth", Action: "register"},
-		{Name: "auth.verify", Methods: []string{http.MethodPost}, Path: "/auth/verify", Controller: "auth", Action: "verify"},
 		{Name: "auth.activate", Methods: []string{http.MethodPost}, Path: "/auth/activate", Controller: "auth", Action: "activate"},
 		{Name: "auth.forgot", Methods: []string{http.MethodPost}, Path: "/auth/forgot", Controller: "auth", Action: "forgot"},
 		{Name: "auth.reset", Methods: []string{http.MethodPost}, Path: "/auth/reset", Controller: "auth", Action: "reset"},
@@ -137,7 +134,7 @@ func identityControllerJSON(t *testing.T, recorder *httptest.ResponseRecorder) m
 	return body
 }
 
-func TestIdentityAuthControllerRegisterVerifyActivateLoginLogout(t *testing.T) {
+func TestIdentityAuthControllerSessionLoginLogout(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv("LIONIAM_TEST_DB_DSN")
 	if dsn == "" {
@@ -152,10 +149,6 @@ func TestIdentityAuthControllerRegisterVerifyActivateLoginLogout(t *testing.T) {
 		`{"identifier":"x@example.com","password":"bad"}`, false); recorder.Code != http.StatusForbidden {
 		t.Fatalf("login without CSRF status = %d, want 403", recorder.Code)
 	}
-	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/register",
-		fmt.Sprintf(`{"email":%q,"display_name":"Controller User"}`, email), false); recorder.Code != http.StatusForbidden {
-		t.Fatalf("register without CSRF status = %d, want 403", recorder.Code)
-	}
 
 	// Session works without a login and returns a CSRF cookie.
 	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/auth/session", "", false)
@@ -168,41 +161,8 @@ func TestIdentityAuthControllerRegisterVerifyActivateLoginLogout(t *testing.T) {
 		t.Fatalf("anonymous session payload = %+v", sessionPayload)
 	}
 
-	// Register creates a pending email-verification registration and emails a token.
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/register",
-		fmt.Sprintf(`{"email":%q,"display_name":"Controller User"}`, email), true)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("register status = %d, body=%s", recorder.Code, recorder.Body.String())
-	}
-	registerPayload := identityControllerJSON(t, recorder)
-	registerData, _ := registerPayload["data"].(map[string]any)
-	requestID, _ := registerData["request_id"].(string)
-	if requestID == "" {
-		t.Fatalf("register payload = %+v", registerPayload)
-	}
-	verifyToken := identityControllerEmailToken(t, ctx, dsn, requestID)
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/verify",
-		fmt.Sprintf(`{"token":%q}`, verifyToken), true)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("verify status = %d, body=%s", recorder.Code, recorder.Body.String())
-	}
-
-	// A different active user performs the platform review and issues the activation token.
-	reviewer, err := service.BootstrapActiveUser(ctx, "controller-reviewer-"+ids.MustNew()+"@example.com",
-		"Controller Reviewer", authControllerPassword)
-	if err != nil {
-		t.Fatalf("bootstrap reviewer: %v", err)
-	}
-	if _, err := service.ApproveRegistration(ctx, identityservice.ApproveRegistrationInput{
-		RequestID: requestID, ReviewerUserID: reviewer.ID(),
-	}); err != nil {
-		t.Fatalf("approve registration: %v", err)
-	}
-	activationToken := identityControllerEmailToken(t, ctx, dsn, requestID)
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/activate",
-		fmt.Sprintf(`{"token":%q,"password":%q}`, activationToken, authControllerPassword), true)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("activate status = %d, body=%s", recorder.Code, recorder.Body.String())
+	if _, err := service.BootstrapActiveUser(ctx, email, "Controller User", authControllerPassword); err != nil {
+		t.Fatalf("bootstrap active user: %v", err)
 	}
 
 	// Wrong credentials are rejected by the login controller.

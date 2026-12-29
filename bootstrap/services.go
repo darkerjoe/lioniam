@@ -112,13 +112,6 @@ func newUserQuery(pool *pgxpool.Pool) (*identityservice.UserQuery, error) {
 	return identityservice.NewUserQuery(identityinfra.NewUserDAO(identityinfra.NewUserStore(pool)))
 }
 
-func newRegistrationQuery(pool *pgxpool.Pool) (*identityservice.RegistrationQuery, error) {
-	if pool == nil {
-		return nil, nil
-	}
-	return identityservice.NewRegistrationQuery(identityinfra.NewRegistrationDAO(identityinfra.NewRegistrationStore(pool)))
-}
-
 func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service, authz *authzservice.Service) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil
@@ -133,7 +126,6 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 		Credentials:         identityinfra.NewCredentialStore(pool),
 		Sessions:            identityinfra.NewSessionStore(pool),
 		Tokens:              identityinfra.NewTokenStore(pool),
-		Registrations:       identityinfra.NewRegistrationStore(pool),
 		Tx:                  database.NewTxManager(pool),
 		Outbox:              auditinfra.NewOutboxStore(pool),
 		Audit:               auditinfra.NewAuditStore(pool),

@@ -66,16 +66,6 @@ export type Authenticator = {
   created_at: string;
 };
 
-export type RegisterResponse = {
-  request_id: string;
-  status: string;
-};
-
-export type VerifyResponse = {
-  request_id: string;
-  status: string;
-};
-
 export async function getFlow(requestID: string): Promise<AuthFlowData> {
 
   const query = new URLSearchParams({ request_id: requestID });
@@ -164,14 +154,6 @@ export async function completeSMSBinding(challengeID: string, code: string) {
 
 export async function removeAuthenticator(authenticatorID: string) {
   return remove<{ removed: boolean }>(`/v1/auth/account/authenticators/${encodeURIComponent(authenticatorID)}`);
-}
-
-export async function register(input: { email: string; display_name: string }) {
-  return post<RegisterResponse>('/v1/auth/register', input);
-}
-
-export async function verifyEmail(token: string) {
-  return post<VerifyResponse>('/v1/auth/verify', { token });
 }
 
 export async function activate(token: string, password: string) {

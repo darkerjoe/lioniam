@@ -20,8 +20,6 @@ import (
 	"testing"
 	"time"
 
-	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
-	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/ids"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,7 +63,7 @@ func openCLIAdminIsolatedPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 
 func TestAdminCLIIsolatedSigningKeyAndHistoryPaths(t *testing.T) {
 	ctx := context.Background()
-	pool := openCLIAdminIsolatedPool(t, ctx)
+	_ = openCLIAdminIsolatedPool(t, ctx)
 	suffix := ids.MustNew()
 	adminEmail := "cli-isolated-admin-" + suffix + "@example.com"
 	if err := bootstrapAdmin([]string{
@@ -102,37 +100,6 @@ func TestAdminCLIIsolatedSigningKeyAndHistoryPaths(t *testing.T) {
 	}
 	if err := retireSigningKey([]string{"-kid", firstKID}); err != nil {
 		t.Fatalf("retire first signing key: %v", err)
-	}
-
-	now := time.Now().UTC().Truncate(time.Second)
-	registrations := identityinfra.NewRegistrationStore(pool)
-	approveID := ids.MustNew()
-	if err := registrations.Create(ctx, identitydomain.RegistrationRequest{
-		ID: approveID, Email: "cli-approve-" + approveID + "@example.com", DisplayName: "CLI Approve",
-		Status: identitydomain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatalf("create approve registration: %v", err)
-	}
-	if err := approveRegistration([]string{"-reviewer-email", adminEmail, "-request-id", approveID}); err != nil {
-		t.Fatalf("approveRegistration: %v", err)
-	}
-	approved, err := registrations.FindByID(ctx, approveID)
-	if err != nil || approved.Status != identitydomain.RegistrationApprovedPendingActivation || approved.CreatedUserID == "" {
-		t.Fatalf("approved registration = %+v, %v", approved, err)
-	}
-	rejectID := ids.MustNew()
-	if err := registrations.Create(ctx, identitydomain.RegistrationRequest{
-		ID: rejectID, Email: "cli-reject-" + rejectID + "@example.com", DisplayName: "CLI Reject",
-		Status: identitydomain.RegistrationPendingReview, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatalf("create reject registration: %v", err)
-	}
-	if err := rejectRegistration([]string{"-reviewer-email", adminEmail, "-request-id", rejectID, "-reason", "not eligible"}); err != nil {
-		t.Fatalf("rejectRegistration: %v", err)
-	}
-	rejected, err := registrations.FindByID(ctx, rejectID)
-	if err != nil || rejected.Status != identitydomain.RegistrationRejected || rejected.RejectReason != "not eligible" {
-		t.Fatalf("rejected registration = %+v, %v", rejected, err)
 	}
 
 	if err := historyAlignCheckpoint([]string{"-target", "legacy"}); err != nil {

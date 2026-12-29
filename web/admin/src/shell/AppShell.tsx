@@ -6,7 +6,6 @@ import {
   DashboardOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
-  SolutionOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -18,7 +17,6 @@ import { getCurrentUser, logoutAdmin } from '../auth/oauth';
 const pageNames: Record<string, string> = {
   '/dashboard': '总览',
   '/users': '用户',
-  '/registration-requests': '注册审核',
   '/tenants': '租户',
   '/applications': '应用',
   '/roles': '角色与授权',
@@ -74,9 +72,6 @@ function AppShellLayout() {
     ...(me?.platform_admin
       ? [{ key: '/users', icon: <TeamOutlined />, label: '用户' }]
       : []),
-    ...(me?.platform_admin || hasPermission('iam.registration.review')
-      ? [{ key: '/registration-requests', icon: <SolutionOutlined />, label: '注册审核' }]
-      : []),
     { key: '/tenants', icon: <BankOutlined />, label: '租户' },
     ...(me?.platform_admin
       ? [{ key: '/platform-admins', icon: <UserOutlined />, label: '平台管理员' }]
@@ -110,7 +105,6 @@ function AppShellLayout() {
   const selectedKey = findSelectedMenuKey(menuItems, location.pathname);
   const parentKeyByRoute: Record<string, string> = {
     '/users': 'identity',
-    '/registration-requests': 'identity',
     '/tenants': 'identity',
     '/platform-admins': 'identity',
     '/applications': 'authorization',
