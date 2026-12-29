@@ -106,6 +106,36 @@ func (c *AuthController) Flow(ctx *mvc.Context) error {
 }
 
 // Login 校验密码并建立 IAM 会话。
+// LoginPassword authenticates through the generic password driver and resumes
+// the pending OAuth authorization request.
+func (c *AuthController) LoginPassword(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	requestID := strings.TrimSpace(ctx.Input("request_id"))
+	appID, err := c.applicationFromRequest(ctx, requestID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.Authentication.LoginPassword(ctx.Request.Ctx(), identityservice.PasswordLoginInput{
+		Identifier: ctx.Input("identifier"), Password: ctx.Input("password"),
+		ApplicationID: appID, RequestID: requestID, IP: ctx.Request.ClientIp(),
+		UserAgent: ctx.Request.HR().UserAgent(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	c.setCookie(ctx, SessionCookieName, result.SessionToken, c.sessionTTL())
+	redirectTo := any(nil)
+	if result.RequestID != "" {
+		redirectTo = "/oauth2/authorize?request_id=" + url.QueryEscape(result.RequestID)
+	}
+	return c.ok(ctx, map[string]any{"user": authUser(result.User), "redirect_to": redirectTo})
+}
+
 func (c *AuthController) Login(ctx *mvc.Context) error {
 	if c.Service == nil {
 		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
@@ -437,6 +467,7 @@ type AccountBindingService interface {
 
 type AuthenticationService interface {
 	ListMethods(ctx context.Context, applicationID string) ([]string, error)
+	LoginPassword(ctx context.Context, input identityservice.PasswordLoginInput) (identityservice.LoginResult, error)
 	StartSMS(ctx context.Context, input identityservice.SMSStartInput) (identityservice.SMSStartResult, error)
 	LoginSMS(ctx context.Context, input identityservice.SMSLoginInput) (identityservice.LoginResult, error)
 	StartWeChatLogin(ctx context.Context, input identityservice.WeChatStartInput) (identityservice.WeChatStartResult, error)

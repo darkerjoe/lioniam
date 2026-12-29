@@ -26,6 +26,7 @@ func newMVCDispatcher(controller *identityinterfaces.AuthController, tracer core
 	dispatcher.Controller("auth", controller)
 	for _, route := range []mvc.Route{
 		{Name: "auth.methods", Methods: []string{"GET"}, Path: "/v1/auth/methods", Controller: "auth", Action: "methods"},
+		{Name: "auth.password.login", Methods: []string{"POST"}, Path: "/v1/auth/password/login", Controller: "auth", Action: "loginpassword"},
 		{Name: "auth.sms.start", Methods: []string{"POST"}, Path: "/v1/auth/sms/start", Controller: "auth", Action: "startsms"},
 		{Name: "auth.sms.login", Methods: []string{"POST"}, Path: "/v1/auth/sms/login", Controller: "auth", Action: "loginsms"},
 		{Name: "auth.wechat.start", Methods: []string{"GET"}, Path: "/v1/auth/wechat/start", Controller: "auth", Action: "startwechat"},

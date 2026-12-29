@@ -38,6 +38,22 @@ export type AuthLoginResponse = {
   redirect_to: string | null;
 };
 
+export type AuthMethodsData = {
+  request_id: string;
+  methods: string[];
+};
+
+export type SMSStartResponse = {
+  challenge_id: string;
+  expires_at: string;
+};
+
+export type WeChatStartResponse = {
+  authorization_url: string;
+  challenge_id: string;
+  expires_at: string;
+};
+
 export type RegisterResponse = {
   request_id: string;
   status: string;
@@ -49,6 +65,7 @@ export type VerifyResponse = {
 };
 
 export async function getFlow(requestID: string): Promise<AuthFlowData> {
+
   const query = new URLSearchParams({ request_id: requestID });
   const response = await request<AuthFlowData>(`/v1/auth/flow?${query.toString()}`);
   return response.data;
@@ -78,8 +95,31 @@ async function post<T>(path: string, payload: Record<string, unknown>): Promise<
   return response.data;
 }
 
-export async function login(input: { identifier: string; password: string; request_id?: string }) {
-  return post<AuthLoginResponse>('/v1/auth/login', input);
+export async function loginPassword(input: { identifier: string; password: string; request_id?: string }) {
+  return post<AuthLoginResponse>('/v1/auth/password/login', input);
+}
+
+export async function getAuthMethods(requestID?: string): Promise<AuthMethodsData> {
+  const query = requestID ? `?${new URLSearchParams({ request_id: requestID }).toString()}` : '';
+  const response = await request<AuthMethodsData>(`/v1/auth/methods${query}`);
+  return response.data;
+}
+
+export async function startSMS(input: { phone: string; provider?: string; request_id?: string }) {
+  return post<SMSStartResponse>('/v1/auth/sms/start', input);
+}
+
+export async function loginSMS(input: { challenge_id: string; code: string }) {
+  return post<AuthLoginResponse>('/v1/auth/sms/login', input);
+}
+
+export async function startWeChat(requestID: string, provider?: string) {
+  const params = new URLSearchParams({ request_id: requestID });
+  if (provider) {
+    params.set('provider', provider);
+  }
+  const response = await request<WeChatStartResponse>(`/v1/auth/wechat/start?${params.toString()}`);
+  return response.data;
 }
 
 export async function logout() {

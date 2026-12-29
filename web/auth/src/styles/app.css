@@ -54,6 +54,42 @@ body {
   border-radius: 8px;
 }
 
+.auth-methods {
+  margin-bottom: 20px;
+}
+
+.auth-method-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-sms-row {
+  display: flex;
+  gap: 8px;
+}
+
+.auth-sms-row .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+
+.auth-sms-row .ant-btn {
+  flex: none;
+  min-width: 112px;
+}
+
+.auth-sms-hint {
+  margin: 0;
+  color: #4b5563;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.auth-method-submit {
+  margin-top: 0;
+}
+
 .auth-notice {
   margin-bottom: 16px;
 }
@@ -100,6 +136,13 @@ body {
   font-size: 14px;
 }
 
+.auth-links a {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  color: #0b5bd3;
+}
+
 .auth-card .ant-typography-secondary,
 .auth-card .ant-alert-description {
   color: #4b5563 !important;
@@ -107,6 +150,11 @@ body {
 
 .auth-card .ant-input-affix-wrapper {
   min-height: 40px;
+  padding: 8px 12px;
+}
+
+.auth-card .ant-btn {
+  padding: 8px 16px;
 }
 
 .auth-card .ant-input-affix-wrapper .ant-input,

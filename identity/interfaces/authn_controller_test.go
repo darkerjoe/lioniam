@@ -52,6 +52,9 @@ func (f *fakeAuthenticationService) CompleteWeChatLogin(context.Context, identit
 func (f *fakeAuthenticationService) CompleteEnrollmentHandoff(context.Context, identityservice.EnrollmentHandoffInput) (identityservice.LoginResult, error) {
 	return f.loginResult, f.loginErr
 }
+func (f *fakeAuthenticationService) LoginPassword(context.Context, identityservice.PasswordLoginInput) (identityservice.LoginResult, error) {
+	return f.loginResult, f.loginErr
+}
 
 func newAuthnControllerTest(t *testing.T) (*AuthController, *fakeAuthenticationService, *mvc.Dispatcher) {
 	t.Helper()
@@ -82,6 +85,7 @@ func newAuthnControllerTest(t *testing.T) (*AuthController, *fakeAuthenticationS
 	dispatcher.Controller("auth", controller)
 	for _, route := range []mvc.Route{
 		{Name: "auth.methods", Methods: []string{http.MethodGet}, Path: "/v1/auth/methods", Controller: "auth", Action: "methods"},
+		{Name: "auth.password.login", Methods: []string{http.MethodPost}, Path: "/v1/auth/password/login", Controller: "auth", Action: "loginpassword"},
 		{Name: "auth.sms.start", Methods: []string{http.MethodPost}, Path: "/v1/auth/sms/start", Controller: "auth", Action: "startsms"},
 		{Name: "auth.sms.login", Methods: []string{http.MethodPost}, Path: "/v1/auth/sms/login", Controller: "auth", Action: "loginsms"},
 		{Name: "auth.wechat.start", Methods: []string{http.MethodGet}, Path: "/v1/auth/wechat/start", Controller: "auth", Action: "startwechat"},
@@ -170,6 +174,18 @@ func (f *fakeAccountBindingService) CompleteSMSBinding(context.Context, identity
 func (f *fakeAccountBindingService) RemoveAuthenticator(_ context.Context, _, authenticatorID, _ string) error {
 	f.removedID = authenticatorID
 	return nil
+}
+
+func TestAuthnControllerPasswordLogin(t *testing.T) {
+	_, _, dispatcher := newAuthnControllerTest(t)
+	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/password/login",
+		`{"identifier":"user@example.com","password":"valid password 123"}`, true)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("password login status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if cookie := recorder.Result().Cookies(); len(cookie) == 0 || cookie[0].Name != SessionCookieName {
+		t.Fatalf("password login cookies = %+v", cookie)
+	}
 }
 
 func TestAuthnControllerAccountBinding(t *testing.T) {

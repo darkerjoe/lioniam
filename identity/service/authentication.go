@@ -103,10 +103,12 @@ func NewAuthentication(opts AuthenticationOptions) (*AuthenticationService, erro
 }
 
 type PasswordLoginInput struct {
-	Identifier string
-	Password   string
-	IP         string
-	UserAgent  string
+	Identifier    string
+	Password      string
+	ApplicationID string
+	RequestID     string
+	IP            string
+	UserAgent     string
 }
 
 // LoginPassword authenticates a local password authenticator and creates an
@@ -197,7 +199,9 @@ func (s *AuthenticationService) LoginPassword(ctx context.Context, input Passwor
 		return LoginResult{}, err
 	}
 	_ = authenticator
-	return LoginResult{User: user, SessionToken: token}, nil
+	return LoginResult{
+		User: user, SessionToken: token, RequestID: input.RequestID, ApplicationID: input.ApplicationID,
+	}, nil
 }
 
 func (s *AuthenticationService) issueSession(

@@ -29,7 +29,7 @@ test('认证前端登录提交 CSRF 并显示登录成功', async ({ page }) => 
   await mockSession(page);
   let loginBody: Record<string, unknown> = {};
   let csrfHeader = '';
-  await page.route('**/v1/auth/login', async (route) => {
+  await page.route('**/v1/auth/password/login', async (route) => {
     loginBody = route.request().postDataJSON() as Record<string, unknown>;
     csrfHeader = route.request().headers()['x-csrf-token'] ?? '';
     await route.fulfill({
