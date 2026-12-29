@@ -34,7 +34,7 @@ func TestHTTPSender(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	sender := NewHTTPSender(server.Client())
+	sender := NewHTTPSender(nil)
 	provider := authn.Provider{
 		Key: "sms-global", Method: authn.MethodSMS, Driver: authn.MethodSMS,
 		Config:  []byte(`{"endpoint":"` + server.URL + `","auth_header":"X-SMS-Key","auth_scheme":"Token"}`),

@@ -23,10 +23,14 @@ import (
 )
 
 type fakeAuthenticators struct {
-	byID map[string]domain.Authenticator
+	byID      map[string]domain.Authenticator
+	createErr error
 }
 
 func (f *fakeAuthenticators) Create(_ context.Context, item domain.Authenticator) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	if f.byID == nil {
 		f.byID = map[string]domain.Authenticator{}
 	}
@@ -59,10 +63,17 @@ func (f *fakeAuthenticators) Revoke(_ context.Context, id, _ string, now time.Ti
 }
 
 type fakeAliases struct {
-	byKey map[string]domain.IdentityAlias
+	byKey         map[string]domain.IdentityAlias
+	createErr     error
+	findErr       error
+	findByUserErr error
+	deleteErr     error
 }
 
 func (f *fakeAliases) Create(_ context.Context, item domain.IdentityAlias) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	key := item.Namespace + ":" + item.AliasType + ":" + item.AliasValue
 	if _, exists := f.byKey[key]; exists {
 		return domain.ErrAuthnConflict
@@ -74,12 +85,18 @@ func (f *fakeAliases) Create(_ context.Context, item domain.IdentityAlias) error
 	return nil
 }
 func (f *fakeAliases) FindByKey(_ context.Context, namespace, aliasType, value string) (domain.IdentityAlias, error) {
+	if f.findErr != nil {
+		return domain.IdentityAlias{}, f.findErr
+	}
 	if item, ok := f.byKey[namespace+":"+aliasType+":"+value]; ok {
 		return item, nil
 	}
 	return domain.IdentityAlias{}, domain.ErrNotFound
 }
 func (f *fakeAliases) FindByUserID(_ context.Context, userID string) ([]domain.IdentityAlias, error) {
+	if f.findByUserErr != nil {
+		return nil, f.findByUserErr
+	}
 	var result []domain.IdentityAlias
 	for _, item := range f.byKey {
 		if item.UserID == userID {
@@ -89,6 +106,9 @@ func (f *fakeAliases) FindByUserID(_ context.Context, userID string) ([]domain.I
 	return result, nil
 }
 func (f *fakeAliases) Delete(_ context.Context, id string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	for key, item := range f.byKey {
 		if item.ID == id {
 			delete(f.byKey, key)

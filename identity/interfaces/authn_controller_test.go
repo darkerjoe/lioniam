@@ -177,6 +177,9 @@ type fakeAccountBindingService struct {
 	completeItem       domain.Authenticator
 	emailStartResult   identityservice.EmailBindingStartResult
 	wechatStartResult  identityservice.WeChatStartResult
+	startErr           error
+	completeErr        error
+	removeErr          error
 	removedID          string
 	removedBindingUser string
 }
@@ -185,27 +188,27 @@ func (f *fakeAccountBindingService) ListAuthenticators(context.Context, string) 
 	return f.items, nil
 }
 func (f *fakeAccountBindingService) StartSMSBinding(context.Context, identityservice.SMSBindingStartInput) (identityservice.SMSStartResult, error) {
-	return f.startResult, nil
+	return f.startResult, f.startErr
 }
 func (f *fakeAccountBindingService) CompleteSMSBinding(context.Context, identityservice.SMSBindingCompleteInput) (domain.Authenticator, error) {
-	return f.completeItem, nil
+	return f.completeItem, f.completeErr
 }
 func (f *fakeAccountBindingService) StartWeChatBinding(context.Context, identityservice.WeChatBindingStartInput) (identityservice.WeChatStartResult, error) {
-	return f.wechatStartResult, nil
+	return f.wechatStartResult, f.startErr
 }
 func (f *fakeAccountBindingService) CompleteWeChatBinding(_ context.Context, input identityservice.WeChatBindingCompleteInput) (domain.Authenticator, error) {
 	f.removedBindingUser = input.UserID
-	return f.completeItem, nil
+	return f.completeItem, f.completeErr
 }
 func (f *fakeAccountBindingService) StartEmailBinding(context.Context, identityservice.EmailBindingStartInput) (identityservice.EmailBindingStartResult, error) {
-	return f.emailStartResult, nil
+	return f.emailStartResult, f.startErr
 }
 func (f *fakeAccountBindingService) CompleteEmailBinding(context.Context, identityservice.EmailBindingCompleteInput) (domain.Authenticator, error) {
-	return f.completeItem, nil
+	return f.completeItem, f.completeErr
 }
 func (f *fakeAccountBindingService) RemoveAuthenticator(_ context.Context, _, authenticatorID, _ string) error {
 	f.removedID = authenticatorID
-	return nil
+	return f.removeErr
 }
 
 func TestAuthnControllerPasswordLogin(t *testing.T) {
@@ -298,6 +301,68 @@ func TestAuthnControllerAccountBinding(t *testing.T) {
 		if recorder.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s without binding service status = %d", tc.path, recorder.Code)
 		}
+	}
+}
+
+func TestAuthnControllerBindingFailureBranches(t *testing.T) {
+	controller, fake, dispatcher := newAuthnControllerTest(t)
+	controller.SessionReader = fakeSessionReader{user: fake.loginResult.User}
+	binding := &fakeAccountBindingService{
+		items:             []domain.Authenticator{{ID: "auth-1", Method: "password", Status: "active"}},
+		emailStartResult:  identityservice.EmailBindingStartResult{ChallengeID: "email-bind", ExpiresAt: time.Now().Add(time.Minute)},
+		wechatStartResult: identityservice.WeChatStartResult{AuthorizationURL: "https://wechat.example/bind", ChallengeID: "wechat-bind", ExpiresAt: time.Now().Add(time.Minute)},
+	}
+	controller.AccountBinding = binding
+	sessionCookie := &http.Cookie{Name: SessionCookieName, Value: "session-token"}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/v1/auth/account/authenticators/wechat/start", "{}"},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/start", `{"email":"bind@example.com"}`},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/complete", `{"challenge_id":"email-bind","code":"123456"}`},
+		{http.MethodDelete, "/v1/auth/account/authenticators/auth-1", ""},
+	} {
+		recorder := identityAuthControllerRequest(t, dispatcher, tc.method, tc.path, tc.body, false, sessionCookie)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("%s without csrf status = %d", tc.path, recorder.Code)
+		}
+	}
+	controller.PublicURL = ""
+	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/wechat/start", "{}", true, sessionCookie)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("wechat binding without public url status = %d", recorder.Code)
+	}
+	controller.PublicURL = "https://iam.example"
+	binding.startErr = domain.ErrInvalidCredentials()
+	binding.completeErr = domain.ErrInvalidCredentials()
+	binding.removeErr = domain.ErrInvalidCredentials()
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/v1/auth/account/authenticators/wechat/start", "{}"},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/start", `{"email":"bind@example.com"}`},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/complete", `{"challenge_id":"email-bind","code":"123456"}`},
+		{http.MethodDelete, "/v1/auth/account/authenticators/auth-1", ""},
+	} {
+		recorder = identityAuthControllerRequest(t, dispatcher, tc.method, tc.path, tc.body, true, sessionCookie)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("%s binding error status = %d", tc.path, recorder.Code)
+		}
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet,
+		"/v1/auth/account/authenticators/wechat/callback?state=state&code=code", "", false, sessionCookie)
+	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/auth/account?bind=wechat&status=error" {
+		t.Fatalf("wechat binding callback error status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+	controller.SessionReader = nil
+	controller.Service = nil
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/email/start", `{"email":"bind@example.com"}`, true)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("email binding without session status = %d", recorder.Code)
 	}
 }
 

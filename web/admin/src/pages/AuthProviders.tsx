@@ -404,7 +404,7 @@ export function AuthProviders() {
               <Form.Item
                 label="Config"
                 name="config"
-                extra="非敏感配置 JSON。微信示例：app_id、redirect_uri、scope"
+                extra="非敏感配置 JSON。微信示例：app_id、redirect_uri、scope；短信网关示例：endpoint、auth_header、auth_scheme"
               >
                 <Input.TextArea rows={6} spellCheck={false} />
               </Form.Item>
@@ -413,7 +413,7 @@ export function AuthProviders() {
               <Form.Item
                 label="Secret 引用"
                 name="secret_refs"
-                extra='JSON 对象，值为环境变量名。微信示例：{"app_secret":"LIONIAM_WECHAT_APP_SECRET"}'
+                extra='JSON 对象，值为环境变量名。微信示例：{"app_secret":"LIONIAM_WECHAT_APP_SECRET"}；短信示例：{"api_key":"LIONIAM_SMS_API_KEY"}'
               >
                 <Input.TextArea rows={4} spellCheck={false} />
               </Form.Item>

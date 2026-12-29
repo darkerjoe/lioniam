@@ -24,14 +24,23 @@ import (
 	"github.com/darkerjoe/lioniam/platform/clock"
 )
 
-type fakeWeChatExchangeDriver struct{}
+type fakeWeChatExchangeDriver struct {
+	exchangeErr error
+	authErr     error
+}
 
 func (d *fakeWeChatExchangeDriver) Key() string                         { return "wechat-test" }
 func (d *fakeWeChatExchangeDriver) ValidateConfig(authn.Provider) error { return nil }
 func (d *fakeWeChatExchangeDriver) AuthorizationURL(_ context.Context, req authn.RedirectRequest) (string, error) {
+	if d.authErr != nil {
+		return "", d.authErr
+	}
 	return "https://wechat.example/authorize?state=" + url.QueryEscape(req.State), nil
 }
 func (d *fakeWeChatExchangeDriver) ExchangeCode(_ context.Context, _ authn.CodeExchangeRequest) (authn.VerifiedIdentity, error) {
+	if d.exchangeErr != nil {
+		return authn.VerifiedIdentity{}, d.exchangeErr
+	}
 	return authn.VerifiedIdentity{
 		Method: authn.MethodWeChat, Driver: "wechat-test", ProviderID: "provider-1", ProviderKey: "wechat-test",
 		Channel: "mini_program", Subject: "openid-1", Identifier: "openid-1",

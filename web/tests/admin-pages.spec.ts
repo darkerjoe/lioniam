@@ -106,12 +106,14 @@ test('管理后台用户停用与角色、应用、租户页面主流程', async
       return;
     }
     if (url.pathname === '/v1/admin/auth-providers' && method === 'GET') {
-      await pageEnvelope([{
-        id: 'provider-1', key: 'wechat-global', method: 'wechat', driver: 'wechat',
-        channel: 'web_qr', application_id: '', identity_space: 'wechat-op',
-        config: {}, secret_refs: { app_secret: 'LIONIAM_WECHAT_APP_SECRET' }, enabled: true,
-        created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-      }], 1);
+      await envelope({
+        items: [{
+          id: 'provider-1', key: 'wechat-global', method: 'wechat', driver: 'wechat',
+          channel: 'web_qr', application_id: '', identity_space: 'wechat-op',
+          config: {}, secret_refs: { app_secret: 'LIONIAM_WECHAT_APP_SECRET' }, enabled: true,
+          created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+        }],
+      });
       return;
     }
     await envelope([]);

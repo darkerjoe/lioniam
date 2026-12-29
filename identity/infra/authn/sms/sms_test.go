@@ -39,6 +39,12 @@ func TestSMSDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	if driver.Key() != authn.MethodSMS || driver.ValidateConfig(authn.Provider{}) != nil {
+		t.Fatal("sms driver metadata is invalid")
+	}
+	if NewHTTPSender(nil) == nil {
+		t.Fatal("http sender must provide a default client")
+	}
 	if err := driver.SendOTP(context.Background(), authn.OTPRequest{Phone: "+8613800138000", Code: "123456"}); err != nil {
 		t.Fatalf("SendOTP: %v", err)
 	}

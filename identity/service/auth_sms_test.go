@@ -35,36 +35,63 @@ func (d *fakeOTPDriver) SendOTP(_ context.Context, req authn.OTPRequest) error {
 
 type smsProviders struct {
 	provider domain.AuthProvider
+	findErr  error
+	listErr  error
 }
 
 func (p *smsProviders) FindByID(context.Context, string) (domain.AuthProvider, error) {
+	if p.findErr != nil {
+		return domain.AuthProvider{}, p.findErr
+	}
 	return p.provider, nil
 }
 func (p *smsProviders) FindByKey(context.Context, string) (domain.AuthProvider, error) {
+	if p.findErr != nil {
+		return domain.AuthProvider{}, p.findErr
+	}
 	return p.provider, nil
 }
 func (p *smsProviders) Create(context.Context, domain.AuthProvider) error { return nil }
 func (p *smsProviders) Update(context.Context, domain.AuthProvider) error { return nil }
 func (p *smsProviders) List(context.Context, string, string) ([]domain.AuthProvider, error) {
+	if p.listErr != nil {
+		return nil, p.listErr
+	}
 	return []domain.AuthProvider{p.provider}, nil
 }
 func (p *smsProviders) ListEnabled(context.Context, string, string) ([]domain.AuthProvider, error) {
+	if p.listErr != nil {
+		return nil, p.listErr
+	}
 	return []domain.AuthProvider{p.provider}, nil
 }
 
 type smsChallenges struct {
-	byID map[string]domain.AuthChallenge
+	byID       map[string]domain.AuthChallenge
+	createErr  error
+	updateErr  error
+	findErr    error
+	consumeErr error
 }
 
 func (c *smsChallenges) Create(_ context.Context, item domain.AuthChallenge) error {
+	if c.createErr != nil {
+		return c.createErr
+	}
 	c.byID[item.ID] = item
 	return nil
 }
 func (c *smsChallenges) Update(_ context.Context, item domain.AuthChallenge) error {
+	if c.updateErr != nil {
+		return c.updateErr
+	}
 	c.byID[item.ID] = item
 	return nil
 }
 func (c *smsChallenges) FindByID(_ context.Context, id string) (domain.AuthChallenge, error) {
+	if c.findErr != nil {
+		return domain.AuthChallenge{}, c.findErr
+	}
 	item, ok := c.byID[id]
 	if !ok {
 		return domain.AuthChallenge{}, domain.ErrNotFound
@@ -72,6 +99,9 @@ func (c *smsChallenges) FindByID(_ context.Context, id string) (domain.AuthChall
 	return item, nil
 }
 func (c *smsChallenges) Consume(_ context.Context, id string, now time.Time) error {
+	if c.consumeErr != nil {
+		return c.consumeErr
+	}
 	item, ok := c.byID[id]
 	if !ok || item.ConsumedAt != nil || !item.ExpiresAt.After(now) {
 		return domain.ErrNotFound
