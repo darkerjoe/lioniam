@@ -97,6 +97,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 
 	// Logout without a configured service still clears cookies.
 	controller.Service = nil
+	controller.Authentication = nil
 	for _, path := range []string{
 		"/auth/login", "/auth/activate", "/auth/forgot", "/auth/reset",
 	} {
