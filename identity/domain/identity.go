@@ -337,6 +337,8 @@ type Session struct {
 	ID                string
 	TokenHash         string
 	UserID            string
+	AuthMethod        string
+	AuthProvider      string
 	AuthenticatedAt   time.Time
 	CreatedAt         time.Time
 	LastSeenAt        time.Time

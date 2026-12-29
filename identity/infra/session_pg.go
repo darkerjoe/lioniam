@@ -36,10 +36,11 @@ func NewSessionStore(pool *pgxpool.Pool) *SessionStore {
 // Create 写入会话。
 func (s *SessionStore) Create(ctx context.Context, session domain.Session) error {
 	_, err := database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO sessions (
-		id, token_hash, user_id, authenticated_at, created_at, last_seen_at,
+		id, token_hash, user_id, auth_method, auth_provider, authenticated_at, created_at, last_seen_at,
 		idle_expires_at, absolute_expires_at, revoked_at, revoke_reason, ip, user_agent
-	) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11::inet, $12)`,
-		session.ID, session.TokenHash, session.UserID, session.AuthenticatedAt, session.CreatedAt, session.LastSeenAt,
+	) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::inet, $14)`,
+		session.ID, session.TokenHash, session.UserID, nullString(session.AuthMethod), nullString(session.AuthProvider),
+		session.AuthenticatedAt, session.CreatedAt, session.LastSeenAt,
 		session.IdleExpiresAt, session.AbsoluteExpiresAt, session.RevokedAt, nullString(session.RevokeReason),
 		nullString(session.IP), nullString(session.UserAgent))
 	if err != nil {
@@ -52,12 +53,14 @@ func (s *SessionStore) Create(ctx context.Context, session domain.Session) error
 func (s *SessionStore) FindActiveByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.Session, error) {
 	var session domain.Session
 	err := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT
-		id::text, token_hash, user_id::text, authenticated_at, created_at, last_seen_at,
+		id::text, token_hash, user_id::text, COALESCE(auth_method, ''), COALESCE(auth_provider, ''),
+		authenticated_at, created_at, last_seen_at,
 		idle_expires_at, absolute_expires_at, revoked_at, COALESCE(revoke_reason, ''),
 		COALESCE(ip::text, ''), COALESCE(user_agent, '')
 		FROM sessions WHERE token_hash = $1 AND revoked_at IS NULL AND idle_expires_at > $2 AND absolute_expires_at > $2`,
 		tokenHash, now).Scan(
-		&session.ID, &session.TokenHash, &session.UserID, &session.AuthenticatedAt, &session.CreatedAt,
+		&session.ID, &session.TokenHash, &session.UserID, &session.AuthMethod, &session.AuthProvider,
+		&session.AuthenticatedAt, &session.CreatedAt,
 		&session.LastSeenAt, &session.IdleExpiresAt, &session.AbsoluteExpiresAt, &session.RevokedAt,
 		&session.RevokeReason, &session.IP, &session.UserAgent,
 	)

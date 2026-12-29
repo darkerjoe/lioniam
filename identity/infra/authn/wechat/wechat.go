@@ -32,7 +32,7 @@ const (
 
 	defaultQRConnectURL        = "https://open.weixin.qq.com/connect/qrconnect"
 	defaultOAuthAuthorizeURL   = "https://open.weixin.qq.com/connect/oauth2/authorize"
-	defaultOAuthTokenURL       = "https://api.weixin.qq.com/sns/oauth2/access_token"
+	defaultOAuthTokenURL       = "https://api.weixin.qq.com/sns/oauth2/access_token" // #nosec G101 -- public endpoint URL, not a credential
 	defaultMiniProgramLoginURL = "https://api.weixin.qq.com/sns/jscode2session"
 )
 
