@@ -156,7 +156,7 @@ func (s *AuthenticationService) EnrollPassword(ctx context.Context, input Enroll
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "application", ActorID: input.ApplicationID, ActorIP: input.IP,
+			ActorType: "app", ActorID: input.ApplicationID, ActorIP: input.IP,
 			Action: "enrollment.created", TargetType: "user", TargetID: userID, Result: "success",
 			Reason: authn.MethodPassword,
 		})
@@ -258,7 +258,7 @@ func (s *AuthenticationService) EnrollWeChat(ctx context.Context, input Enrollme
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "application", ActorID: input.ApplicationID, ActorIP: input.IP,
+			ActorType: "app", ActorID: input.ApplicationID, ActorIP: input.IP,
 			Action: "enrollment.created", TargetType: "user", TargetID: userID, Result: "success",
 			Reason: authn.MethodWeChat,
 		})

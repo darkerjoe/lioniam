@@ -35,11 +35,12 @@ func TestSMSEnrollment(t *testing.T) {
 	}
 	users := &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}}
 	aliases := &fakeAliases{byKey: map[string]domain.IdentityAlias{}}
+	audit := &fakeAudit{}
 	svc, err := NewAuthentication(AuthenticationOptions{
 		Users: users, Authenticators: &fakeAuthenticators{byID: map[string]domain.Authenticator{}},
 		Aliases: aliases, Challenges: &smsChallenges{byID: map[string]domain.AuthChallenge{}},
 		Providers: &smsProviders{provider: provider}, Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
-		Tx: fakeTx{}, Audit: &fakeAudit{}, Registry: registry,
+		Tx: fakeTx{}, Audit: audit, Registry: registry,
 		Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
 		Clock:    clock.Fixed{At: now}, OTP: time.Minute,
 	})
@@ -59,6 +60,7 @@ func TestSMSEnrollment(t *testing.T) {
 	if result.User.ID() == "" || result.LoginTicket == "" {
 		t.Fatalf("result = %+v", result)
 	}
+	assertEnrollmentAuditUsesAppActor(t, audit)
 	if _, ok := aliases.byKey["global:phone:+8613800138000"]; !ok {
 		t.Fatalf("aliases = %+v", aliases.byKey)
 	}

@@ -133,7 +133,7 @@ func (s *AuthenticationService) CompleteEnrollmentSMS(ctx context.Context, input
 			return err
 		}
 		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "application", ActorID: challenge.ApplicationID, ActorIP: input.IP,
+			ActorType: "app", ActorID: challenge.ApplicationID, ActorIP: input.IP,
 			Action: "enrollment.created", TargetType: "user", TargetID: userID, Result: "success", Reason: authn.MethodSMS,
 		})
 	}); err != nil {

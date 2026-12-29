@@ -64,9 +64,10 @@ func TestEnrollPasswordAndHandoff(t *testing.T) {
 	challenges := &smsChallenges{byID: map[string]domain.AuthChallenge{}}
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
 	outbox := &fakeOutbox{}
+	audit := &fakeAudit{}
 	svc, err := NewAuthentication(AuthenticationOptions{
 		Users: users, Authenticators: authenticators, Aliases: aliases, Challenges: challenges,
-		Providers: &fakeProviders{}, Sessions: sessions, Tx: fakeTx{}, Outbox: outbox, Audit: &fakeAudit{},
+		Providers: &fakeProviders{}, Sessions: sessions, Tx: fakeTx{}, Outbox: outbox, Audit: audit,
 		Registry: registry, Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
 		Clock: clock.Fixed{At: now}, OTP: time.Minute,
 	})
@@ -84,6 +85,7 @@ func TestEnrollPasswordAndHandoff(t *testing.T) {
 	if result.User.ID() == "" || result.LoginTicket == "" {
 		t.Fatalf("result = %+v", result)
 	}
+	assertEnrollmentAuditUsesAppActor(t, audit)
 	if _, ok := aliases.byKey["global:email:enrolled@example.com"]; !ok {
 		t.Fatalf("aliases = %+v", aliases.byKey)
 	}
@@ -122,13 +124,14 @@ func TestEnrollWeChatAndHandoff(t *testing.T) {
 		ID: "provider-1", Key: "wechat-test", Method: authn.MethodWeChat, Driver: "wechat-test",
 		Channel: "mini_program", Enabled: true, Config: []byte(`{}`),
 	}
+	audit := &fakeAudit{}
 	svc, err := NewAuthentication(AuthenticationOptions{
 		Users:          &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
 		Authenticators: &fakeAuthenticators{byID: map[string]domain.Authenticator{}},
 		Aliases:        &fakeAliases{byKey: map[string]domain.IdentityAlias{}},
 		Challenges:     &smsChallenges{byID: map[string]domain.AuthChallenge{}},
 		Providers:      &smsProviders{provider: provider}, Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
-		Tx: fakeTx{}, Audit: &fakeAudit{}, Registry: registry,
+		Tx: fakeTx{}, Audit: audit, Registry: registry,
 		Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
 		Clock:    clock.Fixed{At: now}, OTP: time.Minute,
 	})
@@ -154,6 +157,7 @@ func TestEnrollWeChatAndHandoff(t *testing.T) {
 	if result.LoginTicket == "" || result.User.ID() == "" {
 		t.Fatalf("result = %+v", result)
 	}
+	assertEnrollmentAuditUsesAppActor(t, audit)
 	login, err := svc.CompleteEnrollmentHandoff(context.Background(), EnrollmentHandoffInput{
 		Ticket: result.LoginTicket, RequestID: "request-2",
 	})
@@ -189,4 +193,18 @@ func TestEnrollmentHandoffRejectsInvalidTicket(t *testing.T) {
 	}); err == nil {
 		t.Fatal("unknown handoff challenge must fail")
 	}
+}
+
+func assertEnrollmentAuditUsesAppActor(t *testing.T, audit *fakeAudit) {
+	t.Helper()
+	for _, event := range audit.events {
+		if event.Action != "enrollment.created" {
+			continue
+		}
+		if event.ActorType != "app" {
+			t.Fatalf("enrollment audit actor_type = %q, want app", event.ActorType)
+		}
+		return
+	}
+	t.Fatal("enrollment.created audit event was not recorded")
 }
