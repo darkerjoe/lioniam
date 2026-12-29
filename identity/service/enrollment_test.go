@@ -54,9 +54,10 @@ func TestEnrollPasswordAndHandoff(t *testing.T) {
 	aliases := &fakeAliases{byKey: map[string]domain.IdentityAlias{}}
 	challenges := &smsChallenges{byID: map[string]domain.AuthChallenge{}}
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
+	outbox := &fakeOutbox{}
 	svc, err := NewAuthentication(AuthenticationOptions{
 		Users: users, Authenticators: authenticators, Aliases: aliases, Challenges: challenges,
-		Providers: &fakeProviders{}, Sessions: sessions, Tx: fakeTx{}, Audit: &fakeAudit{},
+		Providers: &fakeProviders{}, Sessions: sessions, Tx: fakeTx{}, Outbox: outbox, Audit: &fakeAudit{},
 		Registry: registry, Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
 		Clock: clock.Fixed{At: now}, OTP: time.Minute,
 	})
@@ -76,6 +77,9 @@ func TestEnrollPasswordAndHandoff(t *testing.T) {
 	}
 	if _, ok := aliases.byKey["global:email:enrolled@example.com"]; !ok {
 		t.Fatalf("aliases = %+v", aliases.byKey)
+	}
+	if len(outbox.events) == 0 {
+		t.Fatal("enrollment must enqueue user events")
 	}
 	if _, err := svc.CompleteEnrollmentHandoff(context.Background(), EnrollmentHandoffInput{
 		Ticket: result.LoginTicket, RequestID: "wrong-request",

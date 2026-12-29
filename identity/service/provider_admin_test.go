@@ -110,12 +110,33 @@ func TestAuthProviderAdmin(t *testing.T) {
 	if items, err := svc.List(context.Background(), "", "wechat"); err != nil || len(items) != 1 {
 		t.Fatalf("list = %+v err=%v", items, err)
 	}
+	if _, err := svc.Get(context.Background(), "missing"); err == nil {
+		t.Fatal("missing provider get must fail")
+	}
+	if _, err := svc.Create(context.Background(), AuthProviderCreateInput{
+		Key: "bad-app", Method: "wechat", Driver: "wechat", ApplicationID: "not-a-uuid",
+	}, "admin-1"); err == nil {
+		t.Fatal("invalid application id must fail")
+	}
+	if _, err := svc.Create(context.Background(), AuthProviderCreateInput{Key: "no-method", Driver: "wechat"}, "admin-1"); err == nil {
+		t.Fatal("missing method must fail")
+	}
 	got, err := svc.Get(context.Background(), provider.ID)
 	if err != nil || got.Key != "wechat-web" {
 		t.Fatalf("Get = %+v err=%v", got, err)
 	}
+	newKey := "wechat-web-2"
+	identitySpace := "wechat-op"
+	channel := "mini_program"
+	updated, err := svc.Update(context.Background(), provider.ID, AuthProviderUpdateInput{
+		Key: &newKey, Channel: &channel, IdentitySpace: &identitySpace,
+		Config: []byte(`{"app_id":"wx2"}`), SecretRefs: map[string]string{"app_secret": "LIONIAM_WECHAT_SECRET"},
+	}, "admin-1")
+	if err != nil || updated.Key != newKey || updated.IdentitySpace != identitySpace {
+		t.Fatalf("Update fields = %+v err=%v", updated, err)
+	}
 	disabled := false
-	updated, err := svc.Update(context.Background(), provider.ID, AuthProviderUpdateInput{Enabled: &disabled}, "admin-1")
+	updated, err = svc.Update(context.Background(), provider.ID, AuthProviderUpdateInput{Enabled: &disabled}, "admin-1")
 	if err != nil || updated.Enabled {
 		t.Fatalf("Update = %+v err=%v", updated, err)
 	}

@@ -361,6 +361,33 @@ func (f *fakeInvitationService) AcceptInvitation(_ context.Context, _ tenancydom
 	return nil
 }
 
+func TestNewValidation(t *testing.T) {
+	valid := Options{
+		Users:       &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
+		Credentials: &fakeCredentials{byUser: map[string]domain.Credential{}},
+		Sessions:    &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tokens:      &fakeTokens{byHash: map[string]domain.OneTimeToken{}},
+		Tx:          fakeTx{}, Outbox: &fakeOutbox{}, AuthUIBaseURL: "https://auth.example.com",
+	}
+	for _, mutate := range []func(*Options){
+		func(o *Options) { o.Users = nil },
+		func(o *Options) { o.Credentials = nil },
+		func(o *Options) { o.Sessions = nil },
+		func(o *Options) { o.Tokens = nil },
+		func(o *Options) { o.Tx = nil },
+		func(o *Options) { o.Outbox = nil },
+	} {
+		options := valid
+		mutate(&options)
+		if _, err := New(options); err == nil {
+			t.Fatal("New must reject missing dependencies")
+		}
+	}
+	if _, err := New(valid); err != nil {
+		t.Fatalf("New valid options: %v", err)
+	}
+}
+
 func TestActivateWithInvitationToken(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)

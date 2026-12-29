@@ -280,4 +280,19 @@ func TestIdentityRecordAuditAndBootstrapCoverage(t *testing.T) {
 	if _, err := svc.BootstrapActiveUser(ctx, "bootstrap@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
 		t.Fatal("existing bootstrap email must conflict")
 	}
+	users.findEmailErr = errors.New("user lookup failed")
+	if _, err := svc.BootstrapActiveUser(ctx, "lookup-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
+		t.Fatal("bootstrap user lookup error must fail")
+	}
+	users.findEmailErr = nil
+	credentials.upsertErr = errors.New("credential failed")
+	if _, err := svc.BootstrapActiveUser(ctx, "credential-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
+		t.Fatal("bootstrap credential error must fail")
+	}
+	credentials.upsertErr = nil
+	outbox.err = errors.New("outbox failed")
+	if _, err := svc.BootstrapActiveUser(ctx, "outbox-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
+		t.Fatal("bootstrap outbox error must fail")
+	}
+	outbox.err = nil
 }

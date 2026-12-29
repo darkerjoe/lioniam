@@ -88,4 +88,37 @@ func TestSMSBindingAndRemoval(t *testing.T) {
 	if !errors.Is(err, domain.ErrAuthnConflict) {
 		t.Fatalf("duplicate binding err = %v", err)
 	}
+	if _, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: "missing", Phone: "+8613800138002"}); err == nil {
+		t.Fatal("missing binding user must fail")
+	}
+	if _, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "not-a-phone"}); err == nil {
+		t.Fatal("invalid binding phone must fail")
+	}
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{}); err == nil {
+		t.Fatal("empty binding completion must fail")
+	}
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: "missing", Code: "123456",
+	}); err == nil {
+		t.Fatal("missing binding challenge must fail")
+	}
+	second, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "+8613800138001"})
+	if err != nil {
+		t.Fatalf("second StartSMSBinding: %v", err)
+	}
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{
+		UserID: "019b0000-0000-7000-8000-000000001099", ChallengeID: second.ChallengeID, Code: driver.code,
+	}); err == nil {
+		t.Fatal("binding for another user must fail")
+	}
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: second.ChallengeID, Code: "wrong code",
+	}); err == nil {
+		t.Fatal("wrong binding code must fail")
+	}
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: second.ChallengeID, Code: driver.code,
+	}); err != nil {
+		t.Fatalf("binding after wrong code: %v", err)
+	}
 }

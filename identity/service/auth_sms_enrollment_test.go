@@ -71,4 +71,21 @@ func TestSMSEnrollment(t *testing.T) {
 	}); !errors.Is(err, domain.ErrAuthnConflict) {
 		t.Fatalf("duplicate SMS enrollment err = %v", err)
 	}
+	if _, err := svc.CompleteEnrollmentSMS(context.Background(), EnrollmentSMSCompleteInput{}); err == nil {
+		t.Fatal("empty SMS enrollment completion must fail")
+	}
+	if _, err := svc.CompleteEnrollmentSMS(context.Background(), EnrollmentSMSCompleteInput{
+		ChallengeID: "missing", Code: "123456", DisplayName: "Missing",
+	}); err == nil {
+		t.Fatal("missing SMS enrollment challenge must fail")
+	}
+	wrong, err := svc.StartEnrollmentSMS(context.Background(), SMSStartInput{Phone: "+8613800138001", ProviderKey: "sms-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteEnrollmentSMS(context.Background(), EnrollmentSMSCompleteInput{
+		ChallengeID: wrong.ChallengeID, Code: "wrong", DisplayName: "Wrong",
+	}); err == nil {
+		t.Fatal("wrong SMS enrollment code must fail")
+	}
 }
