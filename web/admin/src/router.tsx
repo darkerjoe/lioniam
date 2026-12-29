@@ -23,6 +23,9 @@ const PlatformAdmins = lazy(() =>
 const Applications = lazy(() =>
   import('./pages/Applications').then((module) => ({ default: module.Applications })),
 );
+const AuthProviders = lazy(() =>
+  import('./pages/AuthProviders').then((module) => ({ default: module.AuthProviders })),
+);
 const Roles = lazy(() =>
   import('./pages/Roles').then((module) => ({ default: module.Roles })),
 );
@@ -60,6 +63,7 @@ export const router = createBrowserRouter(
         { path: 'users', element: withSuspense(<Users />) },
         { path: 'tenants', element: withSuspense(<Tenants />) },
         { path: 'applications', element: withSuspense(<Applications />) },
+        { path: 'auth-providers', element: withSuspense(<AuthProviders />) },
         { path: 'roles', element: withSuspense(<Roles />) },
         { path: 'platform-admins', element: withSuspense(<PlatformAdmins />) },
         { path: 'audit', element: withSuspense(<Audit />) },

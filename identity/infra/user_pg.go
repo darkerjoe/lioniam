@@ -120,6 +120,9 @@ func (s *UserStore) Create(ctx context.Context, user domain.User) error {
 		user.Status(), user.LastLoginAt(), user.CreatedAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.ErrEmailConflict()
+		}
 		return fmt.Errorf("identity user: create: %w", err)
 	}
 	return nil
@@ -140,6 +143,9 @@ func (s *UserStore) Update(ctx context.Context, user domain.User) error {
 		user.Status(), user.LastLoginAt(), user.UpdatedAt(), user.DisabledAt(), user.DeletedAt(),
 		string(profileClaims))
 	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.ErrEmailConflict()
+		}
 		return fmt.Errorf("identity user: update: %w", err)
 	}
 	return nil

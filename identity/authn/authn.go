@@ -31,6 +31,7 @@ const (
 	MethodPassword = "password"
 	MethodSMS      = "sms"
 	MethodWeChat   = "wechat"
+	MethodEmail    = "email"
 	MethodApple    = "apple"
 	MethodEID      = "eid"
 )

@@ -101,6 +101,9 @@ func (f *fakeUsers) Update(_ context.Context, user domain.User) error {
 		return f.updateErr
 	}
 	f.byID[user.ID()] = user
+	if user.Email() != "" {
+		f.byEmail[user.Email()] = user.ID()
+	}
 	return nil
 }
 

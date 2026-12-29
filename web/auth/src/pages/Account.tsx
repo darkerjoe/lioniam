@@ -1,27 +1,32 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Input, List, Popconfirm, Result, Spin, Tag } from 'antd';
-import { MobileOutlined } from '@ant-design/icons';
-import { Link, useNavigate } from 'react-router-dom';
+import { MailOutlined, MobileOutlined, WechatOutlined } from '@ant-design/icons';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   type Authenticator,
   type AuthSessionData,
+  completeEmailBinding,
   completeSMSBinding,
   friendlyError,
   getSession,
   listAuthenticators,
   logout,
   removeAuthenticator,
+  startEmailBinding,
   startSMSBinding,
+  startWeChatBinding,
 } from '../api/auth';
 
 const METHOD_LABELS: Record<string, string> = {
   password: '密码',
   sms: '短信',
   wechat: '微信',
+  email: '邮箱',
 };
 
 export function Account() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [session, setSession] = useState<AuthSessionData | null>(null);
   const [items, setItems] = useState<Authenticator[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,10 +38,17 @@ export function Account() {
   const [sending, setSending] = useState(false);
   const [binding, setBinding] = useState(false);
   const [removingID, setRemovingID] = useState('');
+  const [email, setEmail] = useState('');
+  const [emailCode, setEmailCode] = useState('');
+  const [emailChallengeID, setEmailChallengeID] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailBinding, setEmailBinding] = useState(false);
+  const [wechatBinding, setWechatBinding] = useState(false);
 
-  async function loadAuthenticators() {
-    const next = await listAuthenticators();
+  async function loadAccount() {
+    const [next, nextSession] = await Promise.all([listAuthenticators(), getSession()]);
     setItems(next);
+    setSession(nextSession);
   }
 
   useEffect(() => {
@@ -68,6 +80,17 @@ export function Account() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (searchParams.get('bind') !== 'wechat') {
+      return;
+    }
+    if (searchParams.get('status') === 'success') {
+      setNotice('微信已绑定');
+    } else {
+      setError('微信绑定失败，请重试。');
+    }
+  }, [searchParams]);
 
   async function handleSendCode() {
     if (!phone.trim()) {
@@ -102,11 +125,65 @@ export function Account() {
       setSMSCode('');
       setPhone('');
       setNotice('手机号已绑定');
-      await loadAuthenticators();
+      await loadAccount();
     } catch (cause) {
       setError(friendlyError(cause));
     } finally {
       setBinding(false);
+    }
+  }
+
+  async function handleSendEmailCode() {
+    if (!email.trim()) {
+      setError('请输入邮箱');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setEmailSending(true);
+    try {
+      const result = await startEmailBinding(email.trim());
+      setEmailChallengeID(result.challenge_id);
+      setEmailCode('');
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setEmailSending(false);
+    }
+  }
+
+  async function handleCompleteEmailBinding() {
+    if (!emailChallengeID || !emailCode.trim()) {
+      setError('请输入邮箱验证码');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setEmailBinding(true);
+    try {
+      await completeEmailBinding(emailChallengeID, emailCode.trim());
+      setEmailChallengeID('');
+      setEmailCode('');
+      setEmail('');
+      setNotice('邮箱已绑定');
+      await loadAccount();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setEmailBinding(false);
+    }
+  }
+
+  async function handleStartWeChatBinding() {
+    setError('');
+    setNotice('');
+    setWechatBinding(true);
+    try {
+      const result = await startWeChatBinding();
+      window.location.assign(result.authorization_url);
+    } catch (cause) {
+      setError(friendlyError(cause));
+      setWechatBinding(false);
     }
   }
 
@@ -117,7 +194,7 @@ export function Account() {
     try {
       await removeAuthenticator(authenticatorID);
       setNotice('认证器已移除');
-      await loadAuthenticators();
+      await loadAccount();
     } catch (cause) {
       setError(friendlyError(cause));
     } finally {
@@ -148,7 +225,7 @@ export function Account() {
         <Result
           status="info"
           title="请先登录"
-          subTitle="登录后才能管理密码、短信和微信等登录方式。"
+          subTitle="登录后才能管理密码、短信、微信和邮箱等登录方式。"
           extra={
             <Link to="/login">
               <Button type="primary">返回登录</Button>
@@ -158,6 +235,9 @@ export function Account() {
       </Card>
     );
   }
+
+  const hasWeChat = items.some((item) => item.method === 'wechat');
+  const boundEmail = session.user?.email ?? '';
 
   return (
     <Card
@@ -247,6 +327,66 @@ export function Account() {
             </Button>
           </>
         ) : null}
+      </div>
+
+      <div className="auth-account-bind">
+        <div className="auth-account-bind__title">绑定微信</div>
+        {hasWeChat ? (
+          <div className="auth-account-hint">已绑定微信登录。</div>
+        ) : (
+          <Button
+            icon={<WechatOutlined />}
+            onClick={() => void handleStartWeChatBinding()}
+            loading={wechatBinding}
+            block
+          >
+            使用微信授权绑定
+          </Button>
+        )}
+      </div>
+
+      <div className="auth-account-bind">
+        <div className="auth-account-bind__title">绑定邮箱</div>
+        {boundEmail ? (
+          <div className="auth-account-hint">当前邮箱：{boundEmail}</div>
+        ) : (
+          <>
+            <div className="auth-sms-row">
+              <Input
+                prefix={<MailOutlined />}
+                placeholder="邮箱"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="email"
+                aria-label="绑定邮箱"
+              />
+              <Button onClick={() => void handleSendEmailCode()} loading={emailSending} disabled={!email.trim()}>
+                获取验证码
+              </Button>
+            </div>
+            {emailChallengeID ? (
+              <>
+                <Input
+                  placeholder="邮箱验证码"
+                  value={emailCode}
+                  onChange={(event) => setEmailCode(event.target.value)}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  aria-label="邮箱验证码"
+                />
+                <Button
+                  type="primary"
+                  block
+                  onClick={() => void handleCompleteEmailBinding()}
+                  loading={emailBinding}
+                  disabled={!emailCode.trim()}
+                >
+                  绑定邮箱
+                </Button>
+              </>
+            ) : null}
+          </>
+        )}
       </div>
 
       <div className="auth-links">

@@ -41,6 +41,10 @@ func newMVCDispatcher(controller *identityinterfaces.AuthController, tracer core
 		{Name: "auth.authenticators", Methods: []string{"GET"}, Path: "/v1/auth/account/authenticators", Controller: "auth", Action: "authenticators"},
 		{Name: "auth.authenticators.sms.start", Methods: []string{"POST"}, Path: "/v1/auth/account/authenticators/sms/start", Controller: "auth", Action: "startsmsbinding"},
 		{Name: "auth.authenticators.sms.complete", Methods: []string{"POST"}, Path: "/v1/auth/account/authenticators/sms/complete", Controller: "auth", Action: "completesmsbinding"},
+		{Name: "auth.authenticators.wechat.start", Methods: []string{"POST"}, Path: "/v1/auth/account/authenticators/wechat/start", Controller: "auth", Action: "startwechatbinding"},
+		{Name: "auth.authenticators.wechat.callback", Methods: []string{"GET"}, Path: "/v1/auth/account/authenticators/wechat/callback", Controller: "auth", Action: "wechatbindingcallback"},
+		{Name: "auth.authenticators.email.start", Methods: []string{"POST"}, Path: "/v1/auth/account/authenticators/email/start", Controller: "auth", Action: "startemailbinding"},
+		{Name: "auth.authenticators.email.complete", Methods: []string{"POST"}, Path: "/v1/auth/account/authenticators/email/complete", Controller: "auth", Action: "completeemailbinding"},
 		{Name: "auth.authenticators.delete", Methods: []string{"DELETE"}, Path: "/v1/auth/account/authenticators/{authenticator_id}", Controller: "auth", Action: "removeauthenticator"},
 	} {
 		dispatcher.Route(route)

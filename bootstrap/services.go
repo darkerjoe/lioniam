@@ -179,7 +179,7 @@ func newAuthDriverRegistry() (*identityauthn.Registry, error) {
 	if err := registry.Register(passworddriver.New()); err != nil {
 		return nil, err
 	}
-	smsProvider, err := smsdriver.New(smsdriver.Unavailable())
+	smsProvider, err := smsdriver.New(smsdriver.NewHTTPSender(nil))
 	if err != nil {
 		return nil, err
 	}

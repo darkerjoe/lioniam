@@ -47,6 +47,7 @@ type AppForm = {
   client_type: 'confidential' | 'public';
   token_endpoint_auth_method: string;
   allowed_grant_types: string[];
+  allowed_auth_methods: string[];
   redirect_uris: string;
   post_logout_redirect_uris: string;
   allowed_scopes: string;
@@ -143,7 +144,8 @@ export function Applications() {
   const openCreate = () => {
     appForm.setFieldsValue({
       name: '', slug: '', client_type: 'confidential', token_endpoint_auth_method: 'client_secret_post',
-      allowed_grant_types: ['authorization_code', 'refresh_token'], redirect_uris: '',
+      allowed_grant_types: ['authorization_code', 'refresh_token'], allowed_auth_methods: ['password'],
+      redirect_uris: '',
       post_logout_redirect_uris: '', allowed_scopes: 'openid\nprofile',
       claim_policy: '{\n  "id_token": ["name"],\n  "userinfo": ["name", "email"]\n}',
       branding: '{}',
@@ -158,6 +160,7 @@ export function Applications() {
       client_type: app.client_type ?? 'confidential',
       token_endpoint_auth_method: app.token_endpoint_auth_method ?? '',
       allowed_grant_types: app.allowed_grant_types,
+      allowed_auth_methods: app.allowed_auth_methods ?? ['password'],
       redirect_uris: app.redirect_uris.join('\n'),
       post_logout_redirect_uris: app.post_logout_redirect_uris.join('\n'),
       allowed_scopes: app.allowed_scopes.join('\n'),
@@ -203,6 +206,7 @@ export function Applications() {
           client_type: values.client_type,
           token_endpoint_auth_method: values.token_endpoint_auth_method || undefined,
           allowed_grant_types: values.allowed_grant_types,
+          allowed_auth_methods: values.allowed_auth_methods,
           redirect_uris: lines(values.redirect_uris),
           post_logout_redirect_uris: lines(values.post_logout_redirect_uris),
           allowed_scopes: scopes(values.allowed_scopes),
@@ -220,6 +224,7 @@ export function Applications() {
           name: values.name,
           token_endpoint_auth_method: values.token_endpoint_auth_method || undefined,
           allowed_grant_types: values.allowed_grant_types,
+          allowed_auth_methods: values.allowed_auth_methods,
           redirect_uris: lines(values.redirect_uris),
           post_logout_redirect_uris: lines(values.post_logout_redirect_uris),
           allowed_scopes: scopes(values.allowed_scopes),
@@ -671,6 +676,9 @@ export function Applications() {
               <Descriptions.Item label="客户端类型">{detailApp.client_type || '—'}</Descriptions.Item>
               <Descriptions.Item label="Token 认证方式">{detailApp.token_endpoint_auth_method || '—'}</Descriptions.Item>
               <Descriptions.Item label="Grant Types">{detailApp.allowed_grant_types.join(', ') || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Allowed Auth Methods">
+                {detailApp.allowed_auth_methods?.join(', ') || '—'}
+              </Descriptions.Item>
               <Descriptions.Item label="Scopes">{detailApp.allowed_scopes.join(', ') || '—'}</Descriptions.Item>
               <Descriptions.Item label="Claim 策略">
                 <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
@@ -983,6 +991,21 @@ export function Applications() {
                 { value: 'authorization_code', label: 'authorization_code' },
                 { value: 'refresh_token', label: 'refresh_token' },
                 { value: 'client_credentials', label: 'client_credentials' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="allowed_auth_methods"
+            label="Allowed Auth Methods"
+            rules={[{ required: true, min: 1, message: '至少选择一种认证方式' }]}
+            extra="认证 Provider 必须与应用允许的认证方式匹配；默认仅密码。"
+          >
+            <Select
+              mode="multiple"
+              options={[
+                { value: 'password', label: 'password（密码）' },
+                { value: 'sms', label: 'sms（短信验证码）' },
+                { value: 'wechat', label: 'wechat（微信）' },
               ]}
             />
           </Form.Item>

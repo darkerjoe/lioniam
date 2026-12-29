@@ -79,10 +79,23 @@ func (f *fakeAliases) FindByKey(_ context.Context, namespace, aliasType, value s
 	}
 	return domain.IdentityAlias{}, domain.ErrNotFound
 }
-func (f *fakeAliases) FindByUserID(context.Context, string) ([]domain.IdentityAlias, error) {
-	return nil, nil
+func (f *fakeAliases) FindByUserID(_ context.Context, userID string) ([]domain.IdentityAlias, error) {
+	var result []domain.IdentityAlias
+	for _, item := range f.byKey {
+		if item.UserID == userID {
+			result = append(result, item)
+		}
+	}
+	return result, nil
 }
-func (f *fakeAliases) Delete(context.Context, string) error { return nil }
+func (f *fakeAliases) Delete(_ context.Context, id string) error {
+	for key, item := range f.byKey {
+		if item.ID == id {
+			delete(f.byKey, key)
+		}
+	}
+	return nil
+}
 
 type fakeChallenges struct{}
 

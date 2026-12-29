@@ -152,6 +152,21 @@ export async function completeSMSBinding(challengeID: string, code: string) {
   });
 }
 
+export async function startWeChatBinding(provider?: string) {
+  return post<WeChatStartResponse>('/v1/auth/account/authenticators/wechat/start', provider ? { provider } : {});
+}
+
+export async function startEmailBinding(email: string) {
+  return post<SMSStartResponse>('/v1/auth/account/authenticators/email/start', { email });
+}
+
+export async function completeEmailBinding(challengeID: string, code: string) {
+  return post<Authenticator>('/v1/auth/account/authenticators/email/complete', {
+    challenge_id: challengeID,
+    code,
+  });
+}
+
 export async function removeAuthenticator(authenticatorID: string) {
   return remove<{ removed: boolean }>(`/v1/auth/account/authenticators/${encodeURIComponent(authenticatorID)}`);
 }
@@ -182,7 +197,7 @@ export function friendlyError(error: unknown): string {
       case 41004:
         return '链接无效或已过期，请重新获取。';
       case 41005:
-        return '该邮箱已注册，或已有处理中的申请。';
+        return '该邮箱或账号已存在，或已绑定。';
       case 42900:
         return '尝试次数过多，请稍后再试。';
       case 40300:

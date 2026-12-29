@@ -157,6 +157,40 @@ func (u User) UpdateProfile(input UserProfileUpdate) (User, error) {
 	}}), nil
 }
 
+// BindEmail attaches a verified contact email to a user that has no email yet.
+func (u User) BindEmail(email string, now time.Time) (User, error) {
+	normalized := strings.ToLower(strings.TrimSpace(email))
+	if normalized == "" {
+		return User{}, platformdomain.Validation("email", "identity.user.email.required", "email is required")
+	}
+	if u.email != "" && !strings.EqualFold(u.email, normalized) {
+		return User{}, platformdomain.Validation("email", "identity.user.email.conflict", "user already has a different email")
+	}
+	updated := u
+	updated.email = normalized
+	updated.emailVerifiedAt = copyTimePointer(&now)
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
+// UnbindEmail removes the contact email when it matches the removed authenticator.
+func (u User) UnbindEmail(email string, now time.Time) (User, error) {
+	if u.email == "" || !strings.EqualFold(u.email, strings.TrimSpace(email)) {
+		return u, nil
+	}
+	updated := u
+	updated.email = ""
+	updated.emailVerifiedAt = nil
+	updated.updatedAt = now
+	if err := updated.validate(); err != nil {
+		return User{}, err
+	}
+	return updated, nil
+}
+
 func (u User) Disable(now time.Time) (User, error) {
 	if u.status == UserPendingDeletion || u.status == UserDeleted {
 		return User{}, platformdomain.InvalidState("user", "identity.user.invalid_state", "user cannot be disabled in the current status", nil)

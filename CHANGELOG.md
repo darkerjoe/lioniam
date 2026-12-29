@@ -4,7 +4,9 @@
 
 - 通用认证架构：应用侧 Enrollment、通用认证驱动、多端微信适配、provider 应用级配置、注册后自动登录
 - 密码、短信、微信登录统一接入 `AuthenticationService`/challenge/authenticator 模型
-- 新增账号认证器管理：列表、SMS 绑定、移除，并保护最后一个认证器
+- 新增账号认证器管理：列表、SMS / WeChat / Email 绑定、移除，并保护最后一个认证器
+- 管理后台新增认证 Provider 管理页面与应用 allowed_auth_methods 配置
+- 新增通用 HTTP SMS 网关发送器（provider config endpoint + secret_refs api_key）
 - Web 使用 enrollment handoff ticket 自动登录；小程序/App 使用标准 OAuth2 authorization_code + PKCE 自动登录
 - 新增 provider 管理 API（全局/应用级配置与 secret_refs）
 - 清理旧链路：移除自注册、注册审核、旧登录/密码重置/邀请凭据链路

@@ -85,6 +85,42 @@ test('认证前端展示授权应用品牌', async ({ page }) => {
   await expect(page.getByText('登录到 Demo Brand')).toBeVisible();
 });
 
+test('账号安全页展示微信与邮箱绑定入口', async ({ page }) => {
+  await page.route('**/v1/auth/session', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        message: 'ok',
+        data: {
+          authenticated: true,
+          csrf_token: csrfToken,
+          user: { id: 'user-1', display_name: 'WeChat User', email: '' },
+        },
+      }),
+    });
+  });
+  await page.route('**/v1/auth/account/authenticators', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        message: 'ok',
+        data: {
+          items: [{ id: 'auth-1', method: 'password', driver: 'password', identifier: 'user-1', status: 'active', created_at: '2026-01-01T00:00:00Z' }],
+        },
+      }),
+    });
+  });
+
+  await page.goto(`${authBase}/auth/account`);
+  await expect(page.getByText('绑定微信', { exact: true })).toBeVisible();
+  await expect(page.getByText('使用微信授权绑定')).toBeVisible();
+  await expect(page.getByText('绑定邮箱', { exact: true })).toBeVisible();
+});
+
 test('认证前端将授权应用品牌作为文本渲染', async ({ page }) => {
   const maliciousBrand = '<img src=x onerror="window.__xss=1">';
   let dialogShown = false;

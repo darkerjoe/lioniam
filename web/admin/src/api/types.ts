@@ -100,6 +100,7 @@ export type Application = {
   client_type: 'confidential' | 'public' | null;
   token_endpoint_auth_method: 'client_secret_basic' | 'client_secret_post' | 'none' | null;
   allowed_grant_types: string[];
+  allowed_auth_methods: string[];
   redirect_uris: string[];
   post_logout_redirect_uris: string[];
   allowed_scopes: string[];
@@ -149,6 +150,33 @@ export type AppSecret = {
   expires_at: string | null;
   retired_at: string | null;
   created_by_user_id: string | null;
+};
+
+export type AuthProvider = {
+  id: string;
+  key: string;
+  method: string;
+  driver: string;
+  channel: string;
+  application_id: string;
+  identity_space: string;
+  config: Record<string, unknown>;
+  secret_refs: Record<string, string>;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AuthProviderInput = {
+  key: string;
+  method: string;
+  driver: string;
+  channel?: string;
+  application_id?: string;
+  identity_space?: string;
+  config?: Record<string, unknown>;
+  secret_refs?: Record<string, string>;
+  enabled?: boolean;
 };
 
 export type Permission = {

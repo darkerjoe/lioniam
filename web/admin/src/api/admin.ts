@@ -7,6 +7,8 @@ import type {
   ApplicationEvent,
   ApplicationRequest,
   AuditEvent,
+  AuthProvider,
+  AuthProviderInput,
   Invitation,
   Member,
   PageResult,
@@ -237,6 +239,7 @@ export function createApplication(body: {
   client_type: 'confidential' | 'public';
   token_endpoint_auth_method?: string;
   allowed_grant_types?: string[];
+  allowed_auth_methods?: string[];
   redirect_uris?: string[];
   post_logout_redirect_uris?: string[];
   allowed_scopes?: string[];
@@ -258,6 +261,7 @@ export function updateApplication(
     name?: string;
     token_endpoint_auth_method?: string;
     allowed_grant_types?: string[];
+    allowed_auth_methods?: string[];
     redirect_uris?: string[];
     post_logout_redirect_uris?: string[];
     allowed_scopes?: string[];
@@ -374,5 +378,25 @@ export function grantPlatformAdmin(userId: string) {
 export function revokePlatformAdmin(userId: string) {
   return apiRequest<Record<string, never>>(`/v1/admin/platform-admins/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
+  });
+}
+
+export async function listAuthProviders(params: { method?: string; applicationId?: string } = {}) {
+  const response = await apiRequest<{ items: AuthProvider[] }>(withQuery('/v1/admin/auth-providers', {
+    method: params.method,
+    application_id: params.applicationId,
+  }));
+  return response.items;
+}
+
+export function createAuthProvider(body: AuthProviderInput) {
+  return apiRequest<AuthProvider>('/v1/admin/auth-providers', {
+    method: 'POST', body: JSON.stringify(body),
+  });
+}
+
+export function updateAuthProvider(providerId: string, body: Partial<AuthProviderInput>) {
+  return apiRequest<AuthProvider>(`/v1/admin/auth-providers/${encodeURIComponent(providerId)}`, {
+    method: 'PATCH', body: JSON.stringify(body),
   });
 }

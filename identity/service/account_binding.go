@@ -183,20 +183,40 @@ func (s *AuthenticationService) RemoveAuthenticator(ctx context.Context, userID,
 	if !found {
 		return domain.ErrNotFound
 	}
-	if err := s.opts.Authenticators.Revoke(ctx, authenticatorID, "user_unbound", s.now()); err != nil {
+	aliases, err := s.opts.Aliases.FindByUserID(ctx, userID)
+	if err != nil {
 		return domain.ErrInternal(err)
 	}
-	aliases, err := s.opts.Aliases.FindByUserID(ctx, userID)
-	if err == nil {
+	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.opts.Authenticators.Revoke(txCtx, authenticatorID, "user_unbound", s.now()); err != nil {
+			return err
+		}
 		for _, alias := range aliases {
 			if alias.AuthenticatorID == authenticatorID {
-				_ = s.opts.Aliases.Delete(ctx, alias.ID)
+				if err := s.opts.Aliases.Delete(txCtx, alias.ID); err != nil {
+					return err
+				}
 			}
 		}
+		if target.Method == authn.MethodEmail {
+			user, findErr := s.opts.Users.FindByID(txCtx, userID)
+			if findErr != nil {
+				return findErr
+			}
+			updated, unbindErr := user.UnbindEmail(target.Identifier, s.now())
+			if unbindErr != nil {
+				return unbindErr
+			}
+			if err := s.opts.Users.Update(txCtx, updated); err != nil {
+				return err
+			}
+		}
+		return s.recordAudit(txCtx, auditdomain.AuditEvent{
+			ActorType: "user", ActorID: userID, ActorIP: ip, Action: "authenticator.unbound",
+			TargetType: "authenticator", TargetID: target.ID, Result: "success", Reason: target.Method,
+		})
+	}); err != nil {
+		return domain.ErrInternal(err)
 	}
-	_ = s.recordAudit(ctx, auditdomain.AuditEvent{
-		ActorType: "user", ActorID: userID, ActorIP: ip, Action: "authenticator.unbound",
-		TargetType: "authenticator", TargetID: target.ID, Result: "success", Reason: target.Method,
-	})
 	return nil
 }

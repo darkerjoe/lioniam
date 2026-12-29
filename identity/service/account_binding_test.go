@@ -71,6 +71,13 @@ func TestSMSBindingAndRemoval(t *testing.T) {
 	if items, err := svc.ListAuthenticators(context.Background(), userID); err != nil || len(items) != 2 {
 		t.Fatalf("list authenticators = %+v err=%v", items, err)
 	}
+	duplicate, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "+8613800138000"})
+	if err == nil {
+		t.Fatalf("already bound phone must conflict: %+v", duplicate)
+	}
+	if !errors.Is(err, domain.ErrAuthnConflict) {
+		t.Fatalf("duplicate binding err = %v", err)
+	}
 	if err := svc.RemoveAuthenticator(context.Background(), userID, bound.ID, "127.0.0.1"); err != nil {
 		t.Fatalf("RemoveAuthenticator: %v", err)
 	}
@@ -81,12 +88,8 @@ func TestSMSBindingAndRemoval(t *testing.T) {
 	if err := svc.RemoveAuthenticator(context.Background(), userID, "019b0000-0000-7000-8000-000000001003", "127.0.0.1"); err == nil {
 		t.Fatal("removing the last authenticator must fail")
 	}
-	duplicate, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "+8613800138000"})
-	if err == nil {
-		t.Fatalf("already bound phone must conflict: %+v", duplicate)
-	}
-	if !errors.Is(err, domain.ErrAuthnConflict) {
-		t.Fatalf("duplicate binding err = %v", err)
+	if _, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "+8613800138000"}); err != nil {
+		t.Fatalf("rebind after removal: %v", err)
 	}
 	if _, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: "missing", Phone: "+8613800138002"}); err == nil {
 		t.Fatal("missing binding user must fail")

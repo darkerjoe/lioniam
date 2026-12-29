@@ -399,6 +399,10 @@ type AccountBindingService interface {
 	ListAuthenticators(ctx context.Context, userID string) ([]domain.Authenticator, error)
 	StartSMSBinding(ctx context.Context, input identityservice.SMSBindingStartInput) (identityservice.SMSStartResult, error)
 	CompleteSMSBinding(ctx context.Context, input identityservice.SMSBindingCompleteInput) (domain.Authenticator, error)
+	StartWeChatBinding(ctx context.Context, input identityservice.WeChatBindingStartInput) (identityservice.WeChatStartResult, error)
+	CompleteWeChatBinding(ctx context.Context, input identityservice.WeChatBindingCompleteInput) (domain.Authenticator, error)
+	StartEmailBinding(ctx context.Context, input identityservice.EmailBindingStartInput) (identityservice.EmailBindingStartResult, error)
+	CompleteEmailBinding(ctx context.Context, input identityservice.EmailBindingCompleteInput) (domain.Authenticator, error)
 	RemoveAuthenticator(ctx context.Context, userID, authenticatorID, ip string) error
 }
 
@@ -467,6 +471,92 @@ func (c *AuthController) CompleteSMSBinding(ctx *mvc.Context) error {
 		return c.fail(ctx, err)
 	}
 	result, err := c.AccountBinding.CompleteSMSBinding(ctx.Request.Ctx(), identityservice.SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: ctx.Input("challenge_id"), Code: ctx.Input("code"), IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, authenticatorResponse(result))
+}
+
+func (c *AuthController) StartWeChatBinding(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	if strings.TrimSpace(c.PublicURL) == "" {
+		return c.fail(ctx, domain.ErrUnavailable("public callback url is not configured"))
+	}
+	callback := strings.TrimRight(c.PublicURL, "/") + "/v1/auth/account/authenticators/wechat/callback"
+	result, err := c.AccountBinding.StartWeChatBinding(ctx.Request.Ctx(), identityservice.WeChatBindingStartInput{
+		UserID: userID, ProviderKey: ctx.Input("provider"), RedirectURI: callback, IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{
+		"authorization_url": result.AuthorizationURL,
+		"challenge_id":      result.ChallengeID,
+		"expires_at":        result.ExpiresAt.Format(time.RFC3339Nano),
+	})
+}
+
+func (c *AuthController) WeChatBindingCallback(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	userID, err := c.currentUserID(ctx)
+	if err == nil {
+		_, err = c.AccountBinding.CompleteWeChatBinding(ctx.Request.Ctx(), identityservice.WeChatBindingCompleteInput{
+			UserID: userID, State: ctx.Query("state"), Code: ctx.Query("code"), IP: ctx.Request.ClientIp(),
+		})
+	}
+	status := "success"
+	if err != nil {
+		status = "error"
+	}
+	http.Redirect(ctx.Request.RW(), ctx.Request.HR(), "/auth/account?bind=wechat&status="+status, http.StatusFound)
+	return mvc.ErrHandled
+}
+
+func (c *AuthController) StartEmailBinding(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.AccountBinding.StartEmailBinding(ctx.Request.Ctx(), identityservice.EmailBindingStartInput{
+		UserID: userID, Email: ctx.Input("email"), IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{"challenge_id": result.ChallengeID, "expires_at": result.ExpiresAt.Format(time.RFC3339Nano)})
+}
+
+func (c *AuthController) CompleteEmailBinding(ctx *mvc.Context) error {
+	if c.AccountBinding == nil {
+		return c.fail(ctx, domain.ErrUnavailable("account binding service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	userID, err := c.currentUserID(ctx)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.AccountBinding.CompleteEmailBinding(ctx.Request.Ctx(), identityservice.EmailBindingCompleteInput{
 		UserID: userID, ChallengeID: ctx.Input("challenge_id"), Code: ctx.Input("code"), IP: ctx.Request.ClientIp(),
 	})
 	if err != nil {

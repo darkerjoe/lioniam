@@ -106,6 +106,10 @@ func newAuthnControllerTest(t *testing.T) (*AuthController, *fakeAuthenticationS
 		{Name: "auth.authenticators", Methods: []string{http.MethodGet}, Path: "/v1/auth/account/authenticators", Controller: "auth", Action: "authenticators"},
 		{Name: "auth.authenticators.sms.start", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/sms/start", Controller: "auth", Action: "startsmsbinding"},
 		{Name: "auth.authenticators.sms.complete", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/sms/complete", Controller: "auth", Action: "completesmsbinding"},
+		{Name: "auth.authenticators.wechat.start", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/wechat/start", Controller: "auth", Action: "startwechatbinding"},
+		{Name: "auth.authenticators.wechat.callback", Methods: []string{http.MethodGet}, Path: "/v1/auth/account/authenticators/wechat/callback", Controller: "auth", Action: "wechatbindingcallback"},
+		{Name: "auth.authenticators.email.start", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/email/start", Controller: "auth", Action: "startemailbinding"},
+		{Name: "auth.authenticators.email.complete", Methods: []string{http.MethodPost}, Path: "/v1/auth/account/authenticators/email/complete", Controller: "auth", Action: "completeemailbinding"},
 		{Name: "auth.authenticators.delete", Methods: []string{http.MethodDelete}, Path: "/v1/auth/account/authenticators/{authenticator_id}", Controller: "auth", Action: "removeauthenticator"},
 	} {
 		dispatcher.Route(route)
@@ -168,10 +172,13 @@ func (f fakeSessionReader) CurrentSession(context.Context, string) (identityserv
 }
 
 type fakeAccountBindingService struct {
-	items        []domain.Authenticator
-	startResult  identityservice.SMSStartResult
-	completeItem domain.Authenticator
-	removedID    string
+	items              []domain.Authenticator
+	startResult        identityservice.SMSStartResult
+	completeItem       domain.Authenticator
+	emailStartResult   identityservice.EmailBindingStartResult
+	wechatStartResult  identityservice.WeChatStartResult
+	removedID          string
+	removedBindingUser string
 }
 
 func (f *fakeAccountBindingService) ListAuthenticators(context.Context, string) ([]domain.Authenticator, error) {
@@ -181,6 +188,19 @@ func (f *fakeAccountBindingService) StartSMSBinding(context.Context, identityser
 	return f.startResult, nil
 }
 func (f *fakeAccountBindingService) CompleteSMSBinding(context.Context, identityservice.SMSBindingCompleteInput) (domain.Authenticator, error) {
+	return f.completeItem, nil
+}
+func (f *fakeAccountBindingService) StartWeChatBinding(context.Context, identityservice.WeChatBindingStartInput) (identityservice.WeChatStartResult, error) {
+	return f.wechatStartResult, nil
+}
+func (f *fakeAccountBindingService) CompleteWeChatBinding(_ context.Context, input identityservice.WeChatBindingCompleteInput) (domain.Authenticator, error) {
+	f.removedBindingUser = input.UserID
+	return f.completeItem, nil
+}
+func (f *fakeAccountBindingService) StartEmailBinding(context.Context, identityservice.EmailBindingStartInput) (identityservice.EmailBindingStartResult, error) {
+	return f.emailStartResult, nil
+}
+func (f *fakeAccountBindingService) CompleteEmailBinding(context.Context, identityservice.EmailBindingCompleteInput) (domain.Authenticator, error) {
 	return f.completeItem, nil
 }
 func (f *fakeAccountBindingService) RemoveAuthenticator(_ context.Context, _, authenticatorID, _ string) error {
@@ -204,9 +224,11 @@ func TestAuthnControllerAccountBinding(t *testing.T) {
 	controller, fake, dispatcher := newAuthnControllerTest(t)
 	controller.SessionReader = fakeSessionReader{user: fake.loginResult.User}
 	binding := &fakeAccountBindingService{
-		items:        []domain.Authenticator{{ID: "auth-1", Method: "password", Status: "active"}},
-		startResult:  identityservice.SMSStartResult{ChallengeID: "bind-challenge", ExpiresAt: time.Now().Add(time.Minute)},
-		completeItem: domain.Authenticator{ID: "auth-2", Method: "sms", Identifier: "+8613800138000", Status: "active"},
+		items:             []domain.Authenticator{{ID: "auth-1", Method: "password", Status: "active"}},
+		startResult:       identityservice.SMSStartResult{ChallengeID: "bind-challenge", ExpiresAt: time.Now().Add(time.Minute)},
+		completeItem:      domain.Authenticator{ID: "auth-2", Method: "sms", Identifier: "+8613800138000", Status: "active"},
+		emailStartResult:  identityservice.EmailBindingStartResult{ChallengeID: "email-challenge", ExpiresAt: time.Now().Add(time.Minute)},
+		wechatStartResult: identityservice.WeChatStartResult{AuthorizationURL: "https://wechat.example/bind", ChallengeID: "wx-bind", ExpiresAt: time.Now().Add(time.Minute)},
 	}
 	controller.AccountBinding = binding
 	sessionCookie := &http.Cookie{Name: SessionCookieName, Value: "session-token"}
@@ -223,6 +245,26 @@ func TestAuthnControllerAccountBinding(t *testing.T) {
 		`{"challenge_id":"bind-challenge","code":"123456"}`, true, sessionCookie)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("bind complete status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/wechat/start",
+		`{"provider":"wechat-global"}`, true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("wechat bind start status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet,
+		"/v1/auth/account/authenticators/wechat/callback?state=state&code=code", "", false, sessionCookie)
+	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/auth/account?bind=wechat&status=success" {
+		t.Fatalf("wechat bind callback status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/email/start",
+		`{"email":"bind@example.com"}`, true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("email bind start status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/account/authenticators/email/complete",
+		`{"challenge_id":"email-challenge","code":"123456"}`, true, sessionCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("email bind complete status = %d body=%s", recorder.Code, recorder.Body.String())
 	}
 	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodDelete, "/v1/auth/account/authenticators/auth-2", "", true, sessionCookie)
 	if recorder.Code != http.StatusOK {
@@ -246,6 +288,10 @@ func TestAuthnControllerAccountBinding(t *testing.T) {
 		{http.MethodGet, "/v1/auth/account/authenticators", ""},
 		{http.MethodPost, "/v1/auth/account/authenticators/sms/start", "{}"},
 		{http.MethodPost, "/v1/auth/account/authenticators/sms/complete", "{}"},
+		{http.MethodPost, "/v1/auth/account/authenticators/wechat/start", "{}"},
+		{http.MethodGet, "/v1/auth/account/authenticators/wechat/callback?state=x&code=y", ""},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/start", "{}"},
+		{http.MethodPost, "/v1/auth/account/authenticators/email/complete", "{}"},
 		{http.MethodDelete, "/v1/auth/account/authenticators/auth-2", ""},
 	} {
 		recorder = identityAuthControllerRequest(t, dispatcher, tc.method, tc.path, tc.body, false)

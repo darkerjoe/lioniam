@@ -4,6 +4,7 @@ import {
   AuditOutlined,
   BankOutlined,
   DashboardOutlined,
+  KeyOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
@@ -19,6 +20,7 @@ const pageNames: Record<string, string> = {
   '/users': '用户',
   '/tenants': '租户',
   '/applications': '应用',
+  '/auth-providers': '认证 Provider',
   '/roles': '角色与授权',
   '/platform-admins': '平台管理员',
   '/audit': '审计',
@@ -81,6 +83,9 @@ function AppShellLayout() {
     ...(me?.platform_admin
       ? [{ key: '/applications', icon: <AppstoreOutlined />, label: '应用' }]
       : []),
+    ...(me?.platform_admin
+      ? [{ key: '/auth-providers', icon: <KeyOutlined />, label: '认证 Provider' }]
+      : []),
     ...(me?.platform_admin || hasPermission('iam.role.manage') || hasPermission('iam.grant.manage')
       ? [{ key: '/roles', icon: <SafetyCertificateOutlined />, label: '角色与授权' }]
       : []),
@@ -108,6 +113,7 @@ function AppShellLayout() {
     '/tenants': 'identity',
     '/platform-admins': 'identity',
     '/applications': 'authorization',
+    '/auth-providers': 'authorization',
     '/roles': 'authorization',
     '/audit': 'audit-group',
   };
