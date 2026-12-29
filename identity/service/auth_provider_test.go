@@ -34,6 +34,18 @@ func (f *fakeSecrets) Resolve(context.Context, []byte) (map[string]string, error
 	return f.values, nil
 }
 
+type missingProviders struct{}
+
+func (m *missingProviders) FindByID(context.Context, string) (domain.AuthProvider, error) {
+	return domain.AuthProvider{}, domain.ErrNotFound
+}
+func (m *missingProviders) FindByKey(context.Context, string) (domain.AuthProvider, error) {
+	return domain.AuthProvider{}, domain.ErrNotFound
+}
+func (m *missingProviders) ListEnabled(context.Context, string, string) ([]domain.AuthProvider, error) {
+	return nil, nil
+}
+
 type fakePolicy struct {
 	methods []string
 	err     error
@@ -68,6 +80,30 @@ func providerTestService(t *testing.T, provider domain.AuthProvider, secrets Sec
 		t.Fatal(err)
 	}
 	return svc
+}
+
+func TestResolveProviderNotFound(t *testing.T) {
+	registry := authn.NewRegistry()
+	if err := registry.Register(&fakeOTPDriver{}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewAuthentication(AuthenticationOptions{
+		Users:          &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
+		Authenticators: &fakeAuthenticators{byID: map[string]domain.Authenticator{}},
+		Aliases:        &fakeAliases{byKey: map[string]domain.IdentityAlias{}},
+		Challenges:     &smsChallenges{byID: map[string]domain.AuthChallenge{}},
+		Providers:      &missingProviders{}, Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tx: fakeTx{}, Audit: &fakeAudit{}, Registry: registry, Clock: clock.Fixed{At: time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.resolveProvider(context.Background(), "app-1", authn.MethodSMS, "missing"); err == nil {
+		t.Fatal("missing provider must fail")
+	}
+	if _, _, _, err := svc.resolveProvider(context.Background(), "app-1", authn.MethodSMS, ""); err == nil {
+		t.Fatal("empty provider list must fail")
+	}
 }
 
 func TestResolveProviderSuccessAndMethodPolicy(t *testing.T) {
