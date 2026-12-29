@@ -138,3 +138,42 @@ func TestAuthnControllerMethodsAndWeChat(t *testing.T) {
 		t.Fatalf("handoff status=%d location=%q body=%s", recorder.Code, recorder.Header().Get("Location"), recorder.Body.String())
 	}
 }
+
+func TestAuthnControllerFailureBranches(t *testing.T) {
+	controller, fake, dispatcher := newAuthnControllerTest(t)
+	requestID := ids.MustNew()
+	fake.startErr = domain.ErrUnavailable("provider down")
+	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/sms/start",
+		`{"phone":"+8613800138000","request_id":"`+requestID+`"}`, true)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("sms provider error status = %d", recorder.Code)
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/wechat/start", "", false)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("wechat start without request_id status = %d", recorder.Code)
+	}
+	controller.PublicURL = ""
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/wechat/start?request_id="+requestID, "", false)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("wechat start without public url status = %d", recorder.Code)
+	}
+	fake.wechatErr = domain.ErrInvalidCredentials()
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/wechat/callback?state=bad&code=code", "", false)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("wechat callback error status = %d", recorder.Code)
+	}
+	fake.loginErr = domain.ErrInvalidCredentials()
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/sms/login", `{"challenge_id":"bad","code":"bad"}`, true)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("sms login error status = %d", recorder.Code)
+	}
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/handoff?ticket=bad", "", false)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("handoff error status = %d", recorder.Code)
+	}
+	controller.Authentication = nil
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodGet, "/v1/auth/methods", "", false)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("methods without service status = %d", recorder.Code)
+	}
+}
