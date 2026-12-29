@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 框架依赖升级到 `github.com/darkerjoe/liongo v0.40.3`（x/net GO-2026-7052 与 WriteAny 修复）
 - 通用认证架构：应用侧 Enrollment、通用认证驱动、多端微信适配、provider 应用级配置、注册后自动登录
 - 密码、短信、微信登录统一接入 `AuthenticationService`/challenge/authenticator 模型
 - 新增账号认证器管理：列表、SMS / WeChat / Email 绑定、移除，并保护最后一个认证器

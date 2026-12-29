@@ -6,7 +6,7 @@ LionIAM 是 Liongo 生态的统一身份与访问管理服务，独立部署、�
 
 ```text
 module：github.com/darkerjoe/lioniam
-框架：github.com/darkerjoe/liongo v0.40.2
+框架：github.com/darkerjoe/liongo v0.40.3
 Go：1.26.12
 数据库：PostgreSQL 16
 历史投影：默认 LIONIAM_HISTORY_MODE=liongo
