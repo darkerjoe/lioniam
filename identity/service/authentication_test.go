@@ -134,6 +134,9 @@ func TestLoginPasswordCreatesSession(t *testing.T) {
 	if result.SessionToken == "" || result.User.ID() != userID {
 		t.Fatalf("result = %+v", result)
 	}
+	if methods, err := svc.ListMethods(context.Background(), "app-1"); err != nil || len(methods) != 1 || methods[0] != authn.MethodPassword {
+		t.Fatalf("methods = %v err=%v", methods, err)
+	}
 	if len(sessions.byID) != 1 {
 		t.Fatalf("sessions = %+v", sessions.byID)
 	}
