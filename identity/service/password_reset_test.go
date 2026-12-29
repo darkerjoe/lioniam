@@ -14,6 +14,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -83,5 +84,50 @@ func TestGenericPasswordReset(t *testing.T) {
 	}
 	if err := svc.ResetPassword(context.Background(), "missing.token", "new valid password 123"); err == nil {
 		t.Fatal("missing reset challenge must fail")
+	}
+	if err := svc.ResetPassword(context.Background(), token, "short"); err == nil {
+		t.Fatal("invalid reset password must fail")
+	}
+	svc.opts.AuthUIBaseURL = ""
+	if err := svc.RequestPasswordReset(context.Background(), "reset-generic@example.com", "127.0.0.1"); err == nil {
+		t.Fatal("reset without delivery URL must fail")
+	}
+	svc.opts.AuthUIBaseURL = "https://iam.example/auth"
+	svc.opts.Outbox = nil
+	if err := svc.RequestPasswordReset(context.Background(), "reset-generic@example.com", "127.0.0.1"); err == nil {
+		t.Fatal("reset without outbox must fail")
+	}
+	svc.opts.Outbox = outbox
+	outbox.err = errors.New("outbox failed")
+	if err := svc.RequestPasswordReset(context.Background(), "reset-generic@example.com", "127.0.0.1"); err == nil {
+		t.Fatal("reset outbox error must fail")
+	}
+	outbox.err = nil
+	if err := svc.RequestPasswordReset(context.Background(), "reset-generic@example.com", "127.0.0.1"); err != nil {
+		t.Fatalf("second reset request: %v", err)
+	}
+	var second auditdomain.EmailSendPayload
+	if err := json.Unmarshal(outbox.events[len(outbox.events)-1].Payload, &second); err != nil {
+		t.Fatal(err)
+	}
+	secondToken := tokenFromEmail(t, second)
+	if err := svc.ResetPassword(context.Background(), secondToken+"x", "third valid password 123"); err == nil {
+		t.Fatal("wrong reset token must fail")
+	}
+	if err := svc.ResetPassword(context.Background(), secondToken, "third valid password 123"); err != nil {
+		t.Fatalf("reset existing password authenticator: %v", err)
+	}
+	challenge, err := svc.opts.Challenges.FindByID(context.Background(), secondToken[:36])
+	if err != nil {
+		t.Fatalf("find reset challenge: %v", err)
+	}
+	challenge.ExpiresAt = now.Add(-time.Minute)
+	challenge.ConsumedAt = nil
+	challenge.Attempts = 0
+	if err := svc.opts.Challenges.Update(context.Background(), challenge); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResetPassword(context.Background(), secondToken, "fourth valid password 123"); err == nil {
+		t.Fatal("expired reset challenge must fail")
 	}
 }
