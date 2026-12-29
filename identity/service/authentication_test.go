@@ -26,7 +26,13 @@ type fakeAuthenticators struct {
 	byID map[string]domain.Authenticator
 }
 
-func (f *fakeAuthenticators) Create(context.Context, domain.Authenticator) error { return nil }
+func (f *fakeAuthenticators) Create(_ context.Context, item domain.Authenticator) error {
+	if f.byID == nil {
+		f.byID = map[string]domain.Authenticator{}
+	}
+	f.byID[item.ID] = item
+	return nil
+}
 func (f *fakeAuthenticators) Update(context.Context, domain.Authenticator) error { return nil }
 func (f *fakeAuthenticators) FindByID(_ context.Context, id string) (domain.Authenticator, error) {
 	if item, ok := f.byID[id]; ok {
@@ -43,7 +49,17 @@ type fakeAliases struct {
 	byKey map[string]domain.IdentityAlias
 }
 
-func (f *fakeAliases) Create(context.Context, domain.IdentityAlias) error { return nil }
+func (f *fakeAliases) Create(_ context.Context, item domain.IdentityAlias) error {
+	key := item.Namespace + ":" + item.AliasType + ":" + item.AliasValue
+	if _, exists := f.byKey[key]; exists {
+		return domain.ErrAuthnConflict
+	}
+	if f.byKey == nil {
+		f.byKey = map[string]domain.IdentityAlias{}
+	}
+	f.byKey[key] = item
+	return nil
+}
 func (f *fakeAliases) FindByKey(_ context.Context, namespace, aliasType, value string) (domain.IdentityAlias, error) {
 	if item, ok := f.byKey[namespace+":"+aliasType+":"+value]; ok {
 		return item, nil

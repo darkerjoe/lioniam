@@ -49,6 +49,7 @@ type AuthenticationOptions struct {
 	Sessions           domain.SessionRepository
 	Tx                 TxManager
 	Audit              AuditWriter
+	Outbox             Outbox
 	Registry           *authn.Registry
 	Throttle           security.Throttle
 	Clock              clock.Clock
