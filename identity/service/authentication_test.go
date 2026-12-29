@@ -88,6 +88,11 @@ func (f *fakeProviders) FindByID(context.Context, string) (domain.AuthProvider, 
 func (f *fakeProviders) FindByKey(context.Context, string) (domain.AuthProvider, error) {
 	return domain.AuthProvider{}, domain.ErrNotFound
 }
+func (f *fakeProviders) Create(context.Context, domain.AuthProvider) error { return nil }
+func (f *fakeProviders) Update(context.Context, domain.AuthProvider) error { return nil }
+func (f *fakeProviders) List(context.Context, string, string) ([]domain.AuthProvider, error) {
+	return nil, nil
+}
 func (f *fakeProviders) ListEnabled(context.Context, string, string) ([]domain.AuthProvider, error) {
 	return nil, nil
 }

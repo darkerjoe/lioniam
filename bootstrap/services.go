@@ -13,7 +13,9 @@ package bootstrap
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	ddservice "github.com/darkerjoe/liongo/ddd/application/service"
 	applicationinfra "github.com/darkerjoe/lioniam/application/infra"
@@ -152,6 +154,27 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 	})
 }
 
+type envSecretResolver struct{}
+
+func (envSecretResolver) Resolve(_ context.Context, refs []byte) (map[string]string, error) {
+	result := map[string]string{}
+	if len(refs) == 0 {
+		return result, nil
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(refs, &raw); err != nil {
+		return nil, fmt.Errorf("decode secret refs: %w", err)
+	}
+	for name, envKey := range raw {
+		value := config.ReadSecret(envKey)
+		if value == "" {
+			return nil, fmt.Errorf("secret %q is not configured", name)
+		}
+		result[name] = value
+	}
+	return result, nil
+}
+
 type applicationAuthPolicy struct {
 	apps *applicationservice.Service
 }
@@ -163,10 +186,7 @@ func (p applicationAuthPolicy) AllowedAuthMethods(ctx context.Context, appID str
 	return p.apps.AllowedAuthMethods(ctx, appID)
 }
 
-func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service) (*identityservice.AuthenticationService, error) {
-	if pool == nil {
-		return nil, nil
-	}
+func newAuthDriverRegistry() (*identityauthn.Registry, error) {
 	registry := identityauthn.NewRegistry()
 	if err := registry.Register(passworddriver.New()); err != nil {
 		return nil, err
@@ -179,6 +199,33 @@ func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *appli
 		return nil, err
 	}
 	if err := registry.Register(wechatdriver.New(nil)); err != nil {
+		return nil, err
+	}
+	return registry, nil
+}
+
+func newAuthProviderService(pool *pgxpool.Pool) (*identityservice.AuthProviderService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	registry, err := newAuthDriverRegistry()
+	if err != nil {
+		return nil, err
+	}
+	return identityservice.NewAuthProviderService(identityservice.AuthProviderOptions{
+		Providers: identityinfra.NewAuthProviderStore(pool),
+		Registry:  registry,
+		Audit:     auditinfra.NewAuditStore(pool),
+		Clock:     clock.System{},
+	})
+}
+
+func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service) (*identityservice.AuthenticationService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	registry, err := newAuthDriverRegistry()
+	if err != nil {
 		return nil, err
 	}
 	return identityservice.NewAuthentication(identityservice.AuthenticationOptions{
@@ -194,6 +241,7 @@ func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *appli
 		Registry:           registry,
 		Throttle:           security.NewPGThrottle(pool),
 		Clock:              clock.System{},
+		Secrets:            envSecretResolver{},
 		Methods:            applicationAuthPolicy{apps: apps},
 		SessionIdleTTL:     cfg.SessionIdleTTL,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,

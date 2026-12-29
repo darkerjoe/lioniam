@@ -56,6 +56,7 @@ type Application struct {
 	Services          *ddservice.Registry
 	Auth              *identityservice.AuthService
 	Authn             *identityservice.AuthenticationService
+	AuthProviders     *identityservice.AuthProviderService
 	Tenancy           *tenancyservice.Service
 	Authz             *authzservice.Service
 	Apps              *applicationservice.Service
@@ -116,6 +117,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 	authnService, err := newAuthenticationService(pool, cfg, applicationService)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	authProviderService, err := newAuthProviderService(pool)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -358,7 +366,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 				return nil, err
 			}
 		}
-		identityAPI = &identityinterfaces.API{Service: authService, Queries: identityQueries, Authz: authzService, Tokens: oauthService}
+		identityAPI = &identityinterfaces.API{
+			Service: authService, Providers: authProviderService, Queries: identityQueries,
+			Authz: authzService, Tokens: oauthService,
+		}
 	}
 	var tenancyAPI *tenancyinterfaces.API
 	if tenancyService != nil && oauthService != nil && authzService != nil {
@@ -505,6 +516,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		Services:          newServiceRegistry(),
 		Auth:              authService,
 		Authn:             authnService,
+		AuthProviders:     authProviderService,
 		Tenancy:           tenancyService,
 		Authz:             authzService,
 		Apps:              applicationService,

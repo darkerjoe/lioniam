@@ -31,6 +31,8 @@ func registerIdentityAdminRoutes(app *liongo.App, api *identityinterfaces.API) e
 		"admin.registration_requests.item":       api.AdminRegistrationRequestItem,
 		"admin.registration_requests.approve":    api.AdminApproveRegistration,
 		"admin.registration_requests.reject":     api.AdminRejectRegistration,
+		"admin.auth_providers.collection":        api.AdminAuthProvidersCollection,
+		"admin.auth_providers.item":              api.AdminAuthProviderItem,
 	}
 	for name, handler := range actions {
 		if err := app.RegisterAction(name, handler); err != nil {
@@ -47,6 +49,8 @@ func registerIdentityAdminRoutes(app *liongo.App, api *identityinterfaces.API) e
 		{RouteName: "admin.registration_requests.item", ActionName: "admin.registration_requests.item", Protocols: []string{"http"}, Operations: []string{"GET"}, Target: "/v1/admin/registration-requests/{request_id}"},
 		{RouteName: "admin.registration_requests.approve", ActionName: "admin.registration_requests.approve", Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/registration-requests/{request_id}/approve"},
 		{RouteName: "admin.registration_requests.reject", ActionName: "admin.registration_requests.reject", Protocols: []string{"http"}, Operations: []string{"POST"}, Target: "/v1/admin/registration-requests/{request_id}/reject"},
+		{RouteName: "admin.auth_providers.collection", ActionName: "admin.auth_providers.collection", Protocols: []string{"http"}, Operations: []string{"GET", "POST"}, Target: "/v1/admin/auth-providers"},
+		{RouteName: "admin.auth_providers.item", ActionName: "admin.auth_providers.item", Protocols: []string{"http"}, Operations: []string{"GET", "PATCH"}, Target: "/v1/admin/auth-providers/{provider_id}"},
 	}
 	for _, route := range routes {
 		if err := app.RegisterRoute(route); err != nil {

@@ -120,7 +120,10 @@ type AuthChallengeRepository interface {
 }
 
 type AuthProviderRepository interface {
+	Create(ctx context.Context, provider AuthProvider) error
+	Update(ctx context.Context, provider AuthProvider) error
 	FindByID(ctx context.Context, id string) (AuthProvider, error)
 	FindByKey(ctx context.Context, key string) (AuthProvider, error)
+	List(ctx context.Context, applicationID, method string) ([]AuthProvider, error)
 	ListEnabled(ctx context.Context, applicationID, method string) ([]AuthProvider, error)
 }

@@ -38,10 +38,11 @@ type PermissionChecker interface {
 }
 
 type API struct {
-	Service *identityservice.AuthService
-	Queries *ddquery.Dispatcher
-	Authz   PermissionChecker
-	Tokens  TokenVerifier
+	Service   *identityservice.AuthService
+	Providers *identityservice.AuthProviderService
+	Queries   *ddquery.Dispatcher
+	Authz     PermissionChecker
+	Tokens    TokenVerifier
 }
 
 type registrationApproveBody struct {

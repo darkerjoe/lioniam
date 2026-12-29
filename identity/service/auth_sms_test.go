@@ -43,6 +43,11 @@ func (p *smsProviders) FindByID(context.Context, string) (domain.AuthProvider, e
 func (p *smsProviders) FindByKey(context.Context, string) (domain.AuthProvider, error) {
 	return p.provider, nil
 }
+func (p *smsProviders) Create(context.Context, domain.AuthProvider) error { return nil }
+func (p *smsProviders) Update(context.Context, domain.AuthProvider) error { return nil }
+func (p *smsProviders) List(context.Context, string, string) ([]domain.AuthProvider, error) {
+	return []domain.AuthProvider{p.provider}, nil
+}
 func (p *smsProviders) ListEnabled(context.Context, string, string) ([]domain.AuthProvider, error) {
 	return []domain.AuthProvider{p.provider}, nil
 }

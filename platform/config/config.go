@@ -250,6 +250,11 @@ func getCSV(key, fallback string) []string {
 	return result
 }
 
+// ReadSecret reads a secret from an environment variable or its _FILE
+// companion. It is exported for runtime provider adapters that resolve secret
+// references from configuration tables.
+func ReadSecret(key string) string { return getSecret(key) }
+
 func getSecret(key string) string {
 	if value, ok := os.LookupEnv(key); ok {
 		return value

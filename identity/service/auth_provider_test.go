@@ -42,6 +42,11 @@ func (m *missingProviders) FindByID(context.Context, string) (domain.AuthProvide
 func (m *missingProviders) FindByKey(context.Context, string) (domain.AuthProvider, error) {
 	return domain.AuthProvider{}, domain.ErrNotFound
 }
+func (m *missingProviders) Create(context.Context, domain.AuthProvider) error { return nil }
+func (m *missingProviders) Update(context.Context, domain.AuthProvider) error { return nil }
+func (m *missingProviders) List(context.Context, string, string) ([]domain.AuthProvider, error) {
+	return nil, nil
+}
 func (m *missingProviders) ListEnabled(context.Context, string, string) ([]domain.AuthProvider, error) {
 	return nil, nil
 }
