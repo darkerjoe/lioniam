@@ -82,3 +82,58 @@ func TestWeChatWebLogin(t *testing.T) {
 		t.Fatal("consumed state must be rejected")
 	}
 }
+
+func TestWeChatWebLoginFailureBranches(t *testing.T) {
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	provider := domain.AuthProvider{
+		ID: "provider-1", Key: "wechat-test", Method: authn.MethodWeChat, Driver: "wechat-test",
+		Channel: "web_qr", Enabled: true, Config: []byte(`{}`),
+	}
+	registry := authn.NewRegistry()
+	if err := registry.Register(&fakeWeChatExchangeDriver{}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewAuthentication(AuthenticationOptions{
+		Users:          &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
+		Authenticators: &fakeAuthenticators{byID: map[string]domain.Authenticator{}},
+		Aliases:        &fakeAliases{byKey: map[string]domain.IdentityAlias{}},
+		Challenges:     &smsChallenges{byID: map[string]domain.AuthChallenge{}},
+		Providers:      &smsProviders{provider: provider}, Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tx: fakeTx{}, Audit: &fakeAudit{}, Registry: registry,
+		Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
+		Clock:    clock.Fixed{At: now}, OTP: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartWeChatLogin(context.Background(), WeChatStartInput{RedirectURI: "https://iam.example/callback"}); err == nil {
+		t.Fatal("missing application must fail")
+	}
+	if _, err := svc.StartWeChatLogin(context.Background(), WeChatStartInput{ApplicationID: "app-1"}); err == nil {
+		t.Fatal("missing redirect must fail")
+	}
+	if _, err := svc.CompleteWeChatLogin(context.Background(), WeChatLoginInput{State: "invalid", Code: "code"}); err == nil {
+		t.Fatal("invalid state must fail")
+	}
+	if _, err := svc.CompleteWeChatLogin(context.Background(), WeChatLoginInput{
+		State: "019b0000-0000-7000-8000-000000000091.missing", Code: "code",
+	}); err == nil {
+		t.Fatal("unknown challenge must fail")
+	}
+	start, err := svc.StartWeChatLogin(context.Background(), WeChatStartInput{
+		ApplicationID: "app-1", ProviderKey: "wechat-test", RequestID: "request-4",
+		RedirectURI: "https://iam.example/callback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(start.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteWeChatLogin(context.Background(), WeChatLoginInput{
+		State: parsed.Query().Get("state"), Code: "code",
+	}); err == nil {
+		t.Fatal("unlinked wechat identity must fail")
+	}
+}
