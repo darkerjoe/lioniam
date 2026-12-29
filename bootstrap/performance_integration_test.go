@@ -584,7 +584,7 @@ func loginOnce(serverURL, email, password string) error {
 	}
 
 	payload, _ := json.Marshal(map[string]string{"identifier": email, "password": password})
-	request, err := http.NewRequest(http.MethodPost, serverURL+"/v1/auth/login", strings.NewReader(string(payload)))
+	request, err := http.NewRequest(http.MethodPost, serverURL+"/v1/auth/password/login", strings.NewReader(string(payload)))
 	if err != nil {
 		return err
 	}
