@@ -328,7 +328,7 @@ func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeTokens, *fake
 	return svc, outbox, tokens, sessions, throttle
 }
 
-var tokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_-]+)`)
+var tokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_.-]+)`)
 
 func tokenFromEmail(t *testing.T, payload auditdomain.EmailSendPayload) string {
 	t.Helper()

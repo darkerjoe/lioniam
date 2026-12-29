@@ -55,6 +55,12 @@ func (f *fakeAuthenticationService) CompleteEnrollmentHandoff(context.Context, i
 func (f *fakeAuthenticationService) LoginPassword(context.Context, identityservice.PasswordLoginInput) (identityservice.LoginResult, error) {
 	return f.loginResult, f.loginErr
 }
+func (f *fakeAuthenticationService) RequestPasswordReset(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeAuthenticationService) ResetPassword(context.Context, string, string) error {
+	return f.loginErr
+}
 
 func newAuthnControllerTest(t *testing.T) (*AuthController, *fakeAuthenticationService, *mvc.Dispatcher) {
 	t.Helper()

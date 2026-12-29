@@ -220,6 +220,10 @@ func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *appli
 	if err != nil {
 		return nil, err
 	}
+	emailCipher, err := crypto.LoadEmailCipher(cfg.EmailPayloadKey, cfg.Env)
+	if err != nil {
+		return nil, err
+	}
 	return identityservice.NewAuthentication(identityservice.AuthenticationOptions{
 		Users:              identityinfra.NewUserStore(pool),
 		Authenticators:     identityinfra.NewAuthenticatorStore(pool),
@@ -235,8 +239,12 @@ func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *appli
 		Clock:              clock.System{},
 		Secrets:            envSecretResolver{},
 		Methods:            applicationAuthPolicy{apps: apps},
+		EmailCipher:        emailCipher,
+		AuthUIBaseURL:      cfg.AuthUIBaseURL,
 		SessionIdleTTL:     cfg.SessionIdleTTL,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
+		ResetMaxAttempts:   cfg.ResetMaxAttempts,
+		ResetWindow:        cfg.ResetWindow,
 	})
 }
 

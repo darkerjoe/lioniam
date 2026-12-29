@@ -194,13 +194,17 @@ func (c *AuthController) Activate(ctx *mvc.Context) error {
 
 // Forgot 请求密码重置邮件。
 func (c *AuthController) Forgot(ctx *mvc.Context) error {
-	if c.Service == nil {
+	if c.Authentication == nil && c.Service == nil {
 		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
 	}
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	if err := c.Service.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
+	if c.Authentication != nil {
+		if err := c.Authentication.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
+			return c.fail(ctx, err)
+		}
+	} else if err := c.Service.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
 		return c.fail(ctx, err)
 	}
 	return c.ok(ctx, map[string]any{"accepted": true})
@@ -208,13 +212,19 @@ func (c *AuthController) Forgot(ctx *mvc.Context) error {
 
 // Reset 使用一次性令牌重置密码。
 func (c *AuthController) Reset(ctx *mvc.Context) error {
-	if c.Service == nil {
+	if c.Authentication == nil && c.Service == nil {
 		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
 	}
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	if err := c.Service.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password")); err != nil {
+	var err error
+	if c.Authentication != nil {
+		err = c.Authentication.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password"))
+	} else {
+		err = c.Service.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password"))
+	}
+	if err != nil {
 		return c.fail(ctx, err)
 	}
 	return c.ok(ctx, map[string]any{"reset": true})
@@ -437,6 +447,8 @@ type AuthenticationService interface {
 	StartWeChatLogin(ctx context.Context, input identityservice.WeChatStartInput) (identityservice.WeChatStartResult, error)
 	CompleteWeChatLogin(ctx context.Context, input identityservice.WeChatLoginInput) (identityservice.LoginResult, error)
 	CompleteEnrollmentHandoff(ctx context.Context, input identityservice.EnrollmentHandoffInput) (identityservice.LoginResult, error)
+	RequestPasswordReset(ctx context.Context, email, ip string) error
+	ResetPassword(ctx context.Context, rawToken, password string) error
 }
 
 func (c *AuthController) Authenticators(ctx *mvc.Context) error {

@@ -55,12 +55,17 @@ type AuthenticationOptions struct {
 	Clock              clock.Clock
 	Secrets            SecretResolver
 	Methods            AuthMethodPolicy
+	EmailCipher        *crypto.EmailCipher
+	AuthUIBaseURL      string
 	SessionIdleTTL     time.Duration
 	SessionAbsoluteTTL time.Duration
 	OTP                time.Duration
 	OTPMaxAttempts     int
 	LoginMaxFailures   int
 	LoginWindow        time.Duration
+	PasswordResetTTL   time.Duration
+	ResetMaxAttempts   int
+	ResetWindow        time.Duration
 }
 
 type AuthenticationService struct {
@@ -98,6 +103,15 @@ func NewAuthentication(opts AuthenticationOptions) (*AuthenticationService, erro
 	}
 	if opts.OTPMaxAttempts <= 0 {
 		opts.OTPMaxAttempts = 5
+	}
+	if opts.PasswordResetTTL <= 0 {
+		opts.PasswordResetTTL = 30 * time.Minute
+	}
+	if opts.ResetMaxAttempts <= 0 {
+		opts.ResetMaxAttempts = 5
+	}
+	if opts.ResetWindow <= 0 {
+		opts.ResetWindow = 15 * time.Minute
 	}
 	return &AuthenticationService{opts: opts}, nil
 }
