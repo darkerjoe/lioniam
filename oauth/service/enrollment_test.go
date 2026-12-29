@@ -77,6 +77,13 @@ func TestIssueEnrollmentCodeRejectsInvalidRequests(t *testing.T) {
 	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), badPKCE); err == nil {
 		t.Fatal("unsupported PKCE method must fail")
 	}
+	noCodeGrant := newOAuthSvcFixture(t, func(params *applicationdomain.NewApplicationParams) {
+		params.AllowedGrantTypes = []string{"client_credentials"}
+		params.RedirectURIs = []string{oauthSvcRedirect}
+	})
+	if _, err := noCodeGrant.svc.IssueEnrollmentCode(context.Background(), base); err == nil {
+		t.Fatal("missing authorization_code grant must fail")
+	}
 	pkceFixture := newOAuthSvcFixture(t, func(params *applicationdomain.NewApplicationParams) {
 		params.RequirePKCE = true
 	})
