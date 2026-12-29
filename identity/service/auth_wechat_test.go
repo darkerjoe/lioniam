@@ -136,4 +136,37 @@ func TestWeChatWebLoginFailureBranches(t *testing.T) {
 	}); err == nil {
 		t.Fatal("unlinked wechat identity must fail")
 	}
+
+	emptyCodeStart, err := svc.StartWeChatLogin(context.Background(), WeChatStartInput{
+		ApplicationID: "app-1", ProviderKey: "wechat-test", RedirectURI: "https://iam.example/callback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyCodeURL, err := url.Parse(emptyCodeStart.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteWeChatLogin(context.Background(), WeChatLoginInput{
+		State: emptyCodeURL.Query().Get("state"), Code: "",
+	}); err == nil {
+		t.Fatal("empty wechat code must fail")
+	}
+
+	wrongTokenStart, err := svc.StartWeChatLogin(context.Background(), WeChatStartInput{
+		ApplicationID: "app-1", ProviderKey: "wechat-test", RedirectURI: "https://iam.example/callback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongTokenURL, err := url.Parse(wrongTokenStart.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongState := wrongTokenURL.Query().Get("state") + "x"
+	if _, err := svc.CompleteWeChatLogin(context.Background(), WeChatLoginInput{
+		State: wrongState, Code: "code",
+	}); err == nil {
+		t.Fatal("tampered state must fail")
+	}
 }
