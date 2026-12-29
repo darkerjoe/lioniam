@@ -112,7 +112,7 @@ func TestBootstrapServiceHelpersWithoutDatabase(t *testing.T) {
 		func() error { _, err := newInvitationQuery(nil); return err },
 		func() error { _, err := newMemberQuery(nil); return err },
 		func() error { _, err := newTenantQuery(nil); return err },
-		func() error { _, err := newAuthService(nil, cfg, nil, nil); return err },
+		func() error { _, err := newAuthService(nil, cfg, nil); return err },
 		func() error { _, err := newApplicationService(nil, cfg); return err },
 		func() error { _, err := newOAuthService(nil, cfg, nil, nil, nil, nil); return err },
 		func() error { _, err := newTenancyService(nil, cfg, nil); return err },

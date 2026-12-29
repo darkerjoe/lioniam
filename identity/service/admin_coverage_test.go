@@ -62,21 +62,20 @@ func identityAdminUser(t *testing.T, id, email string, status domain.UserStatus)
 	return user
 }
 
-func identityAdminFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeCredentials, *fakeSessions, *fakeOutbox, *identityAdminAudit, *identityAdminRefresh) {
+func identityAdminFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeSessions, *fakeOutbox, *identityAdminAudit, *identityAdminRefresh) {
 	t.Helper()
 	svc, outbox, sessions, _ := newTestService(t)
 	users := svc.opts.Users.(*fakeUsers)
-	credentials := svc.opts.Credentials.(*fakeCredentials)
 	audit := &identityAdminAudit{}
 	refresh := &identityAdminRefresh{}
 	svc.opts.Audit = audit
 	svc.opts.RefreshTokens = refresh
-	return svc, users, credentials, sessions, outbox, audit, refresh
+	return svc, users, sessions, outbox, audit, refresh
 }
 
 func TestIdentityUpdateUserProfileCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, _, _, outbox, audit, _ := identityAdminFixture(t)
+	svc, users, _, outbox, audit, _ := identityAdminFixture(t)
 	user := identityAdminUser(t, "019b0000-0000-7000-8000-000000007001", "profile@example.com", domain.UserActive)
 	if err := users.Create(ctx, user); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -133,7 +132,7 @@ func TestIdentityUpdateUserProfileCoverage(t *testing.T) {
 
 func TestIdentityUserAdminCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, _, sessions, _, audit, refresh := identityAdminFixture(t)
+	svc, users, sessions, _, audit, refresh := identityAdminFixture(t)
 	active := identityAdminUser(t, "019b0000-0000-7000-8000-000000007011", "active@example.com", domain.UserActive)
 	disabled := identityAdminUser(t, "019b0000-0000-7000-8000-000000007012", "disabled@example.com", domain.UserDisabled)
 	pending := identityAdminUser(t, "019b0000-0000-7000-8000-000000007013", "pending@example.com", domain.UserPending)
@@ -238,7 +237,7 @@ func TestIdentityUserAdminCoverage(t *testing.T) {
 
 func TestIdentityRecordAuditAndBootstrapCoverage(t *testing.T) {
 	ctx := context.Background()
-	svc, users, credentials, _, outbox, audit, _ := identityAdminFixture(t)
+	svc, _, _, _, audit, _ := identityAdminFixture(t)
 	if err := svc.recordAudit(ctx, auditdomain.AuditEvent{}); err != nil {
 		t.Fatalf("recordAudit defaults: %v", err)
 	}
@@ -252,47 +251,4 @@ func TestIdentityRecordAuditAndBootstrapCoverage(t *testing.T) {
 	}
 	svc.opts.Audit = audit
 
-	if _, err := svc.BootstrapActiveUser(ctx, "not-an-email", "Bootstrap", "correct horse battery staple"); err == nil {
-		t.Fatal("invalid bootstrap email must fail")
-	}
-	if _, err := svc.BootstrapActiveUser(ctx, "bootstrap@example.com", strings.Repeat("x", 101), "correct horse battery staple"); err == nil {
-		t.Fatal("oversized display name must fail")
-	}
-	if _, err := svc.BootstrapActiveUser(ctx, "bootstrap@example.com", "Bootstrap", "short"); err == nil {
-		t.Fatal("weak bootstrap password must fail")
-	}
-	bootstrapped, err := svc.BootstrapActiveUser(ctx, "Bootstrap@Example.com", "", "correct horse battery staple")
-	if err != nil {
-		t.Fatalf("BootstrapActiveUser: %v", err)
-	}
-	if bootstrapped.Status() != domain.UserActive || bootstrapped.EmailVerifiedAt() == nil || bootstrapped.DisplayName() != "bootstrap" {
-		t.Fatalf("bootstrapped user = %+v", bootstrapped)
-	}
-	if credential, ok := credentials.byUser[bootstrapped.ID()]; !ok || credential.Type != "password" || credential.Status != "active" {
-		t.Fatalf("bootstrapped credential = %+v, present=%v", credential, ok)
-	}
-	if len(outbox.events) == 0 || len(audit.events) == 0 || audit.events[len(audit.events)-1].Action != "user.bootstrapped" {
-		t.Fatalf("bootstrap side effects outbox=%d audit=%+v", len(outbox.events), audit.events)
-	}
-	if _, err := users.FindByEmail(ctx, "bootstrap@example.com"); err != nil {
-		t.Fatalf("bootstrapped user missing: %v", err)
-	}
-	if _, err := svc.BootstrapActiveUser(ctx, "bootstrap@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
-		t.Fatal("existing bootstrap email must conflict")
-	}
-	users.findEmailErr = errors.New("user lookup failed")
-	if _, err := svc.BootstrapActiveUser(ctx, "lookup-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
-		t.Fatal("bootstrap user lookup error must fail")
-	}
-	users.findEmailErr = nil
-	credentials.upsertErr = errors.New("credential failed")
-	if _, err := svc.BootstrapActiveUser(ctx, "credential-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
-		t.Fatal("bootstrap credential error must fail")
-	}
-	credentials.upsertErr = nil
-	outbox.err = errors.New("outbox failed")
-	if _, err := svc.BootstrapActiveUser(ctx, "outbox-error@example.com", "Bootstrap", "correct horse battery staple"); err == nil {
-		t.Fatal("bootstrap outbox error must fail")
-	}
-	outbox.err = nil
 }

@@ -73,13 +73,10 @@ type RoleAssignmentService interface {
 // Options 是认证服务依赖。
 type Options struct {
 	Users         domain.UserRepository
-	Credentials   domain.CredentialRepository
 	Sessions      domain.SessionRepository
 	Tx            TxManager
 	Outbox        Outbox
 	Audit         AuditWriter
-	Invitations   InvitationService
-	Memberships   MembershipService
 	RefreshTokens RefreshTokenRevoker
 	Roles         RoleAssignmentService
 	Throttle      security.Throttle
@@ -107,7 +104,7 @@ type AuthService struct {
 
 // New 创建认证服务。
 func New(opts Options) (*AuthService, error) {
-	if opts.Users == nil || opts.Credentials == nil || opts.Sessions == nil {
+	if opts.Users == nil || opts.Sessions == nil {
 		return nil, fmt.Errorf("identity service: repositories are required")
 	}
 	if opts.Tx == nil || opts.Outbox == nil {
@@ -156,147 +153,6 @@ func New(opts Options) (*AuthService, error) {
 }
 
 // BootstrapActiveUser 创建已激活用户与密码凭据，仅供运维 CLI/引导使用，不暴露 HTTP。
-func (s *AuthService) BootstrapActiveUser(ctx context.Context, email, displayName, password string) (domain.User, error) {
-	normalized, err := normalizeEmail(email)
-	if err != nil {
-		return domain.User{}, err
-	}
-	displayName = strings.TrimSpace(displayName)
-	if displayName == "" {
-		displayName = displayNameFromEmail(normalized)
-	}
-	if count := utf8.RuneCountInString(displayName); count < 1 || count > 100 {
-		return domain.User{}, domain.ErrBadRequest("display name must be 1-100 characters")
-	}
-	if err := crypto.ValidatePassword(password); err != nil {
-		return domain.User{}, domain.ErrBadRequest(err.Error())
-	}
-	if _, err := s.opts.Users.FindByEmail(ctx, normalized); err == nil {
-		return domain.User{}, domain.ErrEmailConflict()
-	} else if !errors.Is(err, domain.ErrNotFound) {
-		return domain.User{}, domain.ErrInternal(err)
-	}
-	now := s.now()
-	userID, err := ids.New()
-	if err != nil {
-		return domain.User{}, domain.ErrInternal(err)
-	}
-	credentialID, err := ids.New()
-	if err != nil {
-		return domain.User{}, domain.ErrInternal(err)
-	}
-	passwordHash, err := crypto.HashPassword(password)
-	if err != nil {
-		return domain.User{}, domain.ErrInternal(err)
-	}
-	user, err := domain.NewUser(domain.NewUserParams{
-		ID: userID, Email: normalized, EmailVerifiedAt: &now, DisplayName: displayName,
-		Status: domain.UserActive, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		return domain.User{}, domain.ErrBadRequest(err.Error())
-	}
-	user = user.RecordCreated(now)
-	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		if err := s.opts.Users.Create(txCtx, user); err != nil {
-			return err
-		}
-		if err := s.enqueueUserEvents(txCtx, user, "system"); err != nil {
-			return err
-		}
-		if err := s.opts.Credentials.Upsert(txCtx, domain.Credential{
-			ID: credentialID, UserID: userID, Type: "password", SecretHash: passwordHash,
-			Status: "active", CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			return err
-		}
-		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "system", Action: "user.bootstrapped",
-			TargetType: "user", TargetID: userID, Result: "success",
-		})
-	}); err != nil {
-		return domain.User{}, err
-	}
-	return user, nil
-}
-
-// Activate 使用激活令牌设置密码并激活账号。
-func (s *AuthService) Activate(ctx context.Context, rawToken, password string) error {
-	if err := crypto.ValidatePassword(password); err != nil {
-		return domain.ErrBadRequest(err.Error())
-	}
-	if s.opts.Invitations == nil {
-		return domain.ErrTokenInvalid()
-	}
-	now := s.now()
-	tokenHash := crypto.HashToken(rawToken)
-	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		return s.activateInvitation(txCtx, tokenHash, password, now)
-	})
-}
-
-// activateInvitation 接受租户邀请：创建激活用户、凭据、成员关系。
-func (s *AuthService) activateInvitation(ctx context.Context, tokenHash, password string, now time.Time) error {
-	invitation, err := s.opts.Invitations.FindPendingByTokenHash(ctx, tokenHash, now)
-	if err != nil {
-		if errors.Is(err, tenancydomain.ErrNotFound) {
-			return domain.ErrTokenInvalid()
-		}
-		return err
-	}
-	if _, err := s.opts.Users.FindByEmail(ctx, invitation.Email); err == nil {
-		return domain.ErrEmailConflict()
-	} else if !errors.Is(err, domain.ErrNotFound) {
-		return err
-	}
-	userID, err := ids.New()
-	if err != nil {
-		return err
-	}
-	passwordHash, err := crypto.HashPassword(password)
-	if err != nil {
-		return err
-	}
-	credentialID, err := ids.New()
-	if err != nil {
-		return err
-	}
-	user, err := domain.NewUser(domain.NewUserParams{
-		ID: userID, Email: invitation.Email, EmailVerifiedAt: &now,
-		DisplayName: displayNameFromEmail(invitation.Email), Status: domain.UserActive,
-		CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		return err
-	}
-	user = user.RecordCreated(now)
-	if err := s.opts.Users.Create(ctx, user); err != nil {
-		return err
-	}
-	if err := s.enqueueUserEvents(ctx, user, userID); err != nil {
-		return err
-	}
-	if err := s.opts.Credentials.Upsert(ctx, domain.Credential{
-		ID: credentialID, UserID: userID, Type: "password", SecretHash: passwordHash,
-		Status: "active", CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		return err
-	}
-	if err := s.opts.Invitations.AcceptInvitation(ctx, invitation, userID, now); err != nil {
-		if errors.Is(err, tenancydomain.ErrNotFound) {
-			return domain.ErrTokenInvalid()
-		}
-		return err
-	}
-	if err := s.recordAudit(ctx, auditdomain.AuditEvent{
-		TenantID: invitation.TenantID, ActorType: "user", ActorID: userID,
-		Action: "invitation.accepted", TargetType: "invitation", TargetID: invitation.ID, Result: "success",
-	}); err != nil {
-		return err
-	}
-	return nil
-}
-
 func displayNameFromEmail(email string) string {
 	local := strings.SplitN(email, "@", 2)[0]
 	if local == "" {
@@ -308,14 +164,6 @@ func displayNameFromEmail(email string) string {
 	return local
 }
 
-// LoginInput 是登录输入。
-type LoginInput struct {
-	Identifier string
-	Password   string
-	IP         string
-	UserAgent  string
-}
-
 // LoginResult 是登录结果。
 type LoginResult struct {
 	User          domain.User
@@ -325,97 +173,6 @@ type LoginResult struct {
 }
 
 // Login 校验密码并建立 IAM 会话。
-func (s *AuthService) Login(ctx context.Context, input LoginInput) (LoginResult, error) {
-	email, err := normalizeEmail(input.Identifier)
-	if err != nil {
-		return LoginResult{}, domain.ErrInvalidCredentials()
-	}
-	now := s.now()
-	throttleKeys := emailThrottleKeys("login", email, input.IP)
-	if err := s.checkThrottle(ctx, throttleKeys, now); err != nil {
-		return LoginResult{}, err
-	}
-	user, userErr := s.opts.Users.FindByEmail(ctx, email)
-	if userErr != nil && !errors.Is(userErr, domain.ErrNotFound) {
-		return LoginResult{}, domain.ErrInternal(userErr)
-	}
-	var credential domain.Credential
-	var credentialErr error = domain.ErrNotFound
-	if userErr == nil {
-		credential, credentialErr = s.opts.Credentials.FindByUserID(ctx, user.ID(), "password")
-	}
-	passwordHash := crypto.DummyPasswordHash
-	if credentialErr == nil && credential.Status == "active" {
-		passwordHash = credential.SecretHash
-	}
-	ok, verifyErr := crypto.VerifyPassword(passwordHash, input.Password)
-	if userErr != nil || credentialErr != nil || credential.Status != "active" || verifyErr != nil || !ok {
-		if err := s.recordThrottle(ctx, throttleKeys, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
-			return LoginResult{}, err
-		}
-		actorType, actorID := "anonymous", ""
-		if userErr == nil {
-			actorType, actorID = "user", user.ID()
-		}
-		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
-			ActorType: actorType, ActorID: actorID, ActorIP: input.IP, Action: "login.failed",
-			TargetType: "user", Result: "denied", Reason: "invalid_credentials",
-		}); err != nil {
-			return LoginResult{}, domain.ErrInternal(err)
-		}
-		return LoginResult{}, domain.ErrInvalidCredentials()
-	}
-	if user.Status() != domain.UserActive {
-		if err := s.recordThrottle(ctx, throttleKeys, now, s.opts.LoginWindow, s.opts.LoginMaxFailures); err != nil {
-			return LoginResult{}, err
-		}
-		if err := s.recordAudit(ctx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID(), ActorIP: input.IP, Action: "login.failed",
-			TargetType: "user", TargetID: user.ID(), Result: "denied", Reason: "user_disabled",
-		}); err != nil {
-			return LoginResult{}, domain.ErrInternal(err)
-		}
-		return LoginResult{}, domain.ErrInvalidCredentials()
-	}
-	if s.opts.Throttle != nil {
-		_ = s.opts.Throttle.Reset(ctx, throttleKeys[0])
-	}
-	sessionToken, tokenHash, err := newToken()
-	if err != nil {
-		return LoginResult{}, domain.ErrInternal(err)
-	}
-	sessionID, err := ids.New()
-	if err != nil {
-		return LoginResult{}, domain.ErrInternal(err)
-	}
-	session := domain.Session{
-		ID: sessionID, TokenHash: tokenHash, UserID: user.ID(),
-		AuthenticatedAt: now, CreatedAt: now, LastSeenAt: now,
-		IdleExpiresAt: now.Add(s.opts.SessionIdleTTL), AbsoluteExpiresAt: now.Add(s.opts.SessionAbsoluteTTL),
-		IP: truncate(input.IP, 64), UserAgent: truncate(input.UserAgent, 512),
-	}
-	err = s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		if err := s.opts.Sessions.Create(txCtx, session); err != nil {
-			return err
-		}
-		if err := s.opts.Users.UpdateLastLogin(txCtx, user.ID(), now); err != nil {
-			return err
-		}
-		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID(), ActorIP: input.IP, Action: "login.succeeded",
-			TargetType: "user", TargetID: user.ID(), Result: "success",
-		})
-	})
-	if err != nil {
-		return LoginResult{}, domain.ErrInternal(err)
-	}
-	user, err = user.RecordLogin(now)
-	if err != nil {
-		return LoginResult{}, domain.ErrInternal(err)
-	}
-	return LoginResult{User: user, SessionToken: sessionToken}, nil
-}
-
 func hashedThrottleKey(prefix, value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return prefix + ":" + hex.EncodeToString(sum[:])

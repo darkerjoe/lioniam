@@ -63,10 +63,10 @@ func TestAccessLogsDoNotLeakSecrets(t *testing.T) {
 	suffix := ids.MustNew()
 	email := "log-redaction-" + suffix + "@example.com"
 	password := "valid password 123"
-	if _, err := app.Auth.BootstrapActiveUser(ctx, email, "Log Redaction", password); err != nil {
+	if _, err := app.Authn.BootstrapPasswordUser(ctx, email, "Log Redaction", password); err != nil {
 		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
-	login, err := app.Auth.Login(ctx, identityservice.LoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
+	login, err := app.Authn.LoginPassword(ctx, identityservice.PasswordLoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}

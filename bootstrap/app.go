@@ -102,7 +102,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
-	authService, err := newAuthService(pool, cfg, tenancyService, authzService)
+	authService, err := newAuthService(pool, cfg, authzService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -116,7 +116,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		}
 		return nil, err
 	}
-	authnService, err := newAuthenticationService(pool, cfg, applicationService)
+	authnService, err := newAuthenticationService(pool, cfg, applicationService, tenancyService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()

@@ -290,18 +290,6 @@ func (u User) LastLoginAt() *time.Time      { return copyTimePointer(u.lastLogin
 func (u User) DisabledAt() *time.Time       { return copyTimePointer(u.disabledAt) }
 func (u User) DeletedAt() *time.Time        { return copyTimePointer(u.deletedAt) }
 
-// Credential 是密码凭据。
-type Credential struct {
-	ID         string
-	UserID     string
-	Type       string
-	SecretHash string
-	Status     string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	RevokedAt  *time.Time
-}
-
 // Session 是服务端登录会话。
 type Session struct {
 	ID                string
@@ -420,12 +408,6 @@ type UserRepository interface {
 	Update(ctx context.Context, user User) error
 	UpdateLastLogin(ctx context.Context, id string, at time.Time) error
 	List(ctx context.Context, query, status string, limit, offset int) ([]User, int64, error)
-}
-
-// CredentialRepository 是凭据仓储端口。
-type CredentialRepository interface {
-	FindByUserID(ctx context.Context, userID, credentialType string) (Credential, error)
-	Upsert(ctx context.Context, credential Credential) error
 }
 
 // SessionRepository 是会话仓储端口。

@@ -25,13 +25,12 @@ import (
 )
 
 type identityBranchFixture struct {
-	svc         *AuthService
-	users       *fakeUsers
-	credentials *fakeCredentials
-	sessions    *fakeSessions
-	outbox      *fakeOutbox
-	throttle    *fakeThrottle
-	audit       *fakeAudit
+	svc      *AuthService
+	users    *fakeUsers
+	sessions *fakeSessions
+	outbox   *fakeOutbox
+	throttle *fakeThrottle
+	audit    *fakeAudit
 }
 
 func newIdentityBranchFixture(t *testing.T) *identityBranchFixture {
@@ -40,17 +39,23 @@ func newIdentityBranchFixture(t *testing.T) *identityBranchFixture {
 	audit := &fakeAudit{}
 	svc.opts.Audit = audit
 	return &identityBranchFixture{
-		svc: svc, users: svc.opts.Users.(*fakeUsers), credentials: svc.opts.Credentials.(*fakeCredentials),
+		svc: svc, users: svc.opts.Users.(*fakeUsers),
 		sessions: sessions,
 		outbox:   outbox, throttle: throttle, audit: audit,
 	}
 }
 
-func (f *identityBranchFixture) activeUser(t *testing.T, email, password string) domain.User {
+func (f *identityBranchFixture) activeUser(t *testing.T, email, _ string) domain.User {
 	t.Helper()
-	user, err := f.svc.BootstrapActiveUser(context.Background(), email, "Branch User", password)
+	user, err := domain.NewUser(domain.NewUserParams{
+		ID: ids.MustNew(), Email: email, DisplayName: "Branch User", Status: domain.UserActive,
+		CreatedAt: identityAdminNow, UpdatedAt: identityAdminNow,
+	})
 	if err != nil {
-		t.Fatalf("bootstrap active user: %v", err)
+		t.Fatalf("new active user: %v", err)
+	}
+	if err := f.users.Create(context.Background(), user); err != nil {
+		t.Fatalf("create active user: %v", err)
 	}
 	return user
 }
@@ -81,18 +86,6 @@ func (f *identityBranchFixture) userWithStatus(t *testing.T, email string, statu
 	}
 	if err := f.users.Create(context.Background(), user); err != nil {
 		t.Fatalf("create user: %v", err)
-	}
-	if password != "" {
-		hash, err := crypto.HashPassword(password)
-		if err != nil {
-			t.Fatalf("hash password: %v", err)
-		}
-		if err := f.credentials.Upsert(context.Background(), domain.Credential{
-			ID: ids.MustNew(), UserID: user.ID(), Type: "password", SecretHash: hash,
-			Status: "active", CreatedAt: identityAdminNow, UpdatedAt: identityAdminNow,
-		}); err != nil {
-			t.Fatalf("create credential: %v", err)
-		}
 	}
 	return user
 }
@@ -154,69 +147,6 @@ func (r *identityBranchRefresh) RevokeByUserID(context.Context, string, string, 
 func TestIdentityBranchLoginSessionAndReset(t *testing.T) {
 	ctx := context.Background()
 	const validPassword = "valid password 123"
-	t.Run("login failure branches", func(t *testing.T) {
-		f := newIdentityBranchFixture(t)
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "bad"}); err == nil {
-			t.Fatal("invalid login identifier must fail")
-		}
-		f.throttle.blockedErr = errors.New("throttle failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "throttle@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login throttle error must fail")
-		}
-		f.throttle.blockedErr = nil
-		f.users.findEmailErr = errors.New("users unavailable")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "lookup@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login user lookup error must fail")
-		}
-		f.users.findEmailErr = nil
-		f.activeUser(t, "credential@example.com", validPassword)
-		f.credentials.findErr = errors.New("credentials unavailable")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "credential@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login credential error must fail")
-		}
-		f.credentials.findErr = nil
-		f.throttle.recordErr = errors.New("record throttle failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "credential@example.com", Password: "wrong password 123"}); err == nil {
-			t.Fatal("login failure throttle error must fail")
-		}
-		f.throttle.recordErr = nil
-		f.audit.err = errors.New("audit failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "credential@example.com", Password: "wrong password 123"}); err == nil {
-			t.Fatal("login failure audit error must fail")
-		}
-		f.audit.err = nil
-		f.userWithStatus(t, "disabled@example.com", domain.UserDisabled, validPassword)
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "disabled@example.com", Password: validPassword}); err == nil {
-			t.Fatal("disabled user login must fail")
-		}
-		f.activeUser(t, "session-create@example.com", validPassword)
-		f.sessions.createErr = errors.New("session create failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "session-create@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login session create error must fail")
-		}
-		f.sessions.createErr = nil
-		f.activeUser(t, "last-login@example.com", validPassword)
-		f.users.updateLastLoginErr = errors.New("last login failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "last-login@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login last-login error must fail")
-		}
-		f.users.updateLastLoginErr = nil
-		f.activeUser(t, "login-audit@example.com", validPassword)
-		f.audit.err = errors.New("audit failed")
-		if _, err := f.svc.Login(ctx, LoginInput{Identifier: "login-audit@example.com", Password: validPassword}); err == nil {
-			t.Fatal("login audit error must fail")
-		}
-		f.audit.err = nil
-		f.activeUser(t, "long-login@example.com", validPassword)
-		login, err := f.svc.Login(ctx, LoginInput{
-			Identifier: "long-login@example.com", Password: validPassword,
-			IP: strings.Repeat("1", 100), UserAgent: strings.Repeat("u", 700),
-		})
-		if err != nil || login.SessionToken == "" {
-			t.Fatalf("long login = %+v, %v", login, err)
-		}
-	})
-
 	t.Run("current session and logout branches", func(t *testing.T) {
 		f := newIdentityBranchFixture(t)
 		if _, err := f.svc.CurrentSession(ctx, ""); err == nil {

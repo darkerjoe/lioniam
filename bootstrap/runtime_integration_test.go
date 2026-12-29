@@ -68,15 +68,15 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	defer app.Close()
 
 	suffix := ids.MustNew()
-	member, err := app.Auth.BootstrapActiveUser(ctx, "runtime-member-"+suffix+"@example.com", "Member", "valid password 123")
+	member, err := app.Authn.BootstrapPasswordUser(ctx, "runtime-member-"+suffix+"@example.com", "Member", "valid password 123")
 	if err != nil {
 		t.Fatalf("create member: %v", err)
 	}
-	tenantAdmin, err := app.Auth.BootstrapActiveUser(ctx, "runtime-admin-"+suffix+"@example.com", "Tenant Admin", "valid password 123")
+	tenantAdmin, err := app.Authn.BootstrapPasswordUser(ctx, "runtime-admin-"+suffix+"@example.com", "Tenant Admin", "valid password 123")
 	if err != nil {
 		t.Fatalf("create tenant admin: %v", err)
 	}
-	platformAdmin, err := app.Auth.BootstrapActiveUser(ctx, "runtime-platform-"+suffix+"@example.com", "Platform Admin", "valid password 123")
+	platformAdmin, err := app.Authn.BootstrapPasswordUser(ctx, "runtime-platform-"+suffix+"@example.com", "Platform Admin", "valid password 123")
 	if err != nil {
 		t.Fatalf("create platform admin: %v", err)
 	}
@@ -860,7 +860,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	if _, err := app.OAuthSvc.VerifyAccessToken(ctx, memberToken); err != nil {
 		t.Fatalf("re-enabled user's access token should verify: %v", err)
 	}
-	throwaway, err := app.Auth.BootstrapActiveUser(ctx, "throwaway-"+suffix+"@example.com", "Throwaway", "Password123!")
+	throwaway, err := app.Authn.BootstrapPasswordUser(ctx, "throwaway-"+suffix+"@example.com", "Throwaway", "Password123!")
 	if err != nil {
 		t.Fatalf("create throwaway user: %v", err)
 	}
@@ -957,7 +957,7 @@ func TestRuntimeAuthorizationAndGrantsIntegration(t *testing.T) {
 	}
 
 	// Members: add, list, update roles/status, remove.
-	memberCandidate, err := app.Auth.BootstrapActiveUser(ctx, "member-candidate-"+suffix+"@example.com", "Member Candidate", "Password123!")
+	memberCandidate, err := app.Authn.BootstrapPasswordUser(ctx, "member-candidate-"+suffix+"@example.com", "Member Candidate", "Password123!")
 	if err != nil {
 		t.Fatalf("create member candidate: %v", err)
 	}
@@ -1179,7 +1179,7 @@ func issueUserAccessToken(t *testing.T, app *Application, email, password, clien
 func issueUserAccessTokenWithScope(t *testing.T, app *Application, email, password, clientID, redirectURI, verifier, scope string) string {
 	t.Helper()
 	ctx := context.Background()
-	login, err := app.Auth.Login(ctx, identityservice.LoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
+	login, err := app.Authn.LoginPassword(ctx, identityservice.PasswordLoginInput{Identifier: email, Password: password, IP: "127.0.0.1"})
 	if err != nil {
 		t.Fatalf("login %s: %v", email, err)
 	}

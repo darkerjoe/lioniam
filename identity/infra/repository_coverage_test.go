@@ -151,35 +151,3 @@ func TestIdentitySessionStoreCoverage(t *testing.T) {
 		t.Fatalf("revoked user session err = %v, want ErrNotFound", err)
 	}
 }
-
-func TestIdentityCredentialStoreCoverage(t *testing.T) {
-	ctx := context.Background()
-	pool := openIdentityCoveragePool(t, ctx)
-	now := time.Now().UTC().Truncate(time.Second)
-	user, userID, _ := identityCoverageUser(t, now, domain.UserActive)
-	if err := NewUserStore(pool).Create(ctx, user); err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	store := NewCredentialStore(pool)
-	credential := domain.Credential{
-		ID: ids.MustNew(), UserID: userID, Type: "password", SecretHash: "hash-one",
-		Status: "active", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := store.Upsert(ctx, credential); err != nil {
-		t.Fatalf("upsert credential: %v", err)
-	}
-	if got, err := store.FindByUserID(ctx, userID, "password"); err != nil || got.SecretHash != "hash-one" || got.Status != "active" {
-		t.Fatalf("find credential = %+v, %v", got, err)
-	}
-	credential.SecretHash = "hash-two"
-	credential.UpdatedAt = now.Add(time.Minute)
-	if err := store.Upsert(ctx, credential); err != nil {
-		t.Fatalf("upsert updated credential: %v", err)
-	}
-	if got, err := store.FindByUserID(ctx, userID, "password"); err != nil || got.SecretHash != "hash-two" {
-		t.Fatalf("updated credential = %+v, %v", got, err)
-	}
-	if _, err := store.FindByUserID(ctx, ids.MustNew(), "password"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("missing credential err = %v, want ErrNotFound", err)
-	}
-}

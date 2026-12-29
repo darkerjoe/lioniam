@@ -45,7 +45,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	email := "controller-reset-" + ids.MustNew() + "@example.com"
 	const password = "valid password 123"
 	const newPassword = "new valid password 456"
-	user, err := controller.Service.BootstrapActiveUser(ctx, email, "Reset User", password)
+	user, err := controller.Authentication.BootstrapPasswordUser(ctx, email, "Reset User", password)
 	if err != nil {
 		t.Fatalf("bootstrap reset user: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"/auth/login", "/auth/logout", "/auth/activate", "/auth/forgot", "/auth/reset",
+		"/v1/auth/password/login", "/auth/logout", "/auth/activate", "/auth/forgot", "/auth/reset",
 	} {
 		if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, path, `{}`, false); recorder.Code != http.StatusForbidden {
 			t.Fatalf("%s without CSRF status = %d, body=%s", path, recorder.Code, recorder.Body.String())
@@ -99,7 +99,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	controller.Service = nil
 	controller.Authentication = nil
 	for _, path := range []string{
-		"/auth/login", "/auth/activate", "/auth/forgot", "/auth/reset",
+		"/v1/auth/password/login", "/auth/activate", "/auth/forgot", "/auth/reset",
 	} {
 		if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, path, `{}`, true); recorder.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s without service status = %d, body=%s", path, recorder.Code, recorder.Body.String())
@@ -145,11 +145,11 @@ func TestIdentityAuthControllerFlowBranches(t *testing.T) {
 	if data["request_id"] != requestID || data["logged_in"] != false {
 		t.Fatalf("flow payload = %+v", payload)
 	}
-	user, err := controller.Service.BootstrapActiveUser(ctx, "flow-session-"+ids.MustNew()+"@example.com", "Flow User", "valid password 123")
+	user, err := controller.Authentication.BootstrapPasswordUser(ctx, "flow-session-"+ids.MustNew()+"@example.com", "Flow User", "valid password 123")
 	if err != nil {
 		t.Fatalf("bootstrap flow user: %v", err)
 	}
-	login, err := controller.Service.Login(ctx, identityservice.LoginInput{
+	login, err := controller.Authentication.LoginPassword(ctx, identityservice.PasswordLoginInput{
 		Identifier: user.Email(), Password: "valid password 123",
 	})
 	if err != nil {

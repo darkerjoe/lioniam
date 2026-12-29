@@ -56,6 +56,7 @@ type AuthenticationOptions struct {
 	Clock              clock.Clock
 	Secrets            SecretResolver
 	Methods            AuthMethodPolicy
+	Invitations        InvitationService
 	EmailCipher        *crypto.EmailCipher
 	AuthUIBaseURL      string
 	SessionIdleTTL     time.Duration

@@ -112,7 +112,7 @@ func newUserQuery(pool *pgxpool.Pool) (*identityservice.UserQuery, error) {
 	return identityservice.NewUserQuery(identityinfra.NewUserDAO(identityinfra.NewUserStore(pool)))
 }
 
-func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservice.Service, authz *authzservice.Service) (*identityservice.AuthService, error) {
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, authz *authzservice.Service) (*identityservice.AuthService, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -123,13 +123,10 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 	return identityservice.New(identityservice.Options{
 		EmailCipher:         emailCipher,
 		Users:               identityinfra.NewUserStore(pool),
-		Credentials:         identityinfra.NewCredentialStore(pool),
 		Sessions:            identityinfra.NewSessionStore(pool),
 		Tx:                  database.NewTxManager(pool),
 		Outbox:              auditinfra.NewOutboxStore(pool),
 		Audit:               auditinfra.NewAuditStore(pool),
-		Invitations:         tenancy,
-		Memberships:         tenancy,
 		RefreshTokens:       oauthinfra.NewRefreshStore(pool),
 		Roles:               authz,
 		Throttle:            security.NewPGThrottle(pool),
@@ -211,7 +208,7 @@ func newAuthProviderService(pool *pgxpool.Pool) (*identityservice.AuthProviderSe
 	})
 }
 
-func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service) (*identityservice.AuthenticationService, error) {
+func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service, tenancy *tenancyservice.Service) (*identityservice.AuthenticationService, error) {
 	if pool == nil {
 		return nil, nil
 	}
@@ -238,6 +235,7 @@ func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *appli
 		Clock:              clock.System{},
 		Secrets:            envSecretResolver{},
 		Methods:            applicationAuthPolicy{apps: apps},
+		Invitations:        tenancy,
 		EmailCipher:        emailCipher,
 		AuthUIBaseURL:      cfg.AuthUIBaseURL,
 		SessionIdleTTL:     cfg.SessionIdleTTL,

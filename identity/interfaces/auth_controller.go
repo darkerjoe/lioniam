@@ -136,33 +136,6 @@ func (c *AuthController) LoginPassword(ctx *mvc.Context) error {
 	return c.ok(ctx, map[string]any{"user": authUser(result.User), "redirect_to": redirectTo})
 }
 
-func (c *AuthController) Login(ctx *mvc.Context) error {
-	if c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
-	}
-	if err := c.validateCSRF(ctx); err != nil {
-		return c.fail(ctx, err)
-	}
-	result, err := c.Service.Login(ctx.Request.Ctx(), identityservice.LoginInput{
-		Identifier: ctx.Input("identifier"),
-		Password:   ctx.Input("password"),
-		IP:         ctx.Request.ClientIp(),
-		UserAgent:  ctx.Request.HR().UserAgent(),
-	})
-	if err != nil {
-		return c.fail(ctx, err)
-	}
-	c.setCookie(ctx, SessionCookieName, result.SessionToken, c.sessionTTL())
-	redirectTo := any(nil)
-	if requestID := strings.TrimSpace(ctx.Input("request_id")); requestID != "" {
-		redirectTo = "/oauth2/authorize?request_id=" + url.QueryEscape(requestID)
-	}
-	return c.ok(ctx, map[string]any{
-		"user":        authUser(result.User),
-		"redirect_to": redirectTo,
-	})
-}
-
 // Logout 销毁当前会话并清除 Cookie。
 func (c *AuthController) Logout(ctx *mvc.Context) error {
 	if err := c.validateCSRF(ctx); err != nil {
@@ -180,13 +153,13 @@ func (c *AuthController) Logout(ctx *mvc.Context) error {
 
 // Activate 设置密码并激活账号。
 func (c *AuthController) Activate(ctx *mvc.Context) error {
-	if c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
 	}
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	if err := c.Service.Activate(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password")); err != nil {
+	if err := c.Authentication.ActivateInvitation(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password")); err != nil {
 		return c.fail(ctx, err)
 	}
 	return c.ok(ctx, map[string]any{"activated": true, "redirect_to": "/auth/login"})
@@ -432,6 +405,7 @@ type AccountBindingService interface {
 type AuthenticationService interface {
 	ListMethods(ctx context.Context, applicationID string) ([]string, error)
 	LoginPassword(ctx context.Context, input identityservice.PasswordLoginInput) (identityservice.LoginResult, error)
+	BootstrapPasswordUser(ctx context.Context, email, displayName, password string) (domain.User, error)
 	StartSMS(ctx context.Context, input identityservice.SMSStartInput) (identityservice.SMSStartResult, error)
 	LoginSMS(ctx context.Context, input identityservice.SMSLoginInput) (identityservice.LoginResult, error)
 	StartWeChatLogin(ctx context.Context, input identityservice.WeChatStartInput) (identityservice.WeChatStartResult, error)
@@ -439,6 +413,7 @@ type AuthenticationService interface {
 	CompleteEnrollmentHandoff(ctx context.Context, input identityservice.EnrollmentHandoffInput) (identityservice.LoginResult, error)
 	RequestPasswordReset(ctx context.Context, email, ip string) error
 	ResetPassword(ctx context.Context, rawToken, password string) error
+	ActivateInvitation(ctx context.Context, rawToken, password string) error
 }
 
 func (c *AuthController) Authenticators(ctx *mvc.Context) error {

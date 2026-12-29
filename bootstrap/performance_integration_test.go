@@ -74,7 +74,7 @@ func TestLoginPerformanceBaseline(t *testing.T) {
 
 	email := "perf-" + ids.MustNew() + "@example.com"
 	password := "perf password 123"
-	if _, err := app.Auth.BootstrapActiveUser(ctx, email, "Perf User", password); err != nil {
+	if _, err := app.Authn.BootstrapPasswordUser(ctx, email, "Perf User", password); err != nil {
 		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
 	server := httptest.NewServer(app.Handler)
@@ -307,11 +307,11 @@ func TestRuntimeAuthorizationPerformanceBaseline(t *testing.T) {
 	defer app.Close()
 
 	suffix := ids.MustNew()
-	member, err := app.Auth.BootstrapActiveUser(ctx, "perf-authz-member-"+suffix+"@example.com", "Perf Member", "valid password 123")
+	member, err := app.Authn.BootstrapPasswordUser(ctx, "perf-authz-member-"+suffix+"@example.com", "Perf Member", "valid password 123")
 	if err != nil {
 		t.Fatalf("create member: %v", err)
 	}
-	tenantAdmin, err := app.Auth.BootstrapActiveUser(ctx, "perf-authz-admin-"+suffix+"@example.com", "Perf Tenant Admin", "valid password 123")
+	tenantAdmin, err := app.Authn.BootstrapPasswordUser(ctx, "perf-authz-admin-"+suffix+"@example.com", "Perf Tenant Admin", "valid password 123")
 	if err != nil {
 		t.Fatalf("create tenant admin: %v", err)
 	}

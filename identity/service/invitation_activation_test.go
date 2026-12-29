@@ -7,7 +7,7 @@
 // +----------------------------------------------------------------------
 // | Author: darkerjoe <xujoehall@gmail.com> | <gzxuchao@163.com>
 // +----------------------------------------------------------------------
-// | Description: identity/service invitation activation failure tests
+// | Description: identity/service invitation activation tests
 // +----------------------------------------------------------------------
 package service
 
@@ -17,25 +17,43 @@ import (
 	"testing"
 	"time"
 
+	"github.com/darkerjoe/lioniam/identity/authn"
 	"github.com/darkerjoe/lioniam/identity/domain"
+	passworddriver "github.com/darkerjoe/lioniam/identity/infra/authn/password"
+	"github.com/darkerjoe/lioniam/platform/clock"
 	tenancydomain "github.com/darkerjoe/lioniam/tenancy/domain"
 )
 
 func TestInvitationActivationFailures(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
-	svc, _, _, _ := newTestService(t)
-	if err := svc.Activate(ctx, "invitation-token", "invalid"); err == nil {
+	registry := authn.NewRegistry()
+	if err := registry.Register(passworddriver.New()); err != nil {
+		t.Fatal(err)
+	}
+	users := &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}}
+	svc, err := NewAuthentication(AuthenticationOptions{
+		Users: users, Authenticators: &fakeAuthenticators{byID: map[string]domain.Authenticator{}},
+		Aliases:    &fakeAliases{byKey: map[string]domain.IdentityAlias{}},
+		Challenges: &smsChallenges{byID: map[string]domain.AuthChallenge{}}, Providers: &fakeProviders{},
+		Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tx:       fakeTx{}, Outbox: &fakeOutbox{}, Audit: &fakeAudit{}, Registry: registry,
+		Throttle: &fakeThrottle{failures: map[string]int{}, blocked: map[string]bool{}},
+		Clock:    clock.Fixed{At: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "invalid"); err == nil {
 		t.Fatal("invalid invitation password must fail")
 	}
-	if err := svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
-		t.Fatal("activation without invitation service must fail")
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err == nil {
+		t.Fatal("activation without invitation must fail")
 	}
 	svc.opts.Invitations = &fakeInvitationService{findErr: errors.New("invitation store failed")}
-	if err := svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err == nil {
 		t.Fatal("invitation lookup error must fail")
 	}
-	users := svc.opts.Users.(*fakeUsers)
 	existing, err := domain.NewUser(domain.NewUserParams{
 		ID: "019b0000-0000-7000-8000-000000002001", Email: "existing-invite@example.com",
 		DisplayName: "Existing", Status: domain.UserActive, CreatedAt: now, UpdatedAt: now,
@@ -49,7 +67,7 @@ func TestInvitationActivationFailures(t *testing.T) {
 		ID: "inv-1", TenantID: "tenant-1", Email: existing.Email(),
 		Status: tenancydomain.InvitationPending, ExpiresAt: now.Add(time.Hour),
 	}}
-	if err := svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err == nil {
 		t.Fatal("invitation for existing email must fail")
 	}
 	svc.opts.Invitations = &fakeInvitationService{
@@ -59,7 +77,23 @@ func TestInvitationActivationFailures(t *testing.T) {
 		},
 		acceptErr: errors.New("accept failed"),
 	}
-	if err := svc.Activate(ctx, "invitation-token", "valid password 123"); err == nil {
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err == nil {
 		t.Fatal("accept invitation error must fail")
+	}
+	svc.opts.Invitations = &fakeInvitationService{invitation: tenancydomain.Invitation{
+		ID: "inv-3", TenantID: "tenant-1", Email: "accepted@example.com",
+		Status: tenancydomain.InvitationPending, ExpiresAt: now.Add(time.Hour),
+	}}
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err != nil {
+		t.Fatalf("ActivateInvitation: %v", err)
+	}
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-generic@example.com", "Bootstrap", "valid password 123"); err != nil {
+		t.Fatalf("BootstrapPasswordUser: %v", err)
+	}
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-generic@example.com", "Bootstrap", "valid password 123"); err == nil {
+		t.Fatal("duplicate bootstrap email must fail")
+	}
+	if _, err := svc.BootstrapPasswordUser(ctx, "invalid", "Bootstrap", "valid password 123"); err == nil {
+		t.Fatal("invalid bootstrap email must fail")
 	}
 }

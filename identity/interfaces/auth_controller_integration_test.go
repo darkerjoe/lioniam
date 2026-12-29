@@ -52,7 +52,6 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 	t.Cleanup(pool.Close)
 	service, err := identityservice.New(identityservice.Options{
 		Users:         identityinfra.NewUserStore(pool),
-		Credentials:   identityinfra.NewCredentialStore(pool),
 		Sessions:      identityinfra.NewSessionStore(pool),
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
@@ -84,7 +83,7 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 	for _, route := range []mvc.Route{
 		{Name: "auth.session", Methods: []string{http.MethodGet}, Path: "/auth/session", Controller: "auth", Action: "session"},
 		{Name: "auth.flow", Methods: []string{http.MethodGet}, Path: "/auth/flow", Controller: "auth", Action: "flow"},
-		{Name: "auth.login", Methods: []string{http.MethodPost}, Path: "/auth/login", Controller: "auth", Action: "login"},
+		{Name: "auth.password.login", Methods: []string{http.MethodPost}, Path: "/v1/auth/password/login", Controller: "auth", Action: "loginpassword"},
 		{Name: "auth.logout", Methods: []string{http.MethodPost}, Path: "/auth/logout", Controller: "auth", Action: "logout"},
 		{Name: "auth.activate", Methods: []string{http.MethodPost}, Path: "/auth/activate", Controller: "auth", Action: "activate"},
 		{Name: "auth.forgot", Methods: []string{http.MethodPost}, Path: "/auth/forgot", Controller: "auth", Action: "forgot"},
@@ -159,11 +158,10 @@ func TestIdentityAuthControllerSessionLoginLogout(t *testing.T) {
 		t.Skip("LIONIAM_TEST_DB_DSN is not set")
 	}
 	serviceController, dispatcher := newIdentityAuthController(t, ctx)
-	service := serviceController.Service
 	email := "controller-" + ids.MustNew() + "@example.com"
 
 	// CSRF is required for state-changing controller actions.
-	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/login",
+	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/password/login",
 		`{"identifier":"x@example.com","password":"bad"}`, false); recorder.Code != http.StatusForbidden {
 		t.Fatalf("login without CSRF status = %d, want 403", recorder.Code)
 	}
@@ -179,17 +177,17 @@ func TestIdentityAuthControllerSessionLoginLogout(t *testing.T) {
 		t.Fatalf("anonymous session payload = %+v", sessionPayload)
 	}
 
-	if _, err := service.BootstrapActiveUser(ctx, email, "Controller User", authControllerPassword); err != nil {
+	if _, err := serviceController.Authentication.BootstrapPasswordUser(ctx, email, "Controller User", authControllerPassword); err != nil {
 		t.Fatalf("bootstrap active user: %v", err)
 	}
 
 	// Wrong credentials are rejected by the login controller.
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/login",
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/password/login",
 		fmt.Sprintf(`{"identifier":%q,"password":"wrong password"}`, email), true)
 	if recorder.Code == http.StatusOK {
 		t.Fatalf("wrong password login unexpectedly succeeded: %s", recorder.Body.String())
 	}
-	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/login",
+	recorder = identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/v1/auth/password/login",
 		fmt.Sprintf(`{"identifier":%q,"password":%q}`, email, authControllerPassword), true)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("login status = %d, body=%s", recorder.Code, recorder.Body.String())

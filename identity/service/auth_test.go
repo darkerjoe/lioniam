@@ -128,31 +128,6 @@ func (f *fakeUsers) List(_ context.Context, _, _ string, _, _ int) ([]domain.Use
 	return result, int64(len(result)), nil
 }
 
-type fakeCredentials struct {
-	byUser    map[string]domain.Credential
-	findErr   error
-	upsertErr error
-}
-
-func (f *fakeCredentials) FindByUserID(_ context.Context, userID, credentialType string) (domain.Credential, error) {
-	if f.findErr != nil {
-		return domain.Credential{}, f.findErr
-	}
-	credential, ok := f.byUser[userID]
-	if !ok || credential.Type != credentialType {
-		return domain.Credential{}, domain.ErrNotFound
-	}
-	return credential, nil
-}
-
-func (f *fakeCredentials) Upsert(_ context.Context, credential domain.Credential) error {
-	if f.upsertErr != nil {
-		return f.upsertErr
-	}
-	f.byUser[credential.UserID] = credential
-	return nil
-}
-
 type fakeSessions struct {
 	byHash map[string]domain.Session
 	byID   map[string]domain.Session
@@ -267,7 +242,6 @@ func newTestService(t *testing.T) (*AuthService, *fakeOutbox, *fakeSessions, *fa
 	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
 	svc, err := New(Options{
 		Users:              &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
-		Credentials:        &fakeCredentials{byUser: map[string]domain.Credential{}},
 		Sessions:           sessions,
 		Tx:                 fakeTx{},
 		Outbox:             outbox,
@@ -318,14 +292,12 @@ func (f *fakeInvitationService) AcceptInvitation(_ context.Context, _ tenancydom
 
 func TestNewValidation(t *testing.T) {
 	valid := Options{
-		Users:       &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
-		Credentials: &fakeCredentials{byUser: map[string]domain.Credential{}},
-		Sessions:    &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
-		Tx:          fakeTx{}, Outbox: &fakeOutbox{}, AuthUIBaseURL: "https://auth.example.com",
+		Users:    &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}},
+		Sessions: &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}},
+		Tx:       fakeTx{}, Outbox: &fakeOutbox{}, AuthUIBaseURL: "https://auth.example.com",
 	}
 	for _, mutate := range []func(*Options){
 		func(o *Options) { o.Users = nil },
-		func(o *Options) { o.Credentials = nil },
 		func(o *Options) { o.Sessions = nil },
 		func(o *Options) { o.Tx = nil },
 		func(o *Options) { o.Outbox = nil },
@@ -341,44 +313,6 @@ func TestNewValidation(t *testing.T) {
 	}
 }
 
-func TestActivateWithInvitationToken(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
-	outbox := &fakeOutbox{}
-	users := &fakeUsers{byID: map[string]domain.User{}, byEmail: map[string]string{}}
-	credentials := &fakeCredentials{byUser: map[string]domain.Credential{}}
-	sessions := &fakeSessions{byHash: map[string]domain.Session{}, byID: map[string]domain.Session{}}
-	invitations := &fakeInvitationService{invitation: tenancydomain.Invitation{
-		ID: "inv-1", TenantID: "tenant-1", Email: "invited@example.com",
-		Status: tenancydomain.InvitationPending, ExpiresAt: now.Add(time.Hour),
-	}}
-	svc, err := New(Options{
-		Users: users, Credentials: credentials, Sessions: sessions,
-		Tx: fakeTx{}, Outbox: outbox,
-		Invitations: invitations, Clock: clock.Fixed{At: now},
-		AuthUIBaseURL: "https://iam.example.com/auth",
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := svc.Activate(ctx, "invitation-token", "invited user password"); err != nil {
-		t.Fatalf("Activate invitation: %v", err)
-	}
-	user, err := users.FindByEmail(ctx, "invited@example.com")
-	if err != nil {
-		t.Fatalf("find invited user: %v", err)
-	}
-	if user.Status() != domain.UserActive || user.DisplayName() != "invited" {
-		t.Fatalf("unexpected invited user: %+v", user)
-	}
-	if len(credentials.byUser) != 1 {
-		t.Fatalf("credentials created = %d, want 1", len(credentials.byUser))
-	}
-	if invitations.acceptedUserID != user.ID() {
-		t.Fatalf("accepted user = %q, want %q", invitations.acceptedUserID, user.ID())
-	}
-}
-
 type fakeAudit struct {
 	events []auditdomain.AuditEvent
 	err    error
@@ -390,25 +324,4 @@ func (f *fakeAudit) Record(_ context.Context, event auditdomain.AuditEvent) erro
 	}
 	f.events = append(f.events, event)
 	return nil
-}
-
-func TestLoginRateLimitedAfterFailures(t *testing.T) {
-	ctx := context.Background()
-	svc, _, _, _ := newTestService(t)
-	if _, err := svc.BootstrapActiveUser(ctx, "rate@example.com", "Rate", "valid password 123"); err != nil {
-		t.Fatalf("BootstrapActiveUser: %v", err)
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := svc.Login(ctx, LoginInput{Identifier: "rate@example.com", Password: "wrong password 123"}); err == nil {
-			t.Fatalf("attempt %d: expected invalid credentials", i+1)
-		}
-	}
-	_, err := svc.Login(ctx, LoginInput{Identifier: "rate@example.com", Password: "valid password 123"})
-	if err == nil {
-		t.Fatal("expected rate limited login")
-	}
-	appErr, ok := err.(*domain.Error)
-	if !ok || appErr.BusinessCode != 42900 {
-		t.Fatalf("expected rate limit error, got %T %v", err, err)
-	}
 }

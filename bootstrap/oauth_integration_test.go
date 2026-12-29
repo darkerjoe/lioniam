@@ -68,11 +68,11 @@ func TestOAuthIntegrationFlows(t *testing.T) {
 
 	suffix := ids.MustNew()
 	email := "oauth-it-" + suffix + "@example.com"
-	user, err := app.Auth.BootstrapActiveUser(ctx, email, "OAuth Test", "valid password 123")
+	user, err := app.Authn.BootstrapPasswordUser(ctx, email, "OAuth Test", "valid password 123")
 	if err != nil {
 		t.Fatalf("BootstrapActiveUser: %v", err)
 	}
-	login, err := app.Auth.Login(ctx, identityservice.LoginInput{Identifier: email, Password: "valid password 123", IP: "127.0.0.1"})
+	login, err := app.Authn.LoginPassword(ctx, identityservice.PasswordLoginInput{Identifier: email, Password: "valid password 123", IP: "127.0.0.1"})
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}

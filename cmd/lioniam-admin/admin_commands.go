@@ -66,7 +66,7 @@ func bootstrapAdmin(args []string) error {
 		return fmt.Errorf("-email and -password are required")
 	}
 	return withCLIApp(func(ctx context.Context, app *bootstrap.Application, _ config.Config) error {
-		user, err := app.Auth.BootstrapActiveUser(ctx, *email, *displayName, *password)
+		user, err := app.Authn.BootstrapPasswordUser(ctx, *email, *displayName, *password)
 		if err != nil {
 			return err
 		}

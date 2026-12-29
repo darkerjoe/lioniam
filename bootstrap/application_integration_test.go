@@ -57,15 +57,15 @@ func TestApplicationRequestAndCatalogIntegration(t *testing.T) {
 	defer app.Close()
 
 	suffix := ids.MustNew()
-	applicant, err := app.Auth.BootstrapActiveUser(ctx, "applicant-"+suffix+"@example.com", "Applicant", "valid password 123")
+	applicant, err := app.Authn.BootstrapPasswordUser(ctx, "applicant-"+suffix+"@example.com", "Applicant", "valid password 123")
 	if err != nil {
 		t.Fatalf("create applicant: %v", err)
 	}
-	reviewer, err := app.Auth.BootstrapActiveUser(ctx, "reviewer-"+suffix+"@example.com", "Reviewer", "valid password 123")
+	reviewer, err := app.Authn.BootstrapPasswordUser(ctx, "reviewer-"+suffix+"@example.com", "Reviewer", "valid password 123")
 	if err != nil {
 		t.Fatalf("create reviewer: %v", err)
 	}
-	other, err := app.Auth.BootstrapActiveUser(ctx, "other-"+suffix+"@example.com", "Other", "valid password 123")
+	other, err := app.Authn.BootstrapPasswordUser(ctx, "other-"+suffix+"@example.com", "Other", "valid password 123")
 	if err != nil {
 		t.Fatalf("create other: %v", err)
 	}
