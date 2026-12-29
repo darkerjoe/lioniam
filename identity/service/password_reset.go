@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -75,7 +74,6 @@ func (s *AuthenticationService) RequestPasswordReset(ctx context.Context, email,
 			TargetType: "user", TargetID: user.ID(), Result: "success",
 		})
 	}); err != nil {
-		log.Printf("password reset request failed: %v", err)
 		return domain.ErrInternal(err)
 	}
 	return nil

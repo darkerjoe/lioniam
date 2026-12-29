@@ -56,9 +56,6 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/forgot",
 		fmt.Sprintf(`{"email":%q}`, email), true)
 	if recorder.Code != http.StatusOK {
-		if err := controller.Authentication.RequestPasswordReset(ctx, email, "127.0.0.1"); err != nil {
-			t.Fatalf("forgot status = %d, body=%s; direct=%v", recorder.Code, recorder.Body.String(), err)
-		}
 		t.Fatalf("forgot status = %d, body=%s", recorder.Code, recorder.Body.String())
 	}
 	resetToken := identityControllerEmailToken(t, ctx, dsn, user.ID())

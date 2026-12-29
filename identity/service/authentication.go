@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -291,6 +292,25 @@ func (s *AuthenticationService) recordThrottle(ctx context.Context, keys []strin
 func (s *AuthenticationService) recordAudit(ctx context.Context, event auditdomain.AuditEvent) error {
 	if s.opts.Audit == nil {
 		return nil
+	}
+	if event.ID == "" {
+		id, err := ids.New()
+		if err != nil {
+			return err
+		}
+		event.ID = id
+	}
+	if event.OccurredAt.IsZero() {
+		event.OccurredAt = s.now()
+	}
+	if event.ActorType == "" {
+		event.ActorType = "system"
+	}
+	if event.Result == "" {
+		event.Result = "success"
+	}
+	if event.ActorIP != "" && net.ParseIP(event.ActorIP) == nil {
+		event.ActorIP = ""
 	}
 	return s.opts.Audit.Record(ctx, event)
 }
