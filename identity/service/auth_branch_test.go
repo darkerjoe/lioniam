@@ -29,7 +29,6 @@ type identityBranchFixture struct {
 	users       *fakeUsers
 	credentials *fakeCredentials
 	sessions    *fakeSessions
-	tokens      *fakeTokens
 	outbox      *fakeOutbox
 	throttle    *fakeThrottle
 	audit       *fakeAudit
@@ -37,13 +36,13 @@ type identityBranchFixture struct {
 
 func newIdentityBranchFixture(t *testing.T) *identityBranchFixture {
 	t.Helper()
-	svc, outbox, tokens, sessions, throttle := newTestService(t)
+	svc, outbox, sessions, throttle := newTestService(t)
 	audit := &fakeAudit{}
 	svc.opts.Audit = audit
 	return &identityBranchFixture{
 		svc: svc, users: svc.opts.Users.(*fakeUsers), credentials: svc.opts.Credentials.(*fakeCredentials),
-		sessions: sessions, tokens: tokens,
-		outbox: outbox, throttle: throttle, audit: audit,
+		sessions: sessions,
+		outbox:   outbox, throttle: throttle, audit: audit,
 	}
 }
 
@@ -98,14 +97,6 @@ func (f *identityBranchFixture) userWithStatus(t *testing.T, email string, statu
 	return user
 }
 
-func (f *identityBranchFixture) token(raw string, purpose domain.TokenPurpose, subjectType domain.TokenSubjectType, subjectID string, metadata []byte) {
-	hash := crypto.HashToken(raw)
-	f.tokens.byHash[hash] = domain.OneTimeToken{
-		TokenHash: hash, Purpose: purpose, SubjectType: subjectType, SubjectID: subjectID,
-		CreatedAt: identityAdminNow, ExpiresAt: identityAdminNow.Add(time.Hour), Metadata: metadata,
-	}
-}
-
 func (f *identityBranchFixture) session(token, userID string) {
 	now := identityAdminNow
 	hash := crypto.HashToken(token)
@@ -119,13 +110,6 @@ func (f *identityBranchFixture) session(token, userID string) {
 
 func auditEventWithInvalidIP() auditdomain.AuditEvent {
 	return auditdomain.AuditEvent{ActorIP: "not-an-ip"}
-}
-
-func (f *identityBranchFixture) prepareReset(t *testing.T, user domain.User) string {
-	t.Helper()
-	raw := "reset-" + ids.MustNew()
-	f.token(raw, domain.TokenPasswordReset, domain.SubjectUser, user.ID(), nil)
-	return raw
 }
 
 type identityBranchMemberships struct {
@@ -289,89 +273,6 @@ func TestIdentityBranchLoginSessionAndReset(t *testing.T) {
 		f.audit.err = nil
 	})
 
-	t.Run("password reset branches", func(t *testing.T) {
-		f := newIdentityBranchFixture(t)
-		if err := f.svc.ResetPassword(ctx, "token", "short"); err == nil {
-			t.Fatal("invalid reset password must fail")
-		}
-		if err := f.svc.ResetPassword(ctx, "missing-reset", validPassword); err == nil {
-			t.Fatal("missing reset token must fail")
-		}
-		f.tokens.consumeErr = errors.New("consume failed")
-		if err := f.svc.ResetPassword(ctx, "consume-error", validPassword); err == nil {
-			t.Fatal("reset consume error must fail")
-		}
-		f.tokens.consumeErr = nil
-		user := f.activeUser(t, "reset@example.com", validPassword)
-		raw := f.prepareReset(t, user)
-		f.users.findIDErr = errors.New("user lookup failed")
-		if err := f.svc.ResetPassword(ctx, raw, validPassword); err == nil {
-			t.Fatal("reset user lookup error must fail")
-		}
-		f.users.findIDErr = nil
-		f.token("reset-missing-user", domain.TokenPasswordReset, domain.SubjectUser, ids.MustNew(), nil)
-		if err := f.svc.ResetPassword(ctx, "reset-missing-user", validPassword); err == nil {
-			t.Fatal("reset for missing user must fail")
-		}
-		raw = f.prepareReset(t, user)
-		f.credentials.upsertErr = errors.New("credential failed")
-		if err := f.svc.ResetPassword(ctx, raw, validPassword); err == nil {
-			t.Fatal("reset credential error must fail")
-		}
-		f.credentials.upsertErr = nil
-		raw = f.prepareReset(t, user)
-		f.users.updateErr = errors.New("update failed")
-		if err := f.svc.ResetPassword(ctx, raw, validPassword); err == nil {
-			t.Fatal("reset user update error must fail")
-		}
-		f.users.updateErr = nil
-		raw = f.prepareReset(t, user)
-		f.sessions.revokeByUserErr = errors.New("revoke failed")
-		if err := f.svc.ResetPassword(ctx, raw, validPassword); err == nil {
-			t.Fatal("reset session revoke error must fail")
-		}
-		f.sessions.revokeByUserErr = nil
-		raw = f.prepareReset(t, user)
-		f.audit.err = errors.New("audit failed")
-		if err := f.svc.ResetPassword(ctx, raw, validPassword); err == nil {
-			t.Fatal("reset audit error must fail")
-		}
-		f.audit.err = nil
-		if err := f.svc.RequestPasswordReset(ctx, "bad-email", ""); err != nil {
-			t.Fatalf("invalid reset email must be ignored: %v", err)
-		}
-		f.throttle.blockedErr = errors.New("throttle failed")
-		if err := f.svc.RequestPasswordReset(ctx, "reset@example.com", ""); err == nil {
-			t.Fatal("reset throttle error must fail")
-		}
-		f.throttle.blockedErr = nil
-		f.throttle.recordErr = errors.New("record throttle failed")
-		if err := f.svc.RequestPasswordReset(ctx, "missing-reset-user@example.com", ""); err == nil {
-			t.Fatal("reset unknown user throttle error must fail")
-		}
-		f.throttle.recordErr = nil
-		f.activeUser(t, "request-reset@example.com", validPassword)
-		f.tokens.invalidateErr = errors.New("invalidate failed")
-		if err := f.svc.RequestPasswordReset(ctx, "request-reset@example.com", ""); err == nil {
-			t.Fatal("reset invalidate error must fail")
-		}
-		f.tokens.invalidateErr = nil
-		f.tokens.createErr = errors.New("token failed")
-		if err := f.svc.RequestPasswordReset(ctx, "request-reset@example.com", ""); err == nil {
-			t.Fatal("reset token create error must fail")
-		}
-		f.tokens.createErr = nil
-		f.outbox.err = errors.New("outbox failed")
-		if err := f.svc.RequestPasswordReset(ctx, "request-reset@example.com", ""); err == nil {
-			t.Fatal("reset outbox error must fail")
-		}
-		f.outbox.err = nil
-		f.audit.err = errors.New("audit failed")
-		if err := f.svc.RequestPasswordReset(ctx, "request-reset@example.com", ""); err == nil {
-			t.Fatal("reset audit error must fail")
-		}
-		f.audit.err = nil
-	})
 }
 
 func TestIdentityBranchAdminAndHelperPaths(t *testing.T) {

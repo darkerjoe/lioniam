@@ -26,15 +26,18 @@ import (
 
 	"github.com/darkerjoe/liongo/mvc"
 	auditinfra "github.com/darkerjoe/lioniam/audit/infra"
+	identityauthn "github.com/darkerjoe/lioniam/identity/authn"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
+	passworddriver "github.com/darkerjoe/lioniam/identity/infra/authn/password"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	"github.com/darkerjoe/lioniam/platform/database"
 	"github.com/darkerjoe/lioniam/platform/ids"
+	"github.com/darkerjoe/lioniam/platform/security"
 )
 
 const authControllerPassword = "correct horse battery staple"
 
-var authControllerTokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_\-]+)`)
+var authControllerTokenPattern = regexp.MustCompile(`token=([A-Za-z0-9_.\-]+)`)
 
 func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthController, *mvc.Dispatcher) {
 	t.Helper()
@@ -51,7 +54,6 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 		Users:         identityinfra.NewUserStore(pool),
 		Credentials:   identityinfra.NewCredentialStore(pool),
 		Sessions:      identityinfra.NewSessionStore(pool),
-		Tokens:        identityinfra.NewTokenStore(pool),
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
 		Audit:         auditinfra.NewAuditStore(pool),
@@ -60,7 +62,23 @@ func newIdentityAuthController(t *testing.T, ctx context.Context) (*AuthControll
 	if err != nil {
 		t.Fatalf("new identity service: %v", err)
 	}
-	controller := &AuthController{Service: service}
+	registry := identityauthn.NewRegistry()
+	if err := registry.Register(passworddriver.New()); err != nil {
+		t.Fatalf("register password driver: %v", err)
+	}
+	authnService, err := identityservice.NewAuthentication(identityservice.AuthenticationOptions{
+		Users: identityinfra.NewUserStore(pool), Authenticators: identityinfra.NewAuthenticatorStore(pool),
+		Aliases: identityinfra.NewIdentityAliasStore(pool), Challenges: identityinfra.NewAuthChallengeStore(pool),
+		Providers: identityinfra.NewAuthProviderStore(pool), Sessions: identityinfra.NewSessionStore(pool),
+		Tx: database.NewTxManager(pool), Audit: auditinfra.NewAuditStore(pool), Outbox: auditinfra.NewOutboxStore(pool),
+		Registry: registry, Throttle: security.NewPGThrottle(pool), AuthUIBaseURL: "https://auth.example.com",
+	})
+	if err != nil {
+		t.Fatalf("new authentication service: %v", err)
+	}
+	controller := &AuthController{
+		Service: service, Authentication: authnService, SessionReader: service,
+	}
 	dispatcher := mvc.New(mvc.Options{})
 	dispatcher.Controller("auth", controller)
 	for _, route := range []mvc.Route{

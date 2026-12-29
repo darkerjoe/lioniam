@@ -64,7 +64,7 @@ func identityAdminUser(t *testing.T, id, email string, status domain.UserStatus)
 
 func identityAdminFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeCredentials, *fakeSessions, *fakeOutbox, *identityAdminAudit, *identityAdminRefresh) {
 	t.Helper()
-	svc, outbox, _, sessions, _ := newTestService(t)
+	svc, outbox, sessions, _ := newTestService(t)
 	users := svc.opts.Users.(*fakeUsers)
 	credentials := svc.opts.Credentials.(*fakeCredentials)
 	audit := &identityAdminAudit{}

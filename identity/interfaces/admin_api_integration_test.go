@@ -42,7 +42,6 @@ func TestIdentityAdminAPIWithDatabase(t *testing.T) {
 		Users:         identityinfra.NewUserStore(pool),
 		Credentials:   identityinfra.NewCredentialStore(pool),
 		Sessions:      identityinfra.NewSessionStore(pool),
-		Tokens:        identityinfra.NewTokenStore(pool),
 		Tx:            database.NewTxManager(pool),
 		Outbox:        auditinfra.NewOutboxStore(pool),
 		Audit:         auditinfra.NewAuditStore(pool),

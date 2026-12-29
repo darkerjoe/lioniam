@@ -194,17 +194,13 @@ func (c *AuthController) Activate(ctx *mvc.Context) error {
 
 // Forgot 请求密码重置邮件。
 func (c *AuthController) Forgot(ctx *mvc.Context) error {
-	if c.Authentication == nil && c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
 	}
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	if c.Authentication != nil {
-		if err := c.Authentication.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
-			return c.fail(ctx, err)
-		}
-	} else if err := c.Service.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
+	if err := c.Authentication.RequestPasswordReset(ctx.Request.Ctx(), ctx.Input("email"), ctx.Request.ClientIp()); err != nil {
 		return c.fail(ctx, err)
 	}
 	return c.ok(ctx, map[string]any{"accepted": true})
@@ -212,19 +208,13 @@ func (c *AuthController) Forgot(ctx *mvc.Context) error {
 
 // Reset 使用一次性令牌重置密码。
 func (c *AuthController) Reset(ctx *mvc.Context) error {
-	if c.Authentication == nil && c.Service == nil {
-		return c.fail(ctx, domain.ErrUnavailable("auth service unavailable"))
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
 	}
 	if err := c.validateCSRF(ctx); err != nil {
 		return c.fail(ctx, err)
 	}
-	var err error
-	if c.Authentication != nil {
-		err = c.Authentication.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password"))
-	} else {
-		err = c.Service.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password"))
-	}
-	if err != nil {
+	if err := c.Authentication.ResetPassword(ctx.Request.Ctx(), ctx.Input("token"), ctx.Input("password")); err != nil {
 		return c.fail(ctx, err)
 	}
 	return c.ok(ctx, map[string]any{"reset": true})

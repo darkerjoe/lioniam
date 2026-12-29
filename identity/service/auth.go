@@ -75,7 +75,6 @@ type Options struct {
 	Users         domain.UserRepository
 	Credentials   domain.CredentialRepository
 	Sessions      domain.SessionRepository
-	Tokens        domain.TokenRepository
 	Tx            TxManager
 	Outbox        Outbox
 	Audit         AuditWriter
@@ -108,7 +107,7 @@ type AuthService struct {
 
 // New 创建认证服务。
 func New(opts Options) (*AuthService, error) {
-	if opts.Users == nil || opts.Credentials == nil || opts.Sessions == nil || opts.Tokens == nil {
+	if opts.Users == nil || opts.Credentials == nil || opts.Sessions == nil {
 		return nil, fmt.Errorf("identity service: repositories are required")
 	}
 	if opts.Tx == nil || opts.Outbox == nil {
@@ -525,110 +524,6 @@ func (s *AuthService) Logout(ctx context.Context, sessionToken string) error {
 }
 
 // RequestPasswordReset 请求密码重置邮件；无论账号是否存在都返回成功。
-func (s *AuthService) RequestPasswordReset(ctx context.Context, email, ip string) error {
-	normalized, err := normalizeEmail(email)
-	if err != nil {
-		return nil
-	}
-	now := s.now()
-	throttleKeys := emailThrottleKeys("password_reset", normalized, ip)
-	if err := s.checkThrottle(ctx, throttleKeys, now); err != nil {
-		return err
-	}
-	user, err := s.opts.Users.FindByEmail(ctx, normalized)
-	if err != nil || user.Status() != domain.UserActive {
-		return s.recordThrottle(ctx, throttleKeys, now, s.opts.ResetWindow, s.opts.ResetMaxAttempts)
-	}
-	token, tokenHash, err := newToken()
-	if err != nil {
-		return domain.ErrInternal(err)
-	}
-	tokenID, err := ids.New()
-	if err != nil {
-		return domain.ErrInternal(err)
-	}
-	reset := domain.OneTimeToken{
-		ID: tokenID, Purpose: domain.TokenPasswordReset, TokenHash: tokenHash,
-		SubjectType: domain.SubjectUser, SubjectID: user.ID(),
-		CreatedAt: now, ExpiresAt: now.Add(s.opts.PasswordResetTTL),
-	}
-	if err := s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		if err := s.opts.Tokens.InvalidateBySubject(txCtx, domain.SubjectUser, user.ID(), domain.TokenPasswordReset, now); err != nil {
-			return err
-		}
-		if err := s.opts.Tokens.Create(txCtx, reset); err != nil {
-			return err
-		}
-		link := s.link("/reset-password", token)
-		if err := s.enqueueEmail(txCtx, user.Email(), "重置你的 LionIAM 密码",
-			fmt.Sprintf("请在 %s 内打开链接重置密码：%s", s.opts.PasswordResetTTL, link), user.ID()); err != nil {
-			return err
-		}
-		if err := s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "anonymous", Action: "password.reset_requested",
-			TargetType: "user", TargetID: user.ID(), Result: "success",
-		}); err != nil {
-			return err
-		}
-		return s.recordThrottle(txCtx, throttleKeys, now, s.opts.ResetWindow, s.opts.ResetMaxAttempts)
-	}); err != nil {
-		return domain.ErrInternal(err)
-	}
-	return nil
-}
-
-// ResetPassword 使用重置令牌设置新密码并撤销全部会话。
-func (s *AuthService) ResetPassword(ctx context.Context, rawToken, password string) error {
-	if err := crypto.ValidatePassword(password); err != nil {
-		return domain.ErrBadRequest(err.Error())
-	}
-	now := s.now()
-	return s.opts.Tx.WithTx(ctx, func(txCtx context.Context) error {
-		token, err := s.opts.Tokens.Consume(txCtx, crypto.HashToken(rawToken), domain.TokenPasswordReset, now)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return domain.ErrTokenInvalid()
-			}
-			return err
-		}
-		user, err := s.opts.Users.FindByID(txCtx, token.SubjectID)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return domain.ErrTokenInvalid()
-			}
-			return err
-		}
-		passwordHash, err := crypto.HashPassword(password)
-		if err != nil {
-			return err
-		}
-		credentialID, idErr := ids.New()
-		if idErr != nil {
-			return idErr
-		}
-		if err := s.opts.Credentials.Upsert(txCtx, domain.Credential{
-			ID: credentialID, UserID: user.ID(), Type: "password", SecretHash: passwordHash,
-			Status: "active", CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			return err
-		}
-		user, err = user.MarkPasswordChanged(now)
-		if err != nil {
-			return err
-		}
-		if err := s.opts.Users.Update(txCtx, user); err != nil {
-			return err
-		}
-		if err := s.opts.Sessions.RevokeByUserID(txCtx, user.ID(), "password_reset", now); err != nil {
-			return err
-		}
-		return s.recordAudit(txCtx, auditdomain.AuditEvent{
-			ActorType: "user", ActorID: user.ID(), Action: "password.reset_succeeded",
-			TargetType: "user", TargetID: user.ID(), Result: "success",
-		})
-	})
-}
-
 func (s *AuthService) recordAudit(ctx context.Context, event auditdomain.AuditEvent) error {
 	if s.opts.Audit == nil {
 		return nil

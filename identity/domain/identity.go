@@ -35,23 +35,6 @@ const (
 	UserDeleted         UserStatus = "deleted"
 )
 
-// TokenPurpose 是一次性令牌用途。
-type TokenPurpose string
-
-const (
-	TokenEmailVerification      TokenPurpose = "email_verification" // #nosec G101 -- token purpose label, not a credential
-	TokenRegistrationActivation TokenPurpose = "registration_activation"
-	TokenPasswordReset          TokenPurpose = "password_reset"
-)
-
-// TokenSubjectType 是一次性令牌主体类型。
-type TokenSubjectType string
-
-const (
-	SubjectRegistrationRequest TokenSubjectType = "registration_request"
-	SubjectUser                TokenSubjectType = "user"
-)
-
 // User 是身份用户聚合根。字段保持私有，生命周期转换通过方法完成。
 type User struct {
 	id              string
@@ -337,21 +320,6 @@ type Session struct {
 	UserAgent         string
 }
 
-// OneTimeToken 是一次性验证/激活/重置令牌元数据（不包含明文）。
-type OneTimeToken struct {
-	ID              string
-	Purpose         TokenPurpose
-	TokenHash       string
-	SubjectType     TokenSubjectType
-	SubjectID       string
-	CreatedByUserID string
-	CreatedAt       time.Time
-	ExpiresAt       time.Time
-	ConsumedAt      *time.Time
-	Metadata        []byte
-}
-
-// RegistrationRequest 是用户注册申请。
 // Error 复用平台结构化错误模型，同时保留身份上下文的历史业务码与 HTTP 状态。
 type Error = platformdomain.Error
 
@@ -468,13 +436,3 @@ type SessionRepository interface {
 	Revoke(ctx context.Context, id, reason string, at time.Time) error
 	RevokeByUserID(ctx context.Context, userID, reason string, at time.Time) error
 }
-
-// TokenRepository 是一次性令牌仓储端口。
-type TokenRepository interface {
-	Create(ctx context.Context, token OneTimeToken) error
-	// Consume 原子消费有效令牌；不存在/用途不符/过期/已消费均返回 ErrTokenInvalid。
-	Consume(ctx context.Context, tokenHash string, purpose TokenPurpose, now time.Time) (OneTimeToken, error)
-	InvalidateBySubject(ctx context.Context, subjectType TokenSubjectType, subjectID string, purpose TokenPurpose, now time.Time) error
-}
-
-// RegistrationRepository 是注册申请仓储端口。

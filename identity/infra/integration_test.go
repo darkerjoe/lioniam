@@ -61,22 +61,4 @@ func TestRepositoryRoundTrip(t *testing.T) {
 	if got.EmailVerifiedAt() != nil {
 		t.Fatalf("expected nil email_verified_at, got %v", got.EmailVerifiedAt())
 	}
-
-	tokens := NewTokenStore(pool)
-	token := domain.OneTimeToken{
-		ID:      ids.MustNew(),
-		Purpose: domain.TokenPasswordReset, TokenHash: "repo-token-hash-" + ids.MustNew(),
-		SubjectType: domain.SubjectUser, SubjectID: ids.MustNew(),
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
-	if err := tokens.Create(ctx, token); err != nil {
-		t.Fatalf("create token: %v", err)
-	}
-	consumed, err := tokens.Consume(ctx, token.TokenHash, domain.TokenPasswordReset, now)
-	if err != nil {
-		t.Fatalf("consume token: %v", err)
-	}
-	if consumed.SubjectID == "" || consumed.Purpose != domain.TokenPasswordReset {
-		t.Fatalf("unexpected token: %+v", consumed)
-	}
 }

@@ -160,3 +160,10 @@ func nullString(value string) any {
 	}
 	return value
 }
+
+func nullJSON(value []byte) any {
+	if len(value) == 0 {
+		return nil
+	}
+	return value
+}

@@ -24,7 +24,7 @@ import (
 func TestInvitationActivationFailures(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
-	svc, _, _, _, _ := newTestService(t)
+	svc, _, _, _ := newTestService(t)
 	if err := svc.Activate(ctx, "invitation-token", "invalid"); err == nil {
 		t.Fatal("invalid invitation password must fail")
 	}

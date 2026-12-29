@@ -64,9 +64,6 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("reset status = %d, body=%s", recorder.Code, recorder.Body.String())
 	}
-	if _, err := controller.Service.Login(ctx, identityservice.LoginInput{Identifier: email, Password: newPassword}); err != nil {
-		t.Fatalf("login with reset password: %v", err)
-	}
 	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/forgot",
 		`{"email":"missing-forgot@example.com"}`, true); recorder.Code != http.StatusOK {
 		t.Fatalf("forgot unknown email status = %d", recorder.Code)
