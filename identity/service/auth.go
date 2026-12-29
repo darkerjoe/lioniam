@@ -741,8 +741,10 @@ type LoginInput struct {
 
 // LoginResult 是登录结果。
 type LoginResult struct {
-	User         domain.User
-	SessionToken string
+	User          domain.User
+	SessionToken  string
+	RequestID     string
+	ApplicationID string
 }
 
 // Login 校验密码并建立 IAM 会话。

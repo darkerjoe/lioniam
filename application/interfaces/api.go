@@ -53,6 +53,7 @@ type applicationCreateBody struct {
 	RedirectURIs            []string        `json:"redirect_uris"`
 	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
 	AllowedScopes           []string        `json:"allowed_scopes"`
+	AllowedAuthMethods      []string        `json:"allowed_auth_methods"`
 	ClaimPolicy             json.RawMessage `json:"claim_policy"`
 	Branding                json.RawMessage `json:"branding"`
 }
@@ -64,6 +65,7 @@ type applicationUpdateBody struct {
 	RedirectURIs            *[]string       `json:"redirect_uris"`
 	PostLogoutRedirectURIs  *[]string       `json:"post_logout_redirect_uris"`
 	AllowedScopes           *[]string       `json:"allowed_scopes"`
+	AllowedAuthMethods      *[]string       `json:"allowed_auth_methods"`
 	ClaimPolicy             json.RawMessage `json:"claim_policy"`
 	Branding                json.RawMessage `json:"branding"`
 }
@@ -176,7 +178,8 @@ func (a *API) AdminApplicationsCollection(ctx context.Context, invocation core.I
 			TokenEndpointAuthMethod: applicationdomain.AuthMethod(body.TokenEndpointAuthMethod),
 			AllowedGrantTypes:       body.AllowedGrantTypes, RedirectURIs: body.RedirectURIs,
 			PostLogoutRedirectURIs: body.PostLogoutRedirectURIs, AllowedScopes: body.AllowedScopes,
-			ClaimPolicy: &claimPolicy, Branding: branding, CreatedByUserID: access.SubjectID,
+			AllowedAuthMethods: body.AllowedAuthMethods,
+			ClaimPolicy:        &claimPolicy, Branding: branding, CreatedByUserID: access.SubjectID,
 		})
 		if err != nil {
 			return a.fail(err), nil
@@ -220,7 +223,8 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 			AppID: appID, Name: current.Name(), TokenEndpointAuthMethod: current.TokenEndpointAuthMethod(),
 			AllowedGrantTypes: current.AllowedGrantTypes(), RedirectURIs: current.RedirectURIs(),
 			PostLogoutRedirectURIs: current.PostLogoutRedirectURIs(), AllowedScopes: current.AllowedScopes(),
-			Branding: current.Branding(),
+			AllowedAuthMethods: current.AllowedAuthMethods(),
+			Branding:           current.Branding(),
 		}
 		if body.Name != nil {
 			input.Name = *body.Name
@@ -239,6 +243,9 @@ func (a *API) AdminApplicationItem(ctx context.Context, invocation core.Invocati
 		}
 		if body.AllowedScopes != nil {
 			input.AllowedScopes = *body.AllowedScopes
+		}
+		if body.AllowedAuthMethods != nil {
+			input.AllowedAuthMethods = *body.AllowedAuthMethods
 		}
 		if len(body.ClaimPolicy) > 0 {
 			claimPolicy, err := applicationdomain.ParseClaimPolicy(body.ClaimPolicy)
@@ -800,7 +807,8 @@ func applicationResponse(app applicationdomain.Application) map[string]any {
 		"is_system": app.IsSystem(), "client_type": clientType, "token_endpoint_auth_method": authMethod,
 		"allowed_grant_types": app.AllowedGrantTypes(), "redirect_uris": app.RedirectURIs(),
 		"post_logout_redirect_uris": app.PostLogoutRedirectURIs(), "allowed_scopes": app.AllowedScopes(),
-		"claim_policy": json.RawMessage(claimPolicy), "branding": json.RawMessage(branding), "created_by_user_id": createdBy,
+		"allowed_auth_methods": app.AllowedAuthMethods(),
+		"claim_policy":         json.RawMessage(claimPolicy), "branding": json.RawMessage(branding), "created_by_user_id": createdBy,
 		"created_at": app.CreatedAt(), "updated_at": app.UpdatedAt(),
 	}
 }

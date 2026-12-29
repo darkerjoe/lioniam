@@ -22,8 +22,12 @@ import (
 	auditservice "github.com/darkerjoe/lioniam/audit/service"
 	authzinfra "github.com/darkerjoe/lioniam/authz/infra"
 	authzservice "github.com/darkerjoe/lioniam/authz/service"
+	identityauthn "github.com/darkerjoe/lioniam/identity/authn"
 	identitydomain "github.com/darkerjoe/lioniam/identity/domain"
 	identityinfra "github.com/darkerjoe/lioniam/identity/infra"
+	passworddriver "github.com/darkerjoe/lioniam/identity/infra/authn/password"
+	smsdriver "github.com/darkerjoe/lioniam/identity/infra/authn/sms"
+	wechatdriver "github.com/darkerjoe/lioniam/identity/infra/authn/wechat"
 	identityservice "github.com/darkerjoe/lioniam/identity/service"
 	oauthinfra "github.com/darkerjoe/lioniam/oauth/infra"
 	oauthservice "github.com/darkerjoe/lioniam/oauth/service"
@@ -145,6 +149,54 @@ func newAuthService(pool *pgxpool.Pool, cfg config.Config, tenancy *tenancyservi
 		RegisterWindow:      cfg.RegisterWindow,
 		ResetMaxAttempts:    cfg.ResetMaxAttempts,
 		ResetWindow:         cfg.ResetWindow,
+	})
+}
+
+type applicationAuthPolicy struct {
+	apps *applicationservice.Service
+}
+
+func (p applicationAuthPolicy) AllowedAuthMethods(ctx context.Context, appID string) ([]string, error) {
+	if p.apps == nil {
+		return nil, errors.New("application service unavailable")
+	}
+	return p.apps.AllowedAuthMethods(ctx, appID)
+}
+
+func newAuthenticationService(pool *pgxpool.Pool, cfg config.Config, apps *applicationservice.Service) (*identityservice.AuthenticationService, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	registry := identityauthn.NewRegistry()
+	if err := registry.Register(passworddriver.New()); err != nil {
+		return nil, err
+	}
+	smsProvider, err := smsdriver.New(smsdriver.Unavailable())
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.Register(smsProvider); err != nil {
+		return nil, err
+	}
+	if err := registry.Register(wechatdriver.New(nil)); err != nil {
+		return nil, err
+	}
+	return identityservice.NewAuthentication(identityservice.AuthenticationOptions{
+		Users:              identityinfra.NewUserStore(pool),
+		Authenticators:     identityinfra.NewAuthenticatorStore(pool),
+		Aliases:            identityinfra.NewIdentityAliasStore(pool),
+		Challenges:         identityinfra.NewAuthChallengeStore(pool),
+		Providers:          identityinfra.NewAuthProviderStore(pool),
+		Sessions:           identityinfra.NewSessionStore(pool),
+		Tx:                 database.NewTxManager(pool),
+		Audit:              auditinfra.NewAuditStore(pool),
+		Outbox:             auditinfra.NewOutboxStore(pool),
+		Registry:           registry,
+		Throttle:           security.NewPGThrottle(pool),
+		Clock:              clock.System{},
+		Methods:            applicationAuthPolicy{apps: apps},
+		SessionIdleTTL:     cfg.SessionIdleTTL,
+		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
 	})
 }
 

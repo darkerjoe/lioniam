@@ -305,7 +305,7 @@ func (s *AuthenticationService) CompleteEnrollmentHandoff(ctx context.Context, i
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{User: user, SessionToken: sessionToken}, nil
+	return LoginResult{User: user, SessionToken: sessionToken, RequestID: challenge.RequestID, ApplicationID: challenge.ApplicationID}, nil
 }
 
 func (s *AuthenticationService) newEnrollmentTicket(

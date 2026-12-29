@@ -166,7 +166,7 @@ func (s *AuthenticationService) LoginSMS(ctx context.Context, input SMSLoginInpu
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{User: user, SessionToken: token}, nil
+	return LoginResult{User: user, SessionToken: token, RequestID: challenge.RequestID, ApplicationID: challenge.ApplicationID}, nil
 }
 
 func normalizePhone(value string) string {

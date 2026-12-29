@@ -55,6 +55,35 @@ const (
 	AuthMethodNone  AuthMethod = "none"
 )
 
+func normalizeAuthMethods(values []string) []string {
+	normalized := normalizeStrings(values)
+	if len(normalized) == 0 {
+		return []string{"password"}
+	}
+	return normalized
+}
+
+func ValidateAuthMethods(values []string) error {
+	if len(values) == 0 {
+		return platformdomain.Validation("allowed_auth_methods", "application.auth_methods.empty", "at least one allowed authentication method is required")
+	}
+	seen := make(map[string]struct{}, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" || strings.ContainsAny(value, " \t\r\n") || !utf8.ValidString(value) {
+			return platformdomain.Validation("allowed_auth_methods", "application.auth_method.invalid", fmt.Sprintf("invalid authentication method %q", raw))
+		}
+		if len(value) > maxScopeLength {
+			return platformdomain.Validation("allowed_auth_methods", "application.auth_method.too_long", fmt.Sprintf("authentication method %q is too long", value))
+		}
+		if _, exists := seen[value]; exists {
+			return platformdomain.Validation("allowed_auth_methods", "application.auth_method.duplicate", fmt.Sprintf("duplicate authentication method %q", value))
+		}
+		seen[value] = struct{}{}
+	}
+	return nil
+}
+
 func normalizeStrings(values []string) []string {
 	normalized := make([]string, len(values))
 	for i, value := range values {

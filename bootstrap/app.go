@@ -55,6 +55,7 @@ type Application struct {
 	Metrics           *liongo.MetricsRegistry
 	Services          *ddservice.Registry
 	Auth              *identityservice.AuthService
+	Authn             *identityservice.AuthenticationService
 	Tenancy           *tenancyservice.Service
 	Authz             *authzservice.Service
 	Apps              *applicationservice.Service
@@ -108,6 +109,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 	applicationService, err := newApplicationService(pool, cfg)
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, err
+	}
+	authnService, err := newAuthenticationService(pool, cfg, applicationService)
 	if err != nil {
 		if pool != nil {
 			pool.Close()
@@ -407,9 +415,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	}
 	controller := &identityinterfaces.AuthController{
 		Service:            authService,
+		Authentication:     authnService,
 		FlowService:        flowService,
 		CookieSecure:       cfg.CookieSecure,
 		SessionAbsoluteTTL: cfg.SessionAbsoluteTTL,
+		PublicURL:          cfg.PublicURL,
 	}
 	mvcDispatcher, err := newMVCDispatcher(controller, tracer)
 	if err != nil {
@@ -494,6 +504,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		Metrics:           metrics,
 		Services:          newServiceRegistry(),
 		Auth:              authService,
+		Authn:             authnService,
 		Tenancy:           tenancyService,
 		Authz:             authzService,
 		Apps:              applicationService,

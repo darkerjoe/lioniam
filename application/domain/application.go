@@ -37,6 +37,7 @@ type Application struct {
 	redirectURIs            []string
 	postLogoutRedirectURIs  []string
 	allowedScopes           []string
+	allowedAuthMethods      []string
 	claimPolicy             ClaimPolicy
 	branding                Branding
 	createdByUserID         string
@@ -59,6 +60,7 @@ type NewApplicationParams struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	AllowedAuthMethods      []string
 	ClaimPolicy             ClaimPolicy
 	Branding                Branding
 	CreatedByUserID         string
@@ -75,6 +77,7 @@ type ApplicationUpdate struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	AllowedAuthMethods      []string
 	ClaimPolicy             ClaimPolicy
 	Branding                Branding
 	UpdatedAt               time.Time
@@ -94,6 +97,7 @@ func NewApplication(params NewApplicationParams) (Application, error) {
 		redirectURIs:            normalizeStrings(params.RedirectURIs),
 		postLogoutRedirectURIs:  normalizeStrings(params.PostLogoutRedirectURIs),
 		allowedScopes:           normalizeStrings(params.AllowedScopes),
+		allowedAuthMethods:      normalizeAuthMethods(params.AllowedAuthMethods),
 		claimPolicy:             params.ClaimPolicy.Copy(),
 		branding:                params.Branding,
 		createdByUserID:         strings.TrimSpace(params.CreatedByUserID),
@@ -187,6 +191,9 @@ func (a Application) validate() error {
 	if err := ValidateScopes(a.allowedScopes); err != nil {
 		return err
 	}
+	if err := ValidateAuthMethods(a.allowedAuthMethods); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -220,6 +227,10 @@ func (a Application) AllowedScopes() []string {
 	return platformdomain.CloneSlice(a.allowedScopes)
 }
 
+func (a Application) AllowedAuthMethods() []string {
+	return platformdomain.CloneSlice(a.allowedAuthMethods)
+}
+
 // Update 返回应用新状态；slug、状态、系统标记和创建信息不可通过此方法修改。
 func (a Application) Update(input ApplicationUpdate) (Application, error) {
 	updated := a
@@ -230,6 +241,9 @@ func (a Application) Update(input ApplicationUpdate) (Application, error) {
 	updated.redirectURIs = normalizeStrings(input.RedirectURIs)
 	updated.postLogoutRedirectURIs = normalizeStrings(input.PostLogoutRedirectURIs)
 	updated.allowedScopes = normalizeStrings(input.AllowedScopes)
+	if len(input.AllowedAuthMethods) > 0 {
+		updated.allowedAuthMethods = normalizeAuthMethods(input.AllowedAuthMethods)
+	}
 	updated.claimPolicy = input.ClaimPolicy.Copy()
 	updated.branding = input.Branding
 	updated.updatedAt = input.UpdatedAt

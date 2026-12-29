@@ -112,6 +112,23 @@ type PasswordLoginInput struct {
 // LoginPassword authenticates a local password authenticator and creates an
 // IAM session. Unknown accounts perform a dummy PBKDF2 check to avoid a
 // trivial account-enumeration timing signal.
+func (s *AuthenticationService) ListMethods(ctx context.Context, applicationID string) ([]string, error) {
+	if s.opts.Methods == nil {
+		return []string{authn.MethodPassword}, nil
+	}
+	if strings.TrimSpace(applicationID) == "" {
+		return []string{authn.MethodPassword}, nil
+	}
+	methods, err := s.opts.Methods.AllowedAuthMethods(ctx, applicationID)
+	if err != nil {
+		return nil, domain.ErrInternal(err)
+	}
+	if len(methods) == 0 {
+		return []string{authn.MethodPassword}, nil
+	}
+	return methods, nil
+}
+
 func (s *AuthenticationService) LoginPassword(ctx context.Context, input PasswordLoginInput) (LoginResult, error) {
 	identifier := strings.TrimSpace(input.Identifier)
 	if identifier == "" {

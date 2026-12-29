@@ -93,6 +93,7 @@ type CreateInput struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	AllowedAuthMethods      []string
 	ClaimPolicy             *domain.ClaimPolicy
 	Branding                domain.Branding
 	CreatedByUserID         string
@@ -122,7 +123,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Applica
 		ClientType: input.ClientType, TokenEndpointAuthMethod: authMethod, RequirePKCE: requirePKCE,
 		AllowedGrantTypes: input.AllowedGrantTypes, RedirectURIs: input.RedirectURIs,
 		PostLogoutRedirectURIs: input.PostLogoutRedirectURIs, AllowedScopes: input.AllowedScopes,
-		ClaimPolicy: claimPolicy, Branding: input.Branding, CreatedByUserID: input.CreatedByUserID,
+		AllowedAuthMethods: input.AllowedAuthMethods,
+		ClaimPolicy:        claimPolicy, Branding: input.Branding, CreatedByUserID: input.CreatedByUserID,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -208,6 +210,7 @@ type UpdateClientInput struct {
 	RedirectURIs            []string
 	PostLogoutRedirectURIs  []string
 	AllowedScopes           []string
+	AllowedAuthMethods      []string
 	ClaimPolicy             *domain.ClaimPolicy
 	Branding                domain.Branding
 	ActorUserID             string
@@ -239,6 +242,7 @@ func (s *Service) UpdateClient(ctx context.Context, input UpdateClientInput) (do
 		RedirectURIs:            input.RedirectURIs,
 		PostLogoutRedirectURIs:  input.PostLogoutRedirectURIs,
 		AllowedScopes:           input.AllowedScopes,
+		AllowedAuthMethods:      input.AllowedAuthMethods,
 		ClaimPolicy:             claimPolicy,
 		Branding:                input.Branding,
 		UpdatedAt:               s.opts.Clock.Now().UTC(),
@@ -277,6 +281,14 @@ func (s *Service) FindByID(ctx context.Context, appID string) (domain.Applicatio
 
 func (s *Service) FindBySlug(ctx context.Context, slug string) (domain.Application, error) {
 	return s.opts.Apps.FindBySlug(ctx, slug)
+}
+
+func (s *Service) AllowedAuthMethods(ctx context.Context, appID string) ([]string, error) {
+	app, err := s.FindByID(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	return app.AllowedAuthMethods(), nil
 }
 
 func (s *Service) ListApplications(ctx context.Context, status string, limit, offset int) ([]domain.Application, int64, error) {

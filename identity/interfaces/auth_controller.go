@@ -12,6 +12,7 @@
 package interfaces
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net/http"
@@ -37,9 +38,11 @@ const (
 // AuthController 是 /v1/auth/* 的 MVC 控制器。
 type AuthController struct {
 	Service            *identityservice.AuthService
+	Authentication     AuthenticationService
 	FlowService        *oauthservice.FlowService
 	CookieSecure       bool
 	SessionAbsoluteTTL time.Duration
+	PublicURL          string
 }
 
 // Session 返回当前会话与 CSRF token；未登录也签发 CSRF。
@@ -221,6 +224,162 @@ func (c *AuthController) Reset(ctx *mvc.Context) error {
 	return c.ok(ctx, map[string]any{"reset": true})
 }
 
+// Methods returns login methods enabled for the current authorization app.
+func (c *AuthController) Methods(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	requestID := strings.TrimSpace(ctx.Query("request_id"))
+	appID, err := c.applicationFromRequest(ctx, requestID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	methods, err := c.Authentication.ListMethods(ctx.Request.Ctx(), appID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{"request_id": requestID, "methods": methods})
+}
+
+// StartSMS sends a one-time login code for the current authorization context.
+func (c *AuthController) StartSMS(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	requestID := strings.TrimSpace(ctx.Input("request_id"))
+	appID, err := c.applicationFromRequest(ctx, requestID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.Authentication.StartSMS(ctx.Request.Ctx(), identityservice.SMSStartInput{
+		ApplicationID: appID, ProviderKey: ctx.Input("provider"), Phone: ctx.Input("phone"),
+		RequestID: requestID, IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{
+		"challenge_id": result.ChallengeID,
+		"expires_at":   result.ExpiresAt.Format(time.RFC3339Nano),
+	})
+}
+
+// LoginSMS completes a one-time SMS challenge and establishes an IAM session.
+func (c *AuthController) LoginSMS(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	if err := c.validateCSRF(ctx); err != nil {
+		return c.fail(ctx, err)
+	}
+	result, err := c.Authentication.LoginSMS(ctx.Request.Ctx(), identityservice.SMSLoginInput{
+		ChallengeID: ctx.Input("challenge_id"), Code: ctx.Input("code"),
+		IP: ctx.Request.ClientIp(), UserAgent: ctx.Request.HR().UserAgent(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	c.setCookie(ctx, SessionCookieName, result.SessionToken, c.sessionTTL())
+	redirectTo := any(nil)
+	if result.RequestID != "" {
+		redirectTo = "/oauth2/authorize?request_id=" + url.QueryEscape(result.RequestID)
+	}
+	return c.ok(ctx, map[string]any{"user": authUser(result.User), "redirect_to": redirectTo})
+}
+
+// StartWeChat returns a WeChat authorization URL for the current authorization context.
+func (c *AuthController) StartWeChat(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	requestID := strings.TrimSpace(ctx.Query("request_id"))
+	appID, err := c.applicationFromRequest(ctx, requestID)
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	if appID == "" {
+		return c.fail(ctx, domain.ErrBadRequest("request_id is required for wechat login"))
+	}
+	callback := strings.TrimRight(c.PublicURL, "/") + "/v1/auth/wechat/callback"
+	if strings.TrimSpace(c.PublicURL) == "" {
+		return c.fail(ctx, domain.ErrUnavailable("public callback url is not configured"))
+	}
+	result, err := c.Authentication.StartWeChatLogin(ctx.Request.Ctx(), identityservice.WeChatStartInput{
+		ApplicationID: appID, ProviderKey: ctx.Query("provider"), RequestID: requestID,
+		RedirectURI: callback, IP: ctx.Request.ClientIp(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	return c.ok(ctx, map[string]any{
+		"authorization_url": result.AuthorizationURL,
+		"challenge_id":      result.ChallengeID,
+		"expires_at":        result.ExpiresAt.Format(time.RFC3339Nano),
+	})
+}
+
+// WeChatCallback completes the WeChat redirect and resumes the OAuth authorization flow.
+func (c *AuthController) WeChatCallback(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	result, err := c.Authentication.CompleteWeChatLogin(ctx.Request.Ctx(), identityservice.WeChatLoginInput{
+		State: ctx.Query("state"), Code: ctx.Query("code"),
+		IP: ctx.Request.ClientIp(), UserAgent: ctx.Request.HR().UserAgent(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	c.setCookie(ctx, SessionCookieName, result.SessionToken, c.sessionTTL())
+	location := "/auth/login"
+	if result.RequestID != "" {
+		location = "/oauth2/authorize?request_id=" + url.QueryEscape(result.RequestID)
+	}
+	http.Redirect(ctx.Request.RW(), ctx.Request.HR(), location, http.StatusFound)
+	return mvc.ErrHandled
+}
+
+// Handoff consumes an enrollment ticket, establishes an IAM session and resumes authorization.
+func (c *AuthController) Handoff(ctx *mvc.Context) error {
+	if c.Authentication == nil {
+		return c.fail(ctx, domain.ErrUnavailable("authentication service unavailable"))
+	}
+	result, err := c.Authentication.CompleteEnrollmentHandoff(ctx.Request.Ctx(), identityservice.EnrollmentHandoffInput{
+		Ticket: ctx.Query("ticket"), RequestID: ctx.Query("request_id"),
+		IP: ctx.Request.ClientIp(), UserAgent: ctx.Request.HR().UserAgent(),
+	})
+	if err != nil {
+		return c.fail(ctx, err)
+	}
+	c.setCookie(ctx, SessionCookieName, result.SessionToken, c.sessionTTL())
+	location := "/auth/login"
+	if result.RequestID != "" {
+		location = "/oauth2/authorize?request_id=" + url.QueryEscape(result.RequestID)
+	}
+	http.Redirect(ctx.Request.RW(), ctx.Request.HR(), location, http.StatusFound)
+	return mvc.ErrHandled
+}
+
+func (c *AuthController) applicationFromRequest(ctx *mvc.Context, requestID string) (string, error) {
+	if requestID == "" {
+		return "", nil
+	}
+	if c.FlowService == nil {
+		return "", domain.ErrUnavailable("oauth flow service unavailable")
+	}
+	flow, err := c.FlowService.Get(ctx.Request.Ctx(), requestID, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, oauthservice.ErrFlowNotFound) {
+			return "", domain.NewError(41004, http.StatusNotFound, "authorization request not found")
+		}
+		return "", domain.ErrInternal(err)
+	}
+	return flow.AppID, nil
+}
+
 func (c *AuthController) ok(ctx *mvc.Context, data any) error {
 	return c.write(ctx, http.StatusOK, 0, "ok", data)
 }
@@ -257,6 +416,17 @@ func authUser(user domain.User) map[string]any {
 		"display_name": user.DisplayName(),
 		"email":        user.Email(),
 	}
+}
+
+// AuthenticationService is the driver-based authentication service used by
+// browser endpoints. It is an interface to keep the controller testable.
+type AuthenticationService interface {
+	ListMethods(ctx context.Context, applicationID string) ([]string, error)
+	StartSMS(ctx context.Context, input identityservice.SMSStartInput) (identityservice.SMSStartResult, error)
+	LoginSMS(ctx context.Context, input identityservice.SMSLoginInput) (identityservice.LoginResult, error)
+	StartWeChatLogin(ctx context.Context, input identityservice.WeChatStartInput) (identityservice.WeChatStartResult, error)
+	CompleteWeChatLogin(ctx context.Context, input identityservice.WeChatLoginInput) (identityservice.LoginResult, error)
+	CompleteEnrollmentHandoff(ctx context.Context, input identityservice.EnrollmentHandoffInput) (identityservice.LoginResult, error)
 }
 
 func (c *AuthController) sessionToken(ctx *mvc.Context) string {

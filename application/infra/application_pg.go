@@ -44,11 +44,11 @@ func (s *ApplicationStore) Create(ctx context.Context, app domain.Application) e
 	}
 	_, err = database.Conn(ctx, s.pool).Exec(ctx, `INSERT INTO applications (
 		app_id, slug, name, status, is_system, client_type, token_endpoint_auth_method,
-		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes, allowed_auth_methods,
 		require_pkce, claim_policy, branding, created_by_user_id, created_at, updated_at
-	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, NULLIF($15, '')::uuid, $16, $17)`,
+	) VALUES ($1::uuid, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, NULLIF($16, '')::uuid, $17, $18)`,
 		app.AppID(), app.Slug(), app.Name(), app.Status(), app.IsSystem(), string(app.ClientType()), string(app.TokenEndpointAuthMethod()),
-		app.AllowedGrantTypes(), app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(),
+		app.AllowedGrantTypes(), app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(), app.AllowedAuthMethods(),
 		app.RequirePKCE(), string(claimPolicy), string(branding), app.CreatedByUserID(), app.CreatedAt(), app.UpdatedAt())
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -71,10 +71,10 @@ func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) e
 	tag, err := database.Conn(ctx, s.pool).Exec(ctx, `UPDATE applications SET
 		name = $2, status = $3, token_endpoint_auth_method = NULLIF($4, ''),
 		allowed_grant_types = $5, redirect_uris = $6, post_logout_redirect_uris = $7,
-		allowed_scopes = $8, require_pkce = $9, claim_policy = $10::jsonb, branding = $11::jsonb, updated_at = $12
+		allowed_scopes = $8, allowed_auth_methods = $9, require_pkce = $10, claim_policy = $11::jsonb, branding = $12::jsonb, updated_at = $13
 		WHERE app_id = $1::uuid`,
 		app.AppID(), app.Name(), app.Status(), string(app.TokenEndpointAuthMethod()), app.AllowedGrantTypes(),
-		app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(), app.RequirePKCE(),
+		app.RedirectURIs(), app.PostLogoutRedirectURIs(), app.AllowedScopes(), app.AllowedAuthMethods(), app.RequirePKCE(),
 		string(claimPolicy), string(branding), app.UpdatedAt())
 	if err != nil {
 		return fmt.Errorf("application: update: %w", err)
@@ -88,7 +88,7 @@ func (s *ApplicationStore) Update(ctx context.Context, app domain.Application) e
 func (s *ApplicationStore) FindByID(ctx context.Context, appID string) (domain.Application, error) {
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
-		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes, allowed_auth_methods,
 		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE app_id = $1::uuid`, appID)
 	return scanApplication(row)
@@ -97,7 +97,7 @@ func (s *ApplicationStore) FindByID(ctx context.Context, appID string) (domain.A
 func (s *ApplicationStore) FindBySlug(ctx context.Context, slug string) (domain.Application, error) {
 	row := database.Conn(ctx, s.pool).QueryRow(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
-		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes, allowed_auth_methods,
 		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE slug = $1`, slug)
 	return scanApplication(row)
@@ -106,7 +106,7 @@ func (s *ApplicationStore) FindBySlug(ctx context.Context, slug string) (domain.
 func (s *ApplicationStore) List(ctx context.Context, status domain.Status, limit, offset int) ([]domain.Application, error) {
 	rows, err := database.Conn(ctx, s.pool).Query(ctx, `SELECT app_id::text, slug, name, status, is_system,
 		COALESCE(client_type, ''), COALESCE(token_endpoint_auth_method, ''),
-		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+		allowed_grant_types, redirect_uris, post_logout_redirect_uris, allowed_scopes, allowed_auth_methods,
 		require_pkce, claim_policy, branding, COALESCE(created_by_user_id::text, ''), created_at, updated_at
 		FROM applications WHERE ($1 = '' OR status = $1)
 		ORDER BY created_at DESC, app_id DESC LIMIT $2 OFFSET $3`, string(status), limit, offset)
@@ -140,14 +140,14 @@ func (s *ApplicationStore) Count(ctx context.Context, status domain.Status) (int
 func scanApplication(row pgx.Row) (domain.Application, error) {
 	var appID, slug, name, status, clientType, authMethod string
 	var isSystem, requirePKCE bool
-	var grants, redirects, postLogout, scopes []string
+	var grants, redirects, postLogout, scopes, authMethods []string
 	var claimPolicyRaw, brandingRaw []byte
 	var createdBy string
 	var createdAt, updatedAt time.Time
 	err := row.Scan(
 		&appID, &slug, &name, &status, &isSystem,
 		&clientType, &authMethod,
-		&grants, &redirects, &postLogout, &scopes,
+		&grants, &redirects, &postLogout, &scopes, &authMethods,
 		&requirePKCE, &claimPolicyRaw, &brandingRaw, &createdBy, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -168,7 +168,7 @@ func scanApplication(row pgx.Row) (domain.Application, error) {
 		AppID: appID, Slug: slug, Name: name, Status: domain.Status(status), IsSystem: isSystem,
 		ClientType: domain.ClientType(clientType), TokenEndpointAuthMethod: domain.AuthMethod(authMethod),
 		RequirePKCE: requirePKCE, AllowedGrantTypes: grants, RedirectURIs: redirects,
-		PostLogoutRedirectURIs: postLogout, AllowedScopes: scopes,
+		PostLogoutRedirectURIs: postLogout, AllowedScopes: scopes, AllowedAuthMethods: authMethods,
 		ClaimPolicy: claimPolicy, Branding: branding, CreatedByUserID: createdBy,
 		CreatedAt: createdAt, UpdatedAt: updatedAt,
 	})

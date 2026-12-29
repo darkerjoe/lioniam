@@ -146,7 +146,7 @@ func (s *AuthenticationService) CompleteWeChatLogin(ctx context.Context, input W
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{User: user, SessionToken: sessionToken}, nil
+	return LoginResult{User: user, SessionToken: sessionToken, RequestID: challenge.RequestID, ApplicationID: challenge.ApplicationID}, nil
 }
 
 func (s *AuthenticationService) findUserByAliases(ctx context.Context, aliases []authn.IdentityAlias) (domain.User, error) {
