@@ -49,14 +49,6 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bootstrap reset user: %v", err)
 	}
-	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/register",
-		`{"email":"not-an-email","display_name":"Bad"}`, true); recorder.Code == http.StatusOK {
-		t.Fatalf("invalid registration unexpectedly succeeded: %s", recorder.Body.String())
-	}
-	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/verify",
-		`{"token":"invalid-verify-token"}`, true); recorder.Code == http.StatusOK {
-		t.Fatalf("invalid verification unexpectedly succeeded: %s", recorder.Body.String())
-	}
 	if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, "/auth/activate",
 		fmt.Sprintf(`{"token":"invalid-activation-token","password":%q}`, newPassword), true); recorder.Code == http.StatusOK {
 		t.Fatalf("invalid activation unexpectedly succeeded: %s", recorder.Body.String())
@@ -99,7 +91,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"/auth/login", "/auth/logout", "/auth/register", "/auth/verify", "/auth/activate", "/auth/forgot", "/auth/reset",
+		"/auth/login", "/auth/logout", "/auth/activate", "/auth/forgot", "/auth/reset",
 	} {
 		if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, path, `{}`, false); recorder.Code != http.StatusForbidden {
 			t.Fatalf("%s without CSRF status = %d, body=%s", path, recorder.Code, recorder.Body.String())
@@ -109,7 +101,7 @@ func TestIdentityAuthControllerForgotResetAndErrorBranches(t *testing.T) {
 	// Logout without a configured service still clears cookies.
 	controller.Service = nil
 	for _, path := range []string{
-		"/auth/login", "/auth/register", "/auth/verify", "/auth/activate", "/auth/forgot", "/auth/reset",
+		"/auth/login", "/auth/activate", "/auth/forgot", "/auth/reset",
 	} {
 		if recorder := identityAuthControllerRequest(t, dispatcher, http.MethodPost, path, `{}`, true); recorder.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s without service status = %d, body=%s", path, recorder.Code, recorder.Body.String())

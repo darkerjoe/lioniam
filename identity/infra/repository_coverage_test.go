@@ -193,7 +193,7 @@ func TestIdentityTokenStoreCoverage(t *testing.T) {
 	tokens := NewTokenStore(pool)
 	first := domain.OneTimeToken{
 		ID: ids.MustNew(), Purpose: domain.TokenPasswordReset,
-		TokenHash: "identity-token-" + ids.MustNew(), SubjectType: domain.SubjectRegistrationRequest,
+		TokenHash: "identity-token-" + ids.MustNew(), SubjectType: domain.SubjectUser,
 		SubjectID: requestID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		Metadata: []byte(`{"source":"coverage"}`),
 	}
