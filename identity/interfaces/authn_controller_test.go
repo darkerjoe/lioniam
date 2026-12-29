@@ -209,6 +209,22 @@ func TestAuthnControllerAccountBinding(t *testing.T) {
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no session service status = %d", recorder.Code)
 	}
+	controller.AccountBinding = nil
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/v1/auth/account/authenticators", ""},
+		{http.MethodPost, "/v1/auth/account/authenticators/sms/start", "{}"},
+		{http.MethodPost, "/v1/auth/account/authenticators/sms/complete", "{}"},
+		{http.MethodDelete, "/v1/auth/account/authenticators/auth-2", ""},
+	} {
+		recorder = identityAuthControllerRequest(t, dispatcher, tc.method, tc.path, tc.body, false)
+		if recorder.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s without binding service status = %d", tc.path, recorder.Code)
+		}
+	}
 }
 
 func TestAuthnControllerFailureBranches(t *testing.T) {
