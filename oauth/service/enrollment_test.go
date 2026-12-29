@@ -66,6 +66,17 @@ func TestIssueEnrollmentCodeRejectsInvalidRequests(t *testing.T) {
 	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), badScope); err == nil {
 		t.Fatal("unauthorized scope must fail")
 	}
+	unknownApp := base
+	unknownApp.AppID = "019b0000-0000-7000-8000-000000000398"
+	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), unknownApp); err == nil {
+		t.Fatal("unknown app must fail")
+	}
+	badPKCE := base
+	badPKCE.CodeChallenge = "challenge"
+	badPKCE.CodeChallengeMethod = "plain"
+	if _, err := fixture.svc.IssueEnrollmentCode(context.Background(), badPKCE); err == nil {
+		t.Fatal("unsupported PKCE method must fail")
+	}
 	pkceFixture := newOAuthSvcFixture(t, func(params *applicationdomain.NewApplicationParams) {
 		params.RequirePKCE = true
 	})
