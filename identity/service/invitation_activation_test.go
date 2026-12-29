@@ -14,6 +14,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,5 +96,25 @@ func TestInvitationActivationFailures(t *testing.T) {
 	}
 	if _, err := svc.BootstrapPasswordUser(ctx, "invalid", "Bootstrap", "valid password 123"); err == nil {
 		t.Fatal("invalid bootstrap email must fail")
+	}
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-weak@example.com", "Bootstrap", "short"); err == nil {
+		t.Fatal("weak bootstrap password must fail")
+	}
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-long@example.com", strings.Repeat("x", 101), "valid password 123"); err == nil {
+		t.Fatal("oversized bootstrap name must fail")
+	}
+	users.findEmailErr = errors.New("user lookup failed")
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-error@example.com", "Bootstrap", "valid password 123"); err == nil {
+		t.Fatal("bootstrap lookup error must fail")
+	}
+	users.findEmailErr = nil
+	svc.opts.Outbox = &fakeOutbox{err: errors.New("outbox failed")}
+	if _, err := svc.BootstrapPasswordUser(ctx, "bootstrap-outbox@example.com", "Bootstrap", "valid password 123"); err == nil {
+		t.Fatal("bootstrap outbox error must fail")
+	}
+	svc.opts.Outbox = &fakeOutbox{}
+	svc.opts.Registry = authn.NewRegistry()
+	if err := svc.ActivateInvitation(ctx, "invitation-token", "valid password 123"); err == nil {
+		t.Fatal("activation without password driver must fail")
 	}
 }

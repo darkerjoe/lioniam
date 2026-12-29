@@ -121,4 +121,24 @@ func TestSMSBindingAndRemoval(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("binding after wrong code: %v", err)
 	}
+	expired, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{UserID: userID, Phone: "+8613800138003"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenges := svc.opts.Challenges.(*smsChallenges)
+	challenge := challenges.byID[expired.ChallengeID]
+	challenge.ExpiresAt = now.Add(-time.Minute)
+	challenge.UpdatedAt = now
+	challenges.byID[expired.ChallengeID] = challenge
+	if _, err := svc.CompleteSMSBinding(context.Background(), SMSBindingCompleteInput{
+		UserID: userID, ChallengeID: expired.ChallengeID, Code: driver.code,
+	}); err == nil {
+		t.Fatal("expired binding challenge must fail")
+	}
+	svc.opts.Providers = &missingProviders{}
+	if _, err := svc.StartSMSBinding(context.Background(), SMSBindingStartInput{
+		UserID: userID, Phone: "+8613800138004",
+	}); err == nil {
+		t.Fatal("missing binding provider must fail")
+	}
 }

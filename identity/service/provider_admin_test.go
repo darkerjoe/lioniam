@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/darkerjoe/lioniam/identity/authn"
 	"github.com/darkerjoe/lioniam/identity/domain"
 	"github.com/darkerjoe/lioniam/platform/clock"
 )
@@ -145,5 +146,25 @@ func TestAuthProviderAdmin(t *testing.T) {
 	}
 	if _, err := svc.Update(context.Background(), "missing", AuthProviderUpdateInput{}, "admin-1"); err == nil {
 		t.Fatal("missing provider must fail")
+	}
+	if _, err := NewAuthProviderService(AuthProviderOptions{}); err == nil {
+		t.Fatal("provider service without repository must fail")
+	}
+	strict, err := NewAuthProviderService(AuthProviderOptions{
+		Providers: store, Registry: authn.NewRegistry(), Audit: &fakeAudit{}, Clock: clock.Fixed{At: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := strict.Create(context.Background(), AuthProviderCreateInput{
+		Key: "unknown-driver", Method: "wechat", Driver: "missing",
+	}, "admin-1"); err == nil {
+		t.Fatal("unregistered driver must fail")
+	}
+	svc.opts.Audit = nil
+	if _, err := svc.Create(context.Background(), AuthProviderCreateInput{
+		Key: "no-audit", Method: "sms", Driver: "sms",
+	}, "admin-1"); err != nil {
+		t.Fatalf("create without audit writer: %v", err)
 	}
 }
