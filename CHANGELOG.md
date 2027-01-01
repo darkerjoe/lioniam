@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 管理后台升级到公共 npm 包 `@togoker/lionui-react@0.4.0` 并完成管理后台构建验证
+- 管理后台升级到公共 npm 包 `@togoker/lionui-react@0.5.0` 并完成管理后台构建验证
 - 修复 Enrollment 审计 actor_type 使用 `application` 与数据库约束不一致导致 Enrollment 500 的问题；改为约束允许的 `app` 并补回归断言
 - 框架依赖升级到 `github.com/darkerjoe/liongo v0.40.3`（x/net GO-2026-7052 与 WriteAny 修复）
 - 通用认证架构：应用侧 Enrollment、通用认证驱动、多端微信适配、provider 应用级配置、注册后自动登录

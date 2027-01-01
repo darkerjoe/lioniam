@@ -36,8 +36,8 @@ importers:
         specifier: ^5.1.1
         version: 5.3.1
       '@togoker/lionui-react':
-        specifier: ^0.4.0
-        version: 0.4.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.5.0
+        version: 0.5.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       antd:
         specifier: ^6.7.4
         version: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -1079,8 +1079,8 @@ packages:
   '@tiptap/starter-kit@3.35.4':
     resolution: {integrity: sha512-NdwyTnrGHHb141xh7Ei/1TnbECGzbeoUnWQQ0QKnr0AKtnJ1Hfwmq7/KjAgOBToagkTaB/0s2vsZrhJVk/WRSg==}
 
-  '@togoker/lionui-react@0.4.0':
-    resolution: {integrity: sha512-8c+E41mZbfgsamqN+hk0W1zQW0okxgN9/R8BJd4lgyYsUG2G0AlaNYNCTN/Efma4TqEIaLmRAn6xIYGlRodDFg==}
+  '@togoker/lionui-react@0.5.0':
+    resolution: {integrity: sha512-qtS+LlY7yWFMreqUplXN8CxUfU1MhN8nuX3hoRuSuJkoSgMUC9ajzhU6zF/fQoeTY+rlGtgUv6YjEgN1l9W97g==}
     peerDependencies:
       '@ant-design/icons': '>=6.0.0 <7.0.0'
       antd: '>=6.0.0 <7.0.0'
@@ -1521,6 +1521,11 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  marked@18.4.5:
+    resolution: {integrity: sha512-iabnNqolmUQPpe52I8bWvcPRrqf7Ytl5pxF1Yq3X0A1/+qiCQG0Oj4Pj63WwLuryY0E/Uc6hr852m0VfmKfjlA==}
+    engines: {node: '>= 20'}
+    hasBin: true
 
   minimatch@11.0.13:
     resolution: {integrity: sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==}
@@ -2792,7 +2797,7 @@ snapshots:
       '@tiptap/extensions': 3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)
       '@tiptap/pm': 3.35.4
 
-  '@togoker/lionui-react@0.4.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@togoker/lionui-react@0.5.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@ant-design/icons': 6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tiptap/extension-image': 3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))
@@ -2802,6 +2807,7 @@ snapshots:
       antd: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       dayjs: 1.11.23
       dompurify: 3.5.3
+      marked: 18.4.5
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
     transitivePeerDependencies:
@@ -3326,6 +3332,8 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  marked@18.4.5: {}
 
   minimatch@11.0.13:
     dependencies:
