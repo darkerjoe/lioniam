@@ -1,5 +1,5 @@
 import { Card, Empty, Typography } from 'antd';
-import { LionPageHeader } from '@dmt/lionui-react';
+import { LionPageHeader } from '@togoker/lionui-react';
 
 type PlaceholderProps = {
   title: string;

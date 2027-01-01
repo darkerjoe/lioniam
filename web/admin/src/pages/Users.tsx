@@ -4,7 +4,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
-import { LionPageHeader } from '@dmt/lionui-react';
+import { LionPageHeader } from '@togoker/lionui-react';
 import { errorMessage } from '../api/client';
 import { deleteUser, disableUser, enableUser, listUsers, updateUserProfile } from '../api/admin';
 import type { AdminUser, UserStatus } from '../api/types';

@@ -4,7 +4,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { LionPageHeader } from '@dmt/lionui-react';
+import { LionPageHeader } from '@togoker/lionui-react';
 import { errorMessage } from '../api/client';
 import { createAuthProvider, listApplications, listAuthProviders, updateAuthProvider } from '../api/admin';
 import type { Application, AuthProvider, AuthProviderInput } from '../api/types';

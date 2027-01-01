@@ -4,7 +4,7 @@
 
 - 构建基路径：`/admin/`
 - 路由与菜单：总览、用户、注册审核、租户、应用、角色与授权、审计
-- UI 依赖：`@dmt/lionui-react`（`vendor/dmt-lionui-react-0.2.0.tgz`）、Ant Design 6
+- UI 依赖：`@togoker/lionui-react@^0.3.0`（公共 npm）、Ant Design 6
 - OAuth 登录壳：`iam-admin` 公开客户端、授权码 + PKCE、`redirect_uri=/admin/oauth/callback`、access token 仅保存于页面内存
 - `/v1/admin/*` 业务管理接口尚未实现（M4）
 
@@ -44,7 +44,7 @@ go run ./cmd/lioniam-admin ensure-admin-client
 
 ## 升级 LionUI
 
-在 LionUI 仓库重新执行 `pnpm export:starter <临时目录>`，对比并替换 `vendor/` 中的 tarball、更新 `package.json` 的 `file:` 路径；不要修改 LionUI 库源码。
+升级 LionUI 时在 LionIAM `web/` 下执行 `pnpm update @togoker/lionui-react`，或在 `package.json` 调整版本并重新 `pnpm install`；不要修改 LionUI 库源码。
 
 ## 设计说明
 

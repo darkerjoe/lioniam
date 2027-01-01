@@ -4,7 +4,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
-import { LionPageHeader } from '@dmt/lionui-react';
+import { LionPageHeader } from '@togoker/lionui-react';
 import { errorMessage } from '../api/client';
 import { grantPlatformAdmin, listPlatformAdmins, listUsers, revokePlatformAdmin } from '../api/admin';
 import type { AdminUser, PlatformAdmin } from '../api/types';

@@ -11,7 +11,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LionAppearanceButton, LionHeaderUser, LionLayout, LionUserPanel } from '@dmt/lionui-react';
+import { LionAppearanceButton, LionHeaderUser, LionLayout, LionUserPanel } from '@togoker/lionui-react';
 import { AdminProvider, useAdmin } from '../auth/AdminContext';
 import { getCurrentUser, logoutAdmin } from '../auth/oauth';
 

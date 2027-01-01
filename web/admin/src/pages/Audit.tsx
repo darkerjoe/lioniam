@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
-import { LionPageHeader } from '@dmt/lionui-react';
+import { LionPageHeader } from '@togoker/lionui-react';
 import { errorMessage } from '../api/client';
 import { listAuditEvents } from '../api/admin';
 import type { AuditEvent } from '../api/types';

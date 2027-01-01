@@ -60,7 +60,7 @@ export default defineConfig({
     alias: hasWorkspacePreset
       ? [
           {
-            find: '@dmt/lionui-react/styles.css',
+            find: '@togoker/lionui-react/styles.css',
             replacement: resolve(presetSource, 'styles/lionui.css'),
           },
           {

@@ -6,7 +6,7 @@ import {
   SafetyCertificateOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { LionPageHeader, LionStatCard } from '@dmt/lionui-react';
+import { LionPageHeader, LionStatCard } from '@togoker/lionui-react';
 import { errorMessage } from '../api/client';
 import {
   listApplications,

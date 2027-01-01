@@ -32,12 +32,12 @@ importers:
       '@ant-design/icons':
         specifier: ^6.3.4
         version: 6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@dmt/lionui-react':
-        specifier: file:./vendor/dmt-lionui-react-0.3.0.tgz
-        version: file:admin/vendor/dmt-lionui-react-0.3.0.tgz(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@fontsource/source-sans-pro':
         specifier: ^5.1.1
         version: 5.3.1
+      '@togoker/lionui-react':
+        specifier: ^0.3.0
+        version: 0.3.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       antd:
         specifier: ^6.7.4
         version: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -233,16 +233,6 @@ packages:
   '@babel/types@7.29.20':
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
-
-  '@dmt/lionui-react@file:admin/vendor/dmt-lionui-react-0.3.0.tgz':
-    resolution: {integrity: sha512-fs3lV2ocU73qxaF/SgDsCcCPZpN4OM05jJD5zHoMtxewsmLucEpsUWrMnaqJwXlT57Y9/m3g3MhFHUOCqu5nqg==, tarball: file:admin/vendor/dmt-lionui-react-0.3.0.tgz}
-    version: 0.3.0
-    peerDependencies:
-      '@ant-design/icons': '>=6.0.0 <7.0.0'
-      antd: '>=6.0.0 <7.0.0'
-      dayjs: '>=1.11.0'
-      react: '>=18.0.0 <19.0.0'
-      react-dom: '>=18.0.0 <19.0.0'
 
   '@emotion/hash@0.8.0':
     resolution: {integrity: sha512-kBJtf7PH6aWwZ6fka3zQ0p6SBYzx4fl1LoZXE2RrnYST9Xljm7WfKJrU4g/Xr3Beg72MLrp1AWNUmuYJTL7Cow==}
@@ -919,6 +909,15 @@ packages:
     resolution: {integrity: sha512-YYcodNoko0rmfbnCZIy5m9TXIHNy1c5AxtQBANLZqvUQCVY5EmV4rZNQes15IIk/xJg9ISV0FVie4IzdWTOe8Q==}
     cpu: [x64]
     os: [win32]
+
+  '@togoker/lionui-react@0.3.0':
+    resolution: {integrity: sha512-x755H0MKx3v8fQU6fmIbNw3E51bO9xtlH5+eIKfjUYsvakuJ3HCZGEOKF0w9wyGHItdce0pqVWWz6WjcdS3xaQ==}
+    peerDependencies:
+      '@ant-design/icons': '>=6.0.0 <7.0.0'
+      antd: '>=6.0.0 <7.0.0'
+      dayjs: '>=1.11.0'
+      react: '>=18.0.0 <19.0.0'
+      react-dom: '>=18.0.0 <19.0.0'
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -1767,15 +1766,6 @@ snapshots:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
 
-  '@dmt/lionui-react@file:admin/vendor/dmt-lionui-react-0.3.0.tgz(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@ant-design/icons': 6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      antd: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      dayjs: 1.11.23
-      dompurify: 3.5.3
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-
   '@emotion/hash@0.8.0': {}
 
   '@emotion/unitless@0.7.5': {}
@@ -2374,6 +2364,15 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.71.1':
     optional: true
+
+  '@togoker/lionui-react@0.3.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      '@ant-design/icons': 6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      antd: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      dayjs: 1.11.23
+      dompurify: 3.5.3
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
 
   '@types/babel__core@7.20.5':
     dependencies:
