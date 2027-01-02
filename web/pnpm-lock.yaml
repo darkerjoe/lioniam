@@ -36,8 +36,8 @@ importers:
         specifier: ^5.1.1
         version: 5.3.1
       '@togoker/lionui-react':
-        specifier: ^0.5.0
-        version: 0.5.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.6.0
+        version: 0.6.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       antd:
         specifier: ^6.7.4
         version: 6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -1079,8 +1079,8 @@ packages:
   '@tiptap/starter-kit@3.35.4':
     resolution: {integrity: sha512-NdwyTnrGHHb141xh7Ei/1TnbECGzbeoUnWQQ0QKnr0AKtnJ1Hfwmq7/KjAgOBToagkTaB/0s2vsZrhJVk/WRSg==}
 
-  '@togoker/lionui-react@0.5.0':
-    resolution: {integrity: sha512-qtS+LlY7yWFMreqUplXN8CxUfU1MhN8nuX3hoRuSuJkoSgMUC9ajzhU6zF/fQoeTY+rlGtgUv6YjEgN1l9W97g==}
+  '@togoker/lionui-react@0.6.0':
+    resolution: {integrity: sha512-OuAyC7hqbWEZMsHXwSMhPq6APQ1+nEuupceIDB3ADBwJx70AVMfJWysZYEnJJCGnZVKRH3+cEig0zJ5NnBSmLg==}
     peerDependencies:
       '@ant-design/icons': '>=6.0.0 <7.0.0'
       antd: '>=6.0.0 <7.0.0'
@@ -2797,7 +2797,7 @@ snapshots:
       '@tiptap/extensions': 3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)
       '@tiptap/pm': 3.35.4
 
-  '@togoker/lionui-react@0.5.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@togoker/lionui-react@0.6.0(@ant-design/icons@6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/extensions@3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4))(@tiptap/pm@3.35.4)(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(antd@6.7.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(dayjs@1.11.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@ant-design/icons': 6.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tiptap/extension-image': 3.35.4(@tiptap/core@3.35.4(@tiptap/pm@3.35.4))
